@@ -13,6 +13,7 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/use-cases.md](docs/use-cases.md) | ユースケース記述 |
 | [docs/specs/walking-skeleton.md](docs/specs/walking-skeleton.md) | ウォーキングスケルトンの仕様(機能仕様、受け入れ基準、技術要素の決定の条件、後続に送る事項)。開発者のレビューの指摘を反映した案で、確定の前である(2026-12-08) |
 | [CLAUDE.md](CLAUDE.md) | AIへの常設の指示(開発の流れ、文書の役割、判断の基準) |
+| [.claude/rules/specs.md](.claude/rules/specs.md) | 仕様を、書く・直す・レビューするときの、AIへの指示 |
 
 仕様(`docs/specs/`)、ADR(`docs/adr/`)、アーキテクチャ概要(`docs/architecture.md`)は、作った時点で、この表に加えます。
 
