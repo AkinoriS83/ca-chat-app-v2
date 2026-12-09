@@ -12,27 +12,12 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/project-plan.md](docs/project-plan.md) | 企画書(目的、開発体制、機能スコープ、非機能要件の目標水準、完了条件、リスク) |
 | [docs/use-cases.md](docs/use-cases.md) | ユースケース記述 |
 | [docs/specs/walking-skeleton.md](docs/specs/walking-skeleton.md) | ウォーキングスケルトンの仕様(機能仕様、受け入れ基準、技術要素の決定の条件、後続に送る事項)。確定している |
+| [docs/adr/index.md](docs/adr/index.md) | ADRの一覧(番号、題、スライス、状態、効力、探すための語)。ウォーキングスケルトンの設計で、技術要素と構造を決めたADR(ADR-0001〜ADR-0010)がある |
 | [CLAUDE.md](CLAUDE.md) | AIへの常設の指示(開発の流れ、文書の役割、判断の基準) |
 | [.claude/rules/specs.md](.claude/rules/specs.md) | 仕様を、書く・直す・レビューするときの、AIへの指示 |
+| [.claude/rules/adr.md](.claude/rules/adr.md) | ADRを、書く・直す・レビューするときの、AIへの指示 |
 
-仕様(`docs/specs/`)、ADR(`docs/adr/`)、アーキテクチャ概要(`docs/architecture.md`)は、作った時点で、この表に加えます。
-
-### ADR
-
-ウォーキングスケルトンの設計で、技術要素と構造を決めるADRです。状態は、すべて active です(実装の完了後に、frozen とします)。
-
-| ADR | 決めること |
-|---|---|
-| [ADR-0001](docs/adr/0001-layering-scope.md) | 層構造を適用する範囲 |
-| [ADR-0002](docs/adr/0002-server-language.md) | サーバーの実装言語と、主な依存物 |
-| [ADR-0003](docs/adr/0003-layer-composition.md) | 層の構成 |
-| [ADR-0004](docs/adr/0004-client.md) | クライアントの実装の手段 |
-| [ADR-0005](docs/adr/0005-communication.md) | 端末とサーバーの間の通信方式 |
-| [ADR-0006](docs/adr/0006-message-store.md) | メッセージの保管先 |
-| [ADR-0007](docs/adr/0007-delivery-registry.md) | 接続中の端末と、配信の宛先を保持する手段 |
-| [ADR-0008](docs/adr/0008-check-and-test-tools.md) | 検査とテストの道具 |
-| [ADR-0009](docs/adr/0009-dev-environment.md) | 開発環境を構築し、起動する手段 |
-| [ADR-0010](docs/adr/0010-observation-record.md) | 観察記録の項目と、記録するタイミング |
+仕様(`docs/specs/`)、アーキテクチャ概要(`docs/architecture.md`)は、作った時点で、この表に加えます。ADR(`docs/adr/`)は、この表に列挙せず、ADRの一覧に加えます。
 
 ## 手順
 
