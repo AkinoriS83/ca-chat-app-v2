@@ -13,6 +13,8 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/use-cases.md](docs/use-cases.md) | ユースケース記述 |
 | [docs/specs/walking-skeleton.md](docs/specs/walking-skeleton.md) | ウォーキングスケルトンの仕様(機能仕様、受け入れ基準、技術要素の決定の条件、後続に送る事項)。確定している |
 | [docs/adr/index.md](docs/adr/index.md) | ADRの一覧(番号、題、スライス、状態、効力、探すための語)。ウォーキングスケルトンの設計で、技術要素と構造を決めたADR(ADR-0001〜ADR-0010)がある |
+| [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md) | ウォーキングスケルトンの詳細設計(これから、どう実装するか)。使い捨てであり、実装の完了後に、削除する |
+| [docs/observations.md](docs/observations.md) | 観察記録(構造の先行実装が、妨げになった箇所と、助けになった箇所)。発生の都度、追記する |
 | [CLAUDE.md](CLAUDE.md) | AIへの常設の指示(開発の流れ、文書の役割、判断の基準) |
 | [.claude/rules/specs.md](.claude/rules/specs.md) | 仕様を、書く・直す・レビューするときの、AIへの指示 |
 | [.claude/rules/adr.md](.claude/rules/adr.md) | ADRを、書く・直す・レビューするときの、AIへの指示 |
