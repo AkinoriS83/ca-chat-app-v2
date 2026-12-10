@@ -25,7 +25,7 @@
 | 「接続が切れていると、端末が分かっている」の判定 | [ADR-0005](../adr/0005-communication.md)「帰結」 | 「クライアント」の「状態と手順」 |
 | 表の構成、書き込みを待つ時間、インメモリでの接続の扱い、出力ポートの操作の形 | [ADR-0006](../adr/0006-message-store.md) | 「出力ポート」「保管のアダプター」 |
 | 配信の出力ポートの形、待ち行列の大きさと、あふれたときの扱い、利用者を選び直すときの、端末の側の手順 | [ADR-0007](../adr/0007-delivery-registry.md) | 「出力ポート」「ハンドラー」の「配信の接続」、「クライアント」の「状態と手順」 |
-| 道具の設定と、スクリプトの名前 | [ADR-0008](../adr/0008-check-and-test-tools.md) | 「検査とテスト」 |
+| 道具の設定と、ターゲットとスクリプトの名前 | [ADR-0008](../adr/0008-check-and-test-tools.md) | 「検査とテスト」 |
 | Compose のファイルの内容、ポートの番号、命令 | [ADR-0009](../adr/0009-dev-environment.md) | 「開発環境」 |
 
 ## 配置
@@ -35,8 +35,8 @@
 ```
 compose.yaml                 アプリと、検査のための、コンテナの定義
 Dockerfile                   クライアントのビルド、サーバーのビルド、実行用、E2Eテスト用の、各段
+Makefile                     1つの手順(WS-36)と、確認の手段ごとのターゲット
 scripts/
-  check.sh                   1つの手順(WS-36)
   check-external-refs.sh     配布物が、外部のオリジンを指していないことの確認(WS-28)
 server/                      サーバー(Go のモジュールの根)
   go.mod、go.sum
@@ -684,19 +684,24 @@ interface Transport {
 
 ### 1つの手順
 
-`scripts/check.sh` が、次を、順に実行します。1つでも失敗すれば、そこで、失敗で終わります(WS-36)。
+リポジトリの直下の `Makefile` に、次のターゲットを置きます。`make check` が、次を、順に実行します。1つでも失敗すれば、そこで、失敗で終わります(WS-36)。それぞれのターゲットは、`make <ターゲット>` で、単独でも実行できます。
 
-| 順 | 内容 | 基準 |
-|---|---|---|
-| 1 | gitleaks で、作業中のファイルと、リポジトリの履歴を検査する | WS-29 |
-| 2 | ロックファイル(`server/go.sum`、`client/package-lock.json`、`e2e/package-lock.json`)があることを確かめる | WS-28 |
-| 3 | サーバー: 書式(`gofmt`)、golangci-lint、go-arch-lint | WS-34 |
-| 4 | サーバー: 自動テスト(`go test -race ./...`) | — |
-| 5 | クライアント: svelte-check、ESLint、自動テスト(Vitest) | — |
-| 6 | イメージをビルドする(クライアントの配布物と、サーバーの実行ファイル) | — |
-| 7 | `scripts/check-external-refs.sh` で、配布物を検査する | WS-28 |
-| 8 | E2Eテスト(Playwright) | — |
+| 順 | ターゲット | 内容 | 基準 |
+|---|---|---|---|
+| 1 | `secrets` | gitleaks で、作業中のファイルと、リポジトリの履歴を検査する | WS-29 |
+| 2 | `lockfiles` | ロックファイル(`server/go.sum`、`client/package-lock.json`、`e2e/package-lock.json`)があることを確かめる | WS-28 |
+| 3 | `server-lint` | サーバー: 書式(`gofmt`)、golangci-lint、go-arch-lint | WS-34 |
+| 4 | `server-test` | サーバー: 自動テスト(`go test -race ./...`) | — |
+| 5 | `client-check` | クライアント: svelte-check、ESLint、自動テスト(Vitest) | — |
+| 6 | `build` | イメージをビルドする(クライアントの配布物と、サーバーの実行ファイル) | — |
+| 7 | `external-refs` | `scripts/check-external-refs.sh` で、配布物を検査する | WS-28 |
+| 8 | `e2e` | E2Eテスト(Playwright) | — |
 
+- **`Makefile`**: `make` は、開発者の端末で動き、それぞれのターゲットが、`docker compose` で、検査のためのサービスを実行する([ADR-0008](../adr/0008-check-and-test-tools.md)、[ADR-0009](../adr/0009-dev-environment.md))。
+  - ターゲットは、すべて、ファイルを作らないもの(`.PHONY`)として宣言する。ファイルの更新の時刻による、実行の省略は、使わない。ビルドの省略は、Docker のキャッシュに任せる。
+  - `check` は、上の8つを、表の順に、前提として並べる。並行の実行(`-j`)を指定されても、順が変わらないように、`.NOTPARALLEL` を指定する。
+  - `external-refs` と `e2e` は、`build` を前提とし、単独で実行しても、ビルドした配布物を対象とする。
+  - 起動と停止は、`docker compose` の命令を、そのまま使い、ターゲットを置かない。
 - **`check-external-refs.sh`**: 配布物の中の、外部のオリジンを指す参照を探す。HTML と CSS は、読み込みに当たる参照(`src`、`href`、`url()`、`@import`)が、外部を指していないことを確かめる。JavaScript は、`http://`、`https://`、`//` で始まる文字列を、すべて挙げ、スクリプトの中の、許す一覧と比べる。一覧にないものがあれば、失敗とする。許す一覧には、読み込みに使われない文字列(名前空間を表す文字列など)を、実装の時点で、配布物を確かめて、挙げる。
 - **`-race`**: 並行の誤りを検出する機能は、cgo と、C言語のコンパイラを要する(2026-12-10 に、<https://go.dev/doc/articles/race_detector> で確かめた)。自動テストは、C言語のコンパイラを含む、Go のイメージで実行する。実行ファイルのビルドは、cgo を無効にして行う([ADR-0006](../adr/0006-message-store.md))。Go の公式のイメージが、コンパイラを含むことは、確かめていない(「実装の工程で確かめること」)。
 
@@ -792,7 +797,7 @@ deps:
 
 次の順で、実装します。構造の検査を、最初に通すのは、以後のコードを、検査の下で書くためです。
 
-1. 開発環境と、1つの手順の骨組み(`Dockerfile`、`compose.yaml`、`scripts/check.sh`)。空のパッケージと、go-arch-lint の設定。検出の確認(WS-34)。
+1. 開発環境と、1つの手順の骨組み(`Dockerfile`、`compose.yaml`、`Makefile`)。空のパッケージと、go-arch-lint の設定。検出の確認(WS-34)。
 2. ドメイン。
 3. 入力ポート、出力ポートと、ユースケース。
 4. 出力側のアダプター(固定ユーザー、保管、配信)。
