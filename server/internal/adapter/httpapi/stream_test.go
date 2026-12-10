@@ -1,0 +1,268 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
+)
+
+// startServer は、ハンドラーを、実際の接続で受け付ける。Host は、127.0.0.1 になる。
+func startServer(t *testing.T, fx *fixture) (wsURL string) {
+	t.Helper()
+	srv := httptest.NewServer(fx.handler)
+	t.Cleanup(srv.Close)
+	return "ws" + strings.TrimPrefix(srv.URL, "http")
+}
+
+func testContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+func dial(t *testing.T, ctx context.Context, url string) *websocket.Conn {
+	t.Helper()
+	conn, resp, err := websocket.Dial(ctx, url, nil)
+	if err != nil {
+		t.Fatalf("配信の接続を、開けなかった: %v", err)
+	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	conn.SetReadLimit(-1)
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	return conn
+}
+
+// 配信の接続は、仮の身元を、問い合わせの引数から取り出して、入力に入れる(WS-21)。
+// 口に渡したメッセージは、通信の形に直して、接続へ書き込む。
+func TestStream_DeliversFrames(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testContext(t)
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?user=bob")
+
+	sink := fx.subscribe.waitSink(t, 0)
+	if got := fx.subscribe.calls[0]; got != (inport.SubscribeInput{Identity: "bob"}) {
+		t.Errorf("入力が違う: %+v", got)
+	}
+
+	sink.Deliver(inport.MessageOutput{
+		PartnerID: "alice", Position: 3, SenderID: "alice", Body: "やあ\nボブ",
+		SentAt: time.Date(2026, 12, 10, 4, 5, 6, 123_000_000, time.UTC),
+	})
+	typ, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if typ != websocket.MessageText {
+		t.Errorf("文字のメッセージでない: %v", typ)
+	}
+	want := `{"type":"message","message":{"partnerId":"alice","position":3,"senderId":"alice","body":"やあ\nボブ","sentAt":"2026-12-10T04:05:06.123Z"}}`
+	if string(data) != want {
+		t.Errorf("配信の形が違う:\n got %s\nwant %s", data, want)
+	}
+
+	// 口に渡した順に、書き込む。
+	for i := int64(4); i <= 6; i++ {
+		sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: i})
+	}
+	for i := int64(4); i <= 6; i++ {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var frame struct {
+			Message struct {
+				Position int64 `json:"position"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal(data, &frame); err != nil || frame.Message.Position != i {
+			t.Errorf("順が違う: %s", data)
+		}
+	}
+}
+
+// 端末が、接続を閉じると、登録を解除する(利用者の選び直しで、前の利用者に宛てたメッセージが、届かなくなる。WS-31)。
+func TestStream_ClientCloseCancelsSubscription(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testContext(t)
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?user=alice")
+	fx.subscribe.waitSink(t, 0)
+
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+	fx.subscribe.waitCancelled(t)
+}
+
+// WS-21: 拒否された場合は、配信の接続を、受け付けない。
+func TestStream_RejectedIdentityIsNotAccepted(t *testing.T) {
+	fx := newFixture(t)
+	fx.subscribe.err = &inport.RejectedError{Reason: inport.ReasonIdentity}
+	ctx := testContext(t)
+
+	conn, resp, err := websocket.Dial(ctx, startServer(t, fx)+"/api/stream", nil)
+	if err == nil {
+		_ = conn.CloseNow()
+		t.Fatal("拒否されたのに、接続が受け付けられた")
+	}
+	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("応答が違う: %v", resp)
+	}
+	_ = resp.Body.Close()
+	if len(fx.subscribe.calls) != 1 || fx.subscribe.calls[0].Identity != "" {
+		t.Errorf("入力の身元が違う: %+v", fx.subscribe.calls)
+	}
+}
+
+// WS-25: 別のオリジンからの、配信の接続の要求を、受け付けない。登録は、残らない。
+func TestStream_CrossOriginIsNotAccepted(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testContext(t)
+
+	conn, resp, err := websocket.Dial(ctx, startServer(t, fx)+"/api/stream?user=alice", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"http://evil.example"}},
+	})
+	if err == nil {
+		_ = conn.CloseNow()
+		t.Fatal("別のオリジンからの接続が、受け付けられた")
+	}
+	if resp != nil {
+		t.Logf("別のオリジンからの接続の要求への、状態コード: %d", resp.StatusCode)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("状態コードが違う: %d", resp.StatusCode)
+		}
+		_ = resp.Body.Close()
+	}
+	// 接続を受け付ける前に行った登録は、解除されている。
+	fx.subscribe.waitCancelled(t)
+}
+
+// 同じオリジンからの接続は、受け付ける。
+func TestStream_SameOriginIsAccepted(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testContext(t)
+	url := startServer(t, fx)
+	conn, resp, err := websocket.Dial(ctx, url+"/api/stream?user=alice", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": []string{"http" + strings.TrimPrefix(url, "ws")}},
+	})
+	if err != nil {
+		t.Fatalf("同じオリジンからの接続が、受け付けられなかった: %v", err)
+	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	_ = conn.CloseNow()
+}
+
+// 端末へ届ける口は、待ち行列に入れるだけで、待たない。いっぱいの場合は、あふれたことを記録して、以後を捨てる。
+func TestStreamSink_QueueAndOverflow(t *testing.T) {
+	sink := newStreamSink()
+	for i := 0; i < streamQueueSize; i++ {
+		sink.Deliver(inport.MessageOutput{Position: int64(i)})
+	}
+	select {
+	case <-sink.overflow:
+		t.Fatal("待ち行列の大きさまでで、あふれた")
+	default:
+	}
+	if len(sink.queue) != streamQueueSize {
+		t.Fatalf("待ち行列の件数が違う: %d", len(sink.queue))
+	}
+
+	done := make(chan struct{})
+	go func() {
+		// 呼び出した側を、待たせない。
+		sink.Deliver(inport.MessageOutput{Position: 999})
+		sink.Deliver(inport.MessageOutput{Position: 1000})
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("いっぱいの待ち行列への Deliver が、待たされた")
+	}
+	select {
+	case <-sink.overflow:
+	default:
+		t.Fatal("あふれたことが、記録されていない")
+	}
+	if len(sink.queue) != streamQueueSize {
+		t.Errorf("あふれた後に、待ち行列が変わった: %d", len(sink.queue))
+	}
+}
+
+// 書き込みが進まない接続で、待ち行列があふれた場合は、その端末への配信をやめ、登録を解除して、接続を閉じる。
+// 口の Deliver は、その間も、待たされない(送信の応答と、ほかの端末への配信を、止めない)。
+func TestStream_OverflowEndsDelivery(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testContext(t)
+	// 端末は、接続を開いたまま、読み取らない。
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?user=bob")
+	sink := fx.subscribe.waitSink(t, 0)
+
+	big := strings.Repeat("あ", 1<<20/3)
+	deadline := time.After(20 * time.Second)
+	for i := 0; ; i++ {
+		start := time.Now()
+		sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: int64(i), Body: big})
+		if d := time.Since(start); d > time.Second {
+			t.Fatalf("Deliver が、待たされた: %v", d)
+		}
+		select {
+		case <-fx.subscribe.cancelled:
+			// 接続は、サーバーの側から、閉じられている。
+			for {
+				if _, _, err := conn.Read(ctx); err != nil {
+					return
+				}
+			}
+		case <-deadline:
+			t.Fatal("待ち行列があふれても、登録が、解除されなかった")
+		default:
+		}
+		if i > 2000 {
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// サーバーを停止するときは、開いている配信の接続を閉じる。
+func TestClose_ClosesOpenStreams(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testContext(t)
+	wsURL := startServer(t, fx)
+	conn := dial(t, ctx, wsURL+"/api/stream?user=alice")
+	fx.subscribe.waitSink(t, 0)
+
+	closed := make(chan struct{})
+	go func() {
+		fx.handler.Close(ctx)
+		close(closed)
+	}()
+
+	if _, _, err := conn.Read(ctx); err == nil {
+		t.Error("接続が、閉じられていない")
+	}
+	select {
+	case <-closed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close が、戻らなかった")
+	}
+	fx.subscribe.waitCancelled(t)
+
+	// 停止の後は、新しい接続を、受け付けない。
+	if c, resp, err := websocket.Dial(ctx, wsURL+"/api/stream?user=alice", nil); err == nil {
+		_ = c.CloseNow()
+		t.Error("停止の後に、接続が受け付けられた")
+	} else if resp != nil {
+		_ = resp.Body.Close()
+	}
+}

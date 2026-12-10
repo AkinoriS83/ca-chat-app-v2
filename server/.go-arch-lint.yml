@@ -1,0 +1,33 @@
+# 構造の検査の設定。層と、import してよいものは、ADR-0003「依存規則と、飛ばし禁止」の表の通りである。
+# パッケージを加えるときは、ここで、層を割り当てる。割り当てのないパッケージは、違反になる。
+# 標準ライブラリの制限(net/http、database/sql)は、この道具では書けないため、.golangci.yml の depguard に書く。
+# 注入の検査(deepScan)は、既定のまま、有効である。関数に渡す値の型が属する部品に、受け取る側の部品が
+# 依存してよいことを求めるため、組み立てでは、アダプターを、出力ポートの型の変数にしてから、ユースケースに渡す。
+version: 3
+workdir: .
+allow:
+  depOnAnyVendor: false
+components:
+  domain:      { in: internal/domain/** }
+  inport:      { in: internal/usecase/inport/** }
+  outport:     { in: internal/usecase/outport/** }
+  usecase:     { in: internal/usecase }
+  httpapi:     { in: internal/adapter/httpapi/** }
+  sqlitestore: { in: internal/adapter/sqlitestore/** }
+  memdelivery: { in: internal/adapter/memdelivery/** }
+  fixeduser:   { in: internal/adapter/fixeduser/** }
+  main:        { in: cmd/server/** }
+# 外部の依存物。「/**」は、根のパッケージに当たらないため、根と、その下を、並べて書く。
+vendors:
+  websocket: { in: [github.com/coder/websocket, github.com/coder/websocket/**] }
+  sqlite:    { in: [modernc.org/sqlite, modernc.org/sqlite/**] }
+deps:
+  outport:     { mayDependOn: [domain] }
+  usecase:     { mayDependOn: [domain, inport, outport] }
+  httpapi:     { mayDependOn: [inport], canUse: [websocket] }
+  sqlitestore: { mayDependOn: [outport, domain], canUse: [sqlite] }
+  memdelivery: { mayDependOn: [outport, domain] }
+  fixeduser:   { mayDependOn: [outport, domain] }
+  # 組み立ては、すべての層を import できる。websocket は、ハンドラーから保管までを通すテストが、
+  # 配信の接続を開くために使う(テストのファイルだけを、分けて許す書き方は、ない)。
+  main:        { anyProjectDeps: true, canUse: [websocket] }

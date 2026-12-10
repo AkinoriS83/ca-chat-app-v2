@@ -1,0 +1,9 @@
+# 依存物と、ビルドの結果。コンテナの中で作り、リポジトリには、置かない。
+node_modules/
+dist/
+# E2Eテストの結果
+e2e/test-results/
+e2e/playwright-report/
+# 保管データ。リポジトリの作業の場所には、置かない(ADR-0009)。
+*.db
+*.db-journal
