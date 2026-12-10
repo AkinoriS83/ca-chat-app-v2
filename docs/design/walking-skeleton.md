@@ -23,8 +23,8 @@
 | 受け付ける名前(Host)の指定の仕方 | [ADR-0005](../adr/0005-communication.md) | 「組み立てと、起動時の指定」 |
 | 保管した順の位置の表し方。完了の応答と、配信の、突き合わせの方法 | [ADR-0005](../adr/0005-communication.md)「帰結」 | 「ドメイン」「保管のアダプター」、「クライアント」の「状態と手順」 |
 | 「接続が切れていると、端末が分かっている」の判定 | [ADR-0005](../adr/0005-communication.md)「帰結」 | 「クライアント」の「状態と手順」 |
-| 表の構成、書き込みを待つ時間、インメモリでの接続の扱い、ポートの操作の形 | [ADR-0006](../adr/0006-message-store.md) | 「ポート」「保管のアダプター」 |
-| 配信のポートの形、待ち行列の大きさと、あふれたときの扱い、利用者を選び直すときの、端末の側の手順 | [ADR-0007](../adr/0007-delivery-registry.md) | 「ポート」「ハンドラー」の「配信の接続」、「クライアント」の「状態と手順」 |
+| 表の構成、書き込みを待つ時間、インメモリでの接続の扱い、出力ポートの操作の形 | [ADR-0006](../adr/0006-message-store.md) | 「出力ポート」「保管のアダプター」 |
+| 配信の出力ポートの形、待ち行列の大きさと、あふれたときの扱い、利用者を選び直すときの、端末の側の手順 | [ADR-0007](../adr/0007-delivery-registry.md) | 「出力ポート」「ハンドラー」の「配信の接続」、「クライアント」の「状態と手順」 |
 | 道具の設定と、スクリプトの名前 | [ADR-0008](../adr/0008-check-and-test-tools.md) | 「検査とテスト」 |
 | Compose のファイルの内容、ポートの番号、命令 | [ADR-0009](../adr/0009-dev-environment.md) | 「開発環境」 |
 
@@ -45,7 +45,8 @@ server/                      サーバー(Go のモジュールの根)
   cmd/server/                組み立て
   internal/domain/           ドメイン
   internal/usecase/          ユースケース
-  internal/usecase/port/     ポート
+  internal/usecase/inport/   入力ポート
+  internal/usecase/outport/  出力ポート
   internal/adapter/httpapi/      アダプター(入力側): ハンドラー
   internal/adapter/sqlitestore/  アダプター(出力側): 保管
   internal/adapter/memdelivery/  アダプター(出力側): 配信の宛先の保持
@@ -56,7 +57,7 @@ e2e/                         E2Eテスト(Playwright)
 
 - サーバーを、`server/` の下に置くのは、Go の道具が、クライアントの依存物の置き場所(`client/node_modules`)を、走査しないようにするためである。`server/` から見た、パッケージの配置は、[ADR-0003](../adr/0003-layer-composition.md) の案の通りである。
 - モジュールの名前は、実装の時点で、リポジトリの場所に合わせて定める。
-- 出力側のアダプターは、ポートごとに、パッケージを分ける。固定ユーザーのアダプターを、保管のアダプターと分けるのは、仮実装の箇所を、パッケージの単位で示し(WS-22)、フェーズ1で、パッケージごと置き換えるためである。
+- 出力側のアダプターは、出力ポートごとに、パッケージを分ける。固定ユーザーのアダプターを、保管のアダプターと分けるのは、仮実装の箇所を、パッケージの単位で示し(WS-22)、フェーズ1で、パッケージごと置き換えるためである。
 
 実行時の構成は、1つのプロセスです([ADR-0009](../adr/0009-dev-environment.md))。サーバーが、クライアントの配布物、操作の要求、配信の接続を、1つのポートで受け付けます。
 
@@ -67,25 +68,26 @@ e2e/                         E2Eテスト(Playwright)
 | パッケージ | 層 | `import` してよい、サーバーの中のパッケージ | 使ってよい外部の依存物 |
 |---|---|---|---|
 | `internal/domain` | ドメイン | なし | なし |
-| `internal/usecase/port` | ポート | `domain` | なし |
-| `internal/usecase` | ユースケース | `domain`、`port` | なし |
-| `internal/adapter/httpapi` | アダプター(入力側) | `usecase` | `github.com/coder/websocket` |
-| `internal/adapter/sqlitestore` | アダプター(出力側) | `port`、`domain` | `modernc.org/sqlite` |
-| `internal/adapter/memdelivery` | アダプター(出力側) | `port`、`domain` | なし |
-| `internal/adapter/fixeduser` | アダプター(出力側) | `port`、`domain` | なし |
+| `internal/usecase/inport` | 入力ポート | なし | なし |
+| `internal/usecase/outport` | 出力ポート | `domain` | なし |
+| `internal/usecase` | ユースケース | `domain`、`inport`、`outport` | なし |
+| `internal/adapter/httpapi` | アダプター(入力側) | `inport` | `github.com/coder/websocket` |
+| `internal/adapter/sqlitestore` | アダプター(出力側) | `outport`、`domain` | `modernc.org/sqlite` |
+| `internal/adapter/memdelivery` | アダプター(出力側) | `outport`、`domain` | なし |
+| `internal/adapter/fixeduser` | アダプター(出力側) | `outport`、`domain` | なし |
 | `cmd/server` | 組み立て | すべて | なし(ドライバは、保管のアダプターが、読み込む) |
 
 本スライスのフローが通過する境界と、境界に置くものは、次の通りです。これ以外の、境界のインターフェイスとデータ構造は、置きません(WS-35)。
 
 | 境界 | インターフェイス | データ構造 |
 |---|---|---|
-| ハンドラーと、ユースケースの間 | ユースケースの、操作ごとの型の、公開するメソッド。`usecase.DeliverySink`(ユースケースが定義する、端末へ届ける口) | 操作ごとの入力(`SendMessageInput`、`ReadHistoryInput`、`SubscribeInput`)、結果(`MessageOutput`、`UserOutput`)、拒否(`RejectedError`)、登録の解除(`Subscription`) |
-| ユースケースと、出力側のアダプターの間 | `port.UserDirectory`、`port.MessageStore`、`port.DeliveryRegistry`、`port.MessageSink`(ポートが定義する、端末へ届ける口) | なし(ドメインの型を、そのまま使う) |
+| ハンドラーと、ユースケースの間(入力ポート) | 操作ごとの口(`inport.ListUsers`、`inport.SendMessage`、`inport.ReadHistory`、`inport.Subscribe`)。`inport.DeliverySink`(入力ポートが定義する、端末へ届ける口) | 操作ごとの入力(`SendMessageInput`、`ReadHistoryInput`、`SubscribeInput`)、結果(`MessageOutput`、`UserOutput`)、拒否(`RejectedError`) |
+| ユースケースと、出力側のアダプターの間(出力ポート) | `outport.UserDirectory`、`outport.MessageStore`、`outport.DeliveryRegistry`、`outport.MessageSink`(出力ポートが定義する、端末へ届ける口) | なし(ドメインの型を、そのまま使う) |
 
-ハンドラーが呼ぶ口は、Go のインターフェイスとしては、定義しません。ハンドラーは、ユースケースの型を、そのまま受け取ります。理由は、次の2点です。
+ハンドラーが呼ぶ口は、入力ポートに、操作ごとのインターフェイスとして定義します。ハンドラーは、ユースケースの型ではなく、このインターフェイスを、組み立てから受け取り、サーバーの中のパッケージは、`inport` だけを `import` します([ADR-0003](../adr/0003-layer-composition.md)「理由」の「入力側の依存を、入力ポートに限る理由」)。
 
-- ハンドラーを通すテストは、実際の部品を組み立てて行う([ADR-0008](../adr/0008-check-and-test-tools.md)「テストの割り当て」)。ユースケースを、偽のものに替える箇所が、ない。
-- ハンドラーのパッケージに、インターフェイスを定義しなければ、組み立てが、そこへ、出力側のアダプターを渡す経路([ADR-0003](../adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」)は、書けない。
+- ハンドラーのパッケージには、呼ぶ口としてのインターフェイスを、定義しない。組み立てが、そこへ、出力側のアダプターを渡す経路([ADR-0003](../adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」)を、書かないためである。
+- ハンドラーのテストでは、入力ポートを、テストの中に書いた、偽の実装に替える(「テストの割り当て」)。
 
 ## ドメイン
 
@@ -118,9 +120,9 @@ e2e/                         E2Eテスト(Playwright)
   - 順序は、仕様に定めがなく、本書で定める(「開発者の確認が要る点」)。
 - **保管からの再現**: 保管のアダプターは、保管した値から、`Message` を組み立て直す。このとき、本文と、送信の識別子の検証を、やり直さない。規則を改めた後も、保管済みのメッセージを、読めるようにするためである。検証を通らない値から、`Body` を作る経路は、保管からの再現に限る。この点は、機械的に検査されないため、レビューで確かめる。
 
-## ポート
+## 出力ポート
 
-`internal/usecase/port` に、次の4つのインターフェイスを置きます。
+`internal/usecase/outport` に、次の4つのインターフェイスを置きます。
 
 ```go
 // 利用者を引く。本スライスでは、固定ユーザー(WS-T1)が、背後にある。
@@ -143,7 +145,7 @@ type MessageStore interface {
 	Latest(ctx context.Context, pair domain.Pair, limit int) ([]domain.Message, error)
 }
 
-// ポートが定義する、端末へ届ける口。ユースケースが実装する。呼び出した側を、待たせない。
+// 出力ポートが定義する、端末へ届ける口。ユースケースが実装する。呼び出した側を、待たせない。
 type MessageSink interface {
 	Deliver(msg domain.Message)
 }
@@ -161,18 +163,33 @@ type DeliveryRegistry interface {
 - `Save` の `created` は、配信するかどうかを、ユースケースが決めるために返す。
 - `DeliveryRegistry` の操作は、失敗を返さない。届けられなかった場合の扱いは、口と、接続を持つハンドラーが行うためである([ADR-0007](../adr/0007-delivery-registry.md)「配信の失敗」)。
 
-## ユースケース
+## 入力ポート
 
-`internal/usecase` に、操作ごとに、型を1つ置きます。それぞれが、使うポートだけを受け取ります。
+`internal/usecase/inport` に、ハンドラーが呼ぶ口、配信でハンドラーが実装する口と、受け渡すデータ構造を置きます。サーバーの中のパッケージを、`import` しません。手順を、置きません。
 
-| 型 | 操作 | 使うポート | フロー |
-|---|---|---|---|
-| `ListUsers` | 固定ユーザーの一覧を返す | `UserDirectory` | WS-T2、WS-T3(仮実装) |
-| `SendMessage` | メッセージを送る | `UserDirectory`、`MessageStore`、`DeliveryRegistry` | UC-09 |
-| `ReadHistory` | 会話を開いて、履歴を読む | `UserDirectory`、`MessageStore` | UC-11 |
-| `Subscribe` | 配信を受け始める | `UserDirectory`、`DeliveryRegistry` | UC-09 基本フロー 3、UC-11 A1 |
+### 呼ぶ口
 
-操作ごとの型にするのは、操作が使うポートを、型の定義から読めるようにするためと、仮実装の操作(`ListUsers`)を、フェーズ1で、型ごと取り除くためです。
+操作ごとに、インターフェイスを1つ置きます。ユースケースが、実装します(「ユースケース」)。
+
+```go
+type ListUsers interface {
+	Execute(ctx context.Context) ([]UserOutput, error)
+}
+type SendMessage interface {
+	Execute(ctx context.Context, in SendMessageInput) (MessageOutput, error)
+}
+type ReadHistory interface {
+	Execute(ctx context.Context, in ReadHistoryInput) ([]MessageOutput, error)
+}
+type Subscribe interface {
+	// sink を、操作している利用者の、配信の宛先として登録する。戻り値の関数は、登録を解除する。何度呼んでもよい。
+	Execute(ctx context.Context, in SubscribeInput, sink DeliverySink) (cancel func(), err error)
+}
+```
+
+- 操作ごとに分けるのは、ユースケースの型と、1対1に対応させ、仮実装の操作(`ListUsers`)を、フェーズ1で、口ごと取り除くためである。
+- どのメソッドも、引数か戻り値に、入力ポートが定義する型を含む。入力ポートを `import` できないパッケージが、口を実装できないようにするためである([ADR-0003](../adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」)。
+- 登録の解除は、関数で返す。`outport.DeliveryRegistry.Register` の戻り値と、同じ形であり、解除のための型を、入力ポートに置かずに済む。
 
 ### データ構造
 
@@ -206,25 +223,21 @@ type MessageOutput struct {
 	SendID    string    // 受け取る利用者が、送信者である場合にだけ、入れる。そのほかは、空
 }
 
-// ユースケースが定義する、端末へ届ける口。ハンドラーが、配信の接続ごとに実装する。呼び出した側を、待たせない。
+// 入力ポートが定義する、端末へ届ける口。ハンドラーが、配信の接続ごとに実装する。呼び出した側を、待たせない。
 type DeliverySink interface {
 	Deliver(out MessageOutput)
 }
-
-// 登録の解除。Cancel は、何度呼んでもよい。
-type Subscription struct{ /* 公開する項目は、ない */ }
-func (s Subscription) Cancel()
 ```
 
 - `MessageOutput` は、送信の完了の応答、履歴、配信の、3つで使う。3つとも、同じメッセージを、端末へ渡すためである。
 - `MessageOutput` は、受け取る利用者から見た形に、ユースケースが変換する。会話を、相手で指定すること(WS-D8)に合わせ、端末が、届いたメッセージの会話を、相手のIDだけで見分けられるようにする。
 - `SendID` を、送信者に渡す場合に限るのは、完了の応答と、配信を、突き合わせるのに使うのが、送信者の端末だけであるためである([ADR-0005](../adr/0005-communication.md)「帰結」)。
 - `MessageOutput` に、送信者の表示名は、含めない。端末は、送信者のIDから、利用者の一覧(`ListUsers` の結果)を引いて、表示名を示す。含めない理由は、「開発者の確認が要る点」に書く。
-- 公開する型の項目に、ドメインとポートの型を使わない([ADR-0003](../adr/0003-layer-composition.md)「内側の型を、外側に見せる範囲」)。IDは、文字列で受け渡す。
+- 入力ポートは、ドメインと出力ポートを `import` できないため、項目に、それらの型を使えない([ADR-0003](../adr/0003-layer-composition.md)「内側の型を、外側に見せる範囲」)。IDは、文字列で受け渡す。型を定めない項目(`any` など)は、置かない。
 
 ### 拒否と、処理の失敗
 
-ユースケースは、拒否を、`RejectedError`(理由を持つ、ユースケースのエラーの型)で返します。ドメインのエラーは、ユースケースが、理由に変換します。そのほかのエラーは、すべて、処理の失敗です。
+ユースケースは、拒否を、`inport.RejectedError`(理由を持つ、エラーの型)で返します。型と、理由の値は、入力ポートが定義します。ドメインのエラーは、ユースケースが、理由に変換します。そのほかのエラーは、すべて、処理の失敗です。
 
 | 理由(`Reason`) | 当たる場合 | 基準 |
 |---|---|---|
@@ -236,11 +249,25 @@ func (s Subscription) Cancel()
 | `ReasonBodyEmpty` | 本文が、空である | WS-08 |
 | `ReasonBodyTooLong` | 本文が、長さの上限を超える | WS-08 |
 
+## ユースケース
+
+`internal/usecase` に、操作ごとに、型を1つ置きます。それぞれが、入力ポートの口を1つ実装し、使う出力ポートだけを受け取ります。
+
+| 型 | 実装する口 | 操作 | 使う出力ポート | フロー |
+|---|---|---|---|---|
+| `ListUsers` | `inport.ListUsers` | 固定ユーザーの一覧を返す | `UserDirectory` | WS-T2、WS-T3(仮実装) |
+| `SendMessage` | `inport.SendMessage` | メッセージを送る | `UserDirectory`、`MessageStore`、`DeliveryRegistry` | UC-09 |
+| `ReadHistory` | `inport.ReadHistory` | 会話を開いて、履歴を読む | `UserDirectory`、`MessageStore` | UC-11 |
+| `Subscribe` | `inport.Subscribe` | 配信を受け始める | `UserDirectory`、`DeliveryRegistry` | UC-09 基本フロー 3、UC-11 A1 |
+
+- 操作ごとの型にするのは、操作が使う出力ポートを、型の定義から読めるようにするためと、仮実装の操作(`ListUsers`)を、フェーズ1で、型ごと取り除くためである。
+- 型が、口を実装していることは、ユースケースのパッケージの中で、コンパイルの時点で確かめる(`var _ inport.SendMessage = (*SendMessage)(nil)` の形)。
+
 ### 手順
 
 操作している利用者の決定と、会話の決定は、操作に共通の手順とし、ユースケースのパッケージの中の、公開しない関数にします。
 
-- **操作している利用者の決定**(WS-D7): `Identity` を、利用者のIDとして、`UserDirectory.Find` で引く。空である場合と、見つからない場合は、`ReasonIdentity` で拒否する。引けなかった場合(ポートが、エラーを返した)は、処理の失敗とし、操作を行わない(WS-27)。
+- **操作している利用者の決定**(WS-D7): `Identity` を、利用者のIDとして、`UserDirectory.Find` で引く。空である場合と、見つからない場合は、`ReasonIdentity` で拒否する。引けなかった場合(出力ポートが、エラーを返した)は、処理の失敗とし、操作を行わない(WS-27)。
 - **会話の決定**(WS-D8): 操作している利用者と、`PartnerID` から、`domain.NewPair` で、2人を決める。自分自身である場合は、`ReasonPartnerIsSelf` で拒否する。続けて、相手を、`UserDirectory.Find` で引き、見つからない場合は、`ReasonPartnerNotFound` で拒否する。送信と、履歴の取得は、この同じ関数を通るため、同じ理由で拒否する(WS-17)。
 
 **`SendMessage`** は、次の順で行います。順序は、WS-D2 が定めるものです。相手と本文の間の順序は、本書で定めます(「開発者の確認が要る点」)。
@@ -261,17 +288,17 @@ func (s Subscription) Cancel()
 
 **`ListUsers`** は、`UserDirectory.List` の結果を、`UserOutput` に詰め替えて返します。仮の身元を、求めません(仕様「拒否と、送信の失敗」の、利用者を選ぶための操作)。相手の候補(WS-T3)は、クライアントが、この結果から、自分を除いて示します。相手の候補のための操作を、別に置かないのは、どちらも、固定ユーザーの一覧であり、フェーズ1で、ともに取り除くためです。自分自身を相手とする操作は、サーバーが拒否します(WS-07、WS-17)。
 
-**`Subscribe`** は、操作している利用者を決め、ハンドラーの口(`DeliverySink`)を、ポートの口(`MessageSink`)に包んで、`DeliveryRegistry.Register` で登録し、解除のための `Subscription` を返します。
+**`Subscribe`** は、操作している利用者を決め、ハンドラーの口(`inport.DeliverySink`)を、出力ポートの口(`outport.MessageSink`)に包んで、`DeliveryRegistry.Register` で登録し、解除の関数を返します。
 
 - 包む口は、ユースケースの中の、公開しない型とする。登録した利用者を、覚えておく。`Deliver` は、メッセージの会話の2人に、その利用者が含まれない場合は、何もしない(AC-6)。含まれる場合は、その利用者から見た `MessageOutput` に変換して、ハンドラーの口へ渡す。
 - 宛先の絞り込みは、`SendMessage` の手順7が行う。包む口での確認は、届ける時点の、最後の確認である(R-4)。
-- ハンドラーは、接続が切れた、または、届けられなくなったときに、`Subscription.Cancel` を呼ぶ。登録の解除は、ユースケースが返した値を通して行われ、ハンドラーは、配信のアダプターを、直接は呼ばない([ADR-0007](../adr/0007-delivery-registry.md)「登録の経路」)。
+- ハンドラーは、接続が切れた、または、届けられなくなったときに、解除の関数を呼ぶ。登録の解除は、ユースケースが返した関数を通して行われ、ハンドラーは、配信のアダプターを、直接は呼ばない([ADR-0007](../adr/0007-delivery-registry.md)「登録の経路」)。
 
 パススルーに当たるかどうか(`ListUsers`、`Subscribe`)と、境界要素の数は、スライスの完了時に数えます([ADR-0010](../adr/0010-observation-record.md)「スライスの完了時に数えるもの」)。
 
 ## 保管のアダプター
 
-`internal/adapter/sqlitestore` が、`port.MessageStore` を実装します。SQL と、SQLite に固有の記述は、このパッケージの外に出しません。
+`internal/adapter/sqlitestore` が、`outport.MessageStore` を実装します。SQL と、SQLite に固有の記述は、このパッケージの外に出しません。
 
 ### 表
 
@@ -338,7 +365,7 @@ CREATE TABLE IF NOT EXISTS messages (
 
 ## 配信のアダプター
 
-`internal/adapter/memdelivery` が、`port.DeliveryRegistry` を実装します。
+`internal/adapter/memdelivery` が、`outport.DeliveryRegistry` を実装します。
 
 - 利用者のIDごとに、登録された口の集まりを、プロセスのメモリに持つ。排他の仕組み(読み取りと書き込みを分けるロック)で守る。
 - `Register` は、口を加え、解除の関数を返す。解除の関数は、その口だけを取り除く。同じ利用者の、ほかの端末の口は、残る。
@@ -347,18 +374,18 @@ CREATE TABLE IF NOT EXISTS messages (
 
 ## 固定ユーザーのアダプター
 
-`internal/adapter/fixeduser` が、`port.UserDirectory` を実装します。仮実装です(WS-T1)。
+`internal/adapter/fixeduser` が、`outport.UserDirectory` を実装します。仮実装です(WS-T1)。
 
 - 3人の固定ユーザー(仕様「仮実装」の表)を、コードの中の定数として持つ。保管先には、置かない。
 - `Find` は、IDが一致する固定ユーザーを返す。`List` は、3人を、決まった順(alice、bob、carol)で返す。
 
 ## ハンドラー
 
-`internal/adapter/httpapi` が、端末からの要求を受けます。経路の振り分けは、標準ライブラリ(`net/http`)で行います。
+`internal/adapter/httpapi` が、端末からの要求を受けます。経路の振り分けは、標準ライブラリ(`net/http`)で行います。入力ポートの、4つの口を、組み立てから受け取り、ユースケースを、口を通して呼びます。
 
 ### 経路
 
-| 要求 | 内容 | 仮の身元 | 呼ぶユースケース |
+| 要求 | 内容 | 仮の身元 | 呼ぶ入力ポート |
 |---|---|---|---|
 | `GET /api/users` | 固定ユーザーの一覧 | 要らない | `ListUsers` |
 | `GET /api/partners/{partner}/messages` | 会話を開いて、履歴を取得する | 要る | `ReadHistory` |
@@ -436,12 +463,12 @@ CREATE TABLE IF NOT EXISTS messages (
 
 `GET /api/stream` は、次の順で行います。
 
-1. 端末へ届ける口(`DeliverySink` の実装)を作る。口は、大きさ64の待ち行列を持つ。
+1. 端末へ届ける口(`inport.DeliverySink` の実装)を作る。口は、大きさ64の待ち行列を持つ。
 2. `Subscribe` を呼ぶ。拒否された場合は、接続を受け付けずに、「応答の種類」の通りに応答する(WS-21)。
-3. 接続を受け付ける。受け付けられなかった場合は、`Subscription.Cancel` を呼んで、終わる。
+3. 接続を受け付ける。受け付けられなかった場合は、解除の関数を呼んで、終わる。
 4. 接続が閉じたことを知るために、読み取りを、ライブラリに任せる(本スライスでは、端末からサーバーへの向きに、データを送らない)。
 5. 待ち行列から、メッセージを取り出し、「データの形」の通りに直して、接続へ書き込む。接続が閉じるか、書き込みに失敗するか、待ち行列があふれるまで、繰り返す。
-6. 終わるときに、`Subscription.Cancel` を呼び、接続を閉じる。
+6. 終わるときに、解除の関数を呼び、接続を閉じる。
 
 - **口の `Deliver`**: 待ち行列に入れる。待たない。待ち行列が、いっぱいの場合は、その端末への配信を、やめる(手順5を終わらせ、手順6へ進む)。入らなかったメッセージと、待ち行列に残ったメッセージは、その端末に、届かない。端末は、会話を開き直すと、履歴として読める(WS-D6)。
 - **大きさを64とする理由**: 想定規模の、通常のやり取りでは、いっぱいにならず、書き込みが進まない接続が、メモリに持つ量に、上限(メッセージ64件)を置ける値として、置く(AIの見立て。計測は、していない)。
@@ -459,9 +486,9 @@ CREATE TABLE IF NOT EXISTS messages (
 
 ## 組み立てと、起動時の指定
 
-`cmd/server` が、部品を生成してつなぎ、サーバーを起動します。生成の順は、固定ユーザーのアダプター、保管のアダプター、配信のアダプター、ユースケース(4つ)、ハンドラーです。
+`cmd/server` が、部品を生成してつなぎ、サーバーを起動します。生成の順は、固定ユーザーのアダプター、保管のアダプター、配信のアダプター、ユースケース(4つ)、ハンドラーです。ハンドラーには、ユースケースを、入力ポートの口として渡します。入力ポートの口を実装する型を、組み立てには、書きません([ADR-0003](../adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」)。
 
-- 部品を生成してつなぐ処理は、1つの関数(起動時の指定を受け取り、要求を受け付ける口と、後始末の関数を返す)にまとめる。この関数を、ハンドラーを通す自動テストが、呼ぶ(「テストの割り当て」)。
+- 部品を生成してつなぐ処理は、1つの関数(起動時の指定を受け取り、要求を受け付ける口と、後始末の関数を返す)にまとめる。この関数を、ハンドラーから保管までを通す自動テストが、呼ぶ(「テストの割り当て」)。
 - 終了の合図(SIGINT、SIGTERM)を受けたら、新しい要求の受け付けをやめ、配信の接続を閉じ、保管先を閉じて、終わる。
 
 起動時の指定は、命令の引数で受け取ります。環境ごとの値を置くファイルは、要りません(SEC-6)。
@@ -624,7 +651,7 @@ interface Transport {
 |---|---|---|
 | WS-T1 固定ユーザー | `internal/adapter/fixeduser`(パッケージの全体)。利用者のIDに、識別名を使うこと(「ドメイン」) | 登録した利用者を保管するアダプターに、替える |
 | WS-T2 利用者の選択 | ハンドラーが、要求から、仮の身元を取り出す箇所(「仮の身元」)。ユースケースの、操作している利用者の決定。クライアントの、利用者の選択の部分と、仮の身元を、要求に入れる箇所 | 認証に替える(AC-1)。認可の判定は、変えない |
-| WS-T2、WS-T3 利用者の一覧 | `port.UserDirectory` の `List`。ユースケースの `ListUsers`。`GET /api/users`。クライアントの、相手の候補の部分 | UC-08 に替えて、取り除く(AC-7) |
+| WS-T2、WS-T3 利用者の一覧 | `outport.UserDirectory` の `List`。入力ポートの `ListUsers` と、結果の `UserOutput`。ユースケースの `ListUsers`。`GET /api/users`。クライアントの、相手の候補の部分 | UC-08 に替えて、取り除く(AC-7) |
 
 ## 開発環境
 
@@ -683,7 +710,8 @@ allow:
   depOnAnyVendor: false
 components:
   domain:      { in: internal/domain/** }
-  port:        { in: internal/usecase/port/** }
+  inport:      { in: internal/usecase/inport/** }
+  outport:     { in: internal/usecase/outport/** }
   usecase:     { in: internal/usecase }
   httpapi:     { in: internal/adapter/httpapi/** }
   sqlitestore: { in: internal/adapter/sqlitestore/** }
@@ -694,15 +722,16 @@ vendors:
   websocket: { in: github.com/coder/websocket/** }
   sqlite:    { in: modernc.org/sqlite/** }
 deps:
-  port:        { mayDependOn: [domain] }
-  usecase:     { mayDependOn: [domain, port] }
-  httpapi:     { mayDependOn: [usecase], canUse: [websocket] }
-  sqlitestore: { mayDependOn: [port, domain], canUse: [sqlite] }
-  memdelivery: { mayDependOn: [port, domain] }
-  fixeduser:   { mayDependOn: [port, domain] }
+  outport:     { mayDependOn: [domain] }
+  usecase:     { mayDependOn: [domain, inport, outport] }
+  httpapi:     { mayDependOn: [inport], canUse: [websocket] }
+  sqlitestore: { mayDependOn: [outport, domain], canUse: [sqlite] }
+  memdelivery: { mayDependOn: [outport, domain] }
+  fixeduser:   { mayDependOn: [outport, domain] }
   main:        { anyProjectDeps: true }
 ```
 
+- `domain` と `inport` は、何も `import` できない部品であり、`deps` に挙げない。挙げない部品が、そう扱われるかは、検出の確認で確かめる(ドメインが、ユースケースを `import` する違反と、入力ポートが、ドメインを `import` する違反)。
 - どの部品にも当たらないパッケージを、無視する指定(`ignoreNotFoundComponents`)は、使わない。
 - テストのファイルを、検査から除く指定(`excludeFiles`)は、使わない。テストも、同じ規則に従わせる(「テストの割り当て」)。
 - 通信と保管に関わる標準ライブラリ(`net/http`、`database/sql`)の制限は、go-arch-lint で書けるかを、検出の確認で確かめる。書けない場合の扱いは、[ADR-0008](../adr/0008-check-and-test-tools.md)「構造の検査」の通りである。
@@ -715,14 +744,15 @@ deps:
 | 置き場所 | 対象 | 保管先 |
 |---|---|---|
 | `internal/domain` | 本文の検証、2人の組、送信の識別子 | — |
-| `internal/usecase` | 手順、判定の順序、拒否、失敗のときの扱い。ポートを、テストの中に書いた、偽の実装に替える | — |
+| `internal/usecase` | 手順、判定の順序、拒否、失敗のときの扱い。出力ポートを、テストの中に書いた、偽の実装に替える | — |
 | `internal/adapter/sqlitestore` | 保管と取得。同時の書き込み。再起動の後も残ること | インメモリ。同時の書き込みと、再起動は、一時的なファイル([ADR-0006](../adr/0006-message-store.md)) |
 | `internal/adapter/memdelivery` | 登録、解除、宛先への配信 | — |
-| `cmd/server` | ハンドラーから保管までを通す。組み立ての関数で、サーバーを組み立て、HTTP と WebSocket の要求を送る | インメモリ。テストごとに、新しく作る(WS-37) |
+| `internal/adapter/httpapi` | ハンドラーだけで決まる振る舞い。要求の読み取りと検証、仮の身元の取り出し、理由から応答への対応、送信元の確認、処理の失敗のときの応答、配信の接続の、待ち行列と解除。入力ポートを、テストの中に書いた、偽の実装に替える | — |
+| `cmd/server` | ハンドラーから保管までを通す。保管、または、配信を要する基準と、部品のつなぎ方を確かめる。組み立ての関数で、サーバーを組み立て、HTTP と WebSocket の要求を送る | インメモリ。テストごとに、新しく作る(WS-37) |
 | `client/src/chat` | 状態と手順。`Transport` を、偽の実装に替える | — |
 | `e2e/` | ブラウザを通した、アプリ全体。テストごとに、サーバーのプロセスを、`-db :memory:` で起動する | インメモリ |
 
-- ハンドラーを通すテストを、ハンドラーのパッケージではなく、組み立てのパッケージに置く。ハンドラーのパッケージのテストが、ユースケースを組み立てるには、ポートの実装が要り、ポートとドメインを `import` することになる。入力側は、どちらも `import` できない([ADR-0003](../adr/0003-layer-composition.md))。ハンドラーのパッケージには、ユースケースを要しないテスト(Host の確認、理由から応答への対応)だけを置く。
+- ハンドラーのテストは、2つに分ける。ハンドラーだけで決まる振る舞いは、ハンドラーのパッケージに置き、入力ポートを、偽の実装に替えて確かめる。テストのファイルが `import` する、サーバーの中のパッケージは、`inport` だけである([ADR-0003](../adr/0003-layer-composition.md))。保管、または、配信を要する基準と、部品のつなぎ方は、組み立てのパッケージに置き、実際の部品を組み立てて通す([ADR-0008](../adr/0008-check-and-test-tools.md)「テストの割り当て」)。
 - E2Eテストは、テストごとに、実行ファイルを、空いているポートの番号で起動し、`GET /api/users` が応答するまで待ってから、始める。終わったら、プロセスを止める。「別々のブラウザ」と、「同じブラウザの2つの端末」の表し方は、[ADR-0008](../adr/0008-check-and-test-tools.md)「テストの割り当て」の通りである。
 - 仮実装そのものに対する、異常系のテストは、仕様の基準(WS-19〜WS-21)が求めるものに限る。
 
@@ -735,20 +765,20 @@ deps:
 | WS-04 | E2E: 相手が、アプリを開いていない間と、別の会話を開いている間に、送信する |
 | WS-05 | `usecase`: 履歴の取得は、保管を呼ばない。`sqlitestore`: 最初の保管で、会話ができる |
 | WS-06 | `domain`: 2人の組は、渡す順に依らない。`sqlitestore`(ファイル): 2人が、同時に、最初のメッセージを保管する |
-| WS-07、WS-09、WS-17 | `usecase`: 拒否の理由。保管と配信を、呼ばない。`cmd/server`: 送信と、履歴の取得で、応答が同じ |
-| WS-08 | `domain`: 境界の値(1文字、4,000文字、4,001文字、CRLF を揃えて 4,000文字、全角の空白だけ、幅のない文字だけ、制御文字、向きを変える書式文字、本文の途中の U+200D)。`cmd/server`: 拒否の応答。UTF-8 として正しくない本体。E2E: 空の本文と、上限を超える本文で、理由が示される |
+| WS-07、WS-09、WS-17 | `usecase`: 拒否の理由。保管と配信を、呼ばない。`httpapi`: 送信と、履歴の取得で、応答が同じ |
+| WS-08 | `domain`: 境界の値(1文字、4,000文字、4,001文字、CRLF を揃えて 4,000文字、全角の空白だけ、幅のない文字だけ、制御文字、向きを変える書式文字、本文の途中の U+200D)。`httpapi`: 拒否の応答。UTF-8 として正しくない本体。E2E: 空の本文と、上限を超える本文で、理由が示される |
 | WS-10 | `client/src/chat`: 10秒。処理の失敗。応答を得られない場合。送り直しが、同じ識別子と本文を使う。遅れて届いた完了 |
 | WS-11 | `usecase`: 同じ送信は、相手と本文を検証せずに、完了を返す。拒否した後の、同じ識別子は、検証し直す。`sqlitestore`(ファイル): 同じ送信を、同時に保管する。`client/src/chat`: 完了の応答と、配信が、1つになる |
 | WS-12 | `sqlitestore`(ファイル): 同時の保管で、位置が重複しない。`client/src/chat`: 届いた順に依らず、位置で並ぶ。E2E: 2つの端末と、開き直した後で、順序が同じ |
 | WS-13 | `sqlitestore`(ファイル): 閉じて、開き直した後に、取得できる。動作検証 |
-| WS-14、WS-15 | `sqlitestore`: 51件を保管して、最新の50件が、順序の通りに返る。`cmd/server`: 応答の項目。E2E: 表示名、日時、本文が示される |
+| WS-14、WS-15 | `sqlitestore`: 51件を保管して、最新の50件が、順序の通りに返る。`httpapi`: 応答の項目。E2E: 表示名、日時、本文が示される |
 | WS-16、WS-18、WS-19、WS-20 | E2E |
-| WS-21 | `usecase`: 仮の身元がない、固定ユーザーでない。`cmd/server`: 送信、履歴の取得、配信の接続が、拒否される。一覧は、拒否されない |
+| WS-21 | `usecase`: 仮の身元がない、固定ユーザーでない。`httpapi`: 仮の身元を、要求から取り出して、入力に入れる。拒否された場合は、配信の接続を、受け付けない。`cmd/server`: 送信、履歴の取得、配信の接続が、拒否される。一覧は、拒否されない |
 | WS-23 | E2E: 画面の記述として解釈されうる本文が、文字として示され、実行されない |
 | WS-24 | `sqlitestore`: 問い合わせとして解釈されうる文字列(本文、相手、送信の識別子)。`cmd/server`: 同じ文字列の本文が、そのまま返る |
-| WS-25 | `cmd/server`: 別の名前の Host(配布物、操作、配信の接続)。別のオリジンからの、送信と、配信の接続。応答に、CORS の許可がない。送信を、`GET` で受け付けない |
-| WS-26 | `cmd/server`: 拒否と、処理の失敗(保管先を閉じて起こす)の応答の本体が、符号だけである |
-| WS-27 | `usecase`: 保管の失敗、利用者を引くことの失敗。`sqlitestore`: 途中で失敗した場合に、会話が残らない。`cmd/server`: 処理の失敗の後も、次の要求に応える |
+| WS-25 | `httpapi`: 別の名前の Host(配布物、操作、配信の接続)。別のオリジンからの、送信と、配信の接続。応答に、CORS の許可がない。送信を、`GET` で受け付けない |
+| WS-26 | `httpapi`: 拒否と、処理の失敗(偽の入力ポートが、エラーを返す)の応答の本体が、符号だけである |
+| WS-27 | `usecase`: 保管の失敗、利用者を引くことの失敗。`sqlitestore`: 途中で失敗した場合に、会話が残らない。`httpapi`: 処理の失敗と、処理の途中の異常の後も、次の要求に応える |
 | WS-30 | `usecase`: 保管と取得に渡す2人の組が、常に、操作している利用者を含む。`cmd/server`: キャロルの操作の結果 |
 | WS-31 | `usecase`: 宛先が、会話の2人だけである。包む口が、参加者でない利用者に、渡さない。`memdelivery`: 宛先でない利用者の口に、渡さない。解除の後は、渡さない。`cmd/server`: キャロルの接続に、届かない。E2E: キャロルの端末に、届かない。利用者を選び直した後に、届かない |
 | WS-33 | `cmd/server`: 成功、拒否、処理の失敗の、それぞれで、ログに、本文が現れない |
@@ -764,9 +794,9 @@ deps:
 
 1. 開発環境と、1つの手順の骨組み(`Dockerfile`、`compose.yaml`、`scripts/check.sh`)。空のパッケージと、go-arch-lint の設定。検出の確認(WS-34)。
 2. ドメイン。
-3. ポートと、ユースケース。
+3. 入力ポート、出力ポートと、ユースケース。
 4. 出力側のアダプター(固定ユーザー、保管、配信)。
-5. ハンドラーと、組み立て。ハンドラーから保管までを通すテスト。
+5. ハンドラーと、組み立て。ハンドラーのテストと、ハンドラーから保管までを通すテスト。
 6. クライアント(状態と手順、通信、表示の順)。
 7. E2Eテスト。
 8. README の手順。実際に行って、確かめたものを書く。
@@ -791,10 +821,10 @@ ADRが、実装の工程で確かめるとした事項は、それぞれのADR�
 | 事項 | 確かめる手段 | 満たせなかった場合 |
 |---|---|---|
 | 接続の指定の書き方(書き込みを待つ時間、書き込みとして始める指定、インメモリ) | 同時の書き込みに関わる基準の、自動テスト(ファイル)。インメモリで、複数の要求を通すテスト | [ADR-0006](../adr/0006-message-store.md)「検討した代替案」の、切り替え先を、開発者に相談する |
-| 対にならないサロゲートの表記の扱い | `cmd/server` の自動テスト(`\ud800` を含む本体が、拒否される) | 「開発者の確認が要る点」の通り |
+| 対にならないサロゲートの表記の扱い | `httpapi` の自動テスト(`\ud800` を含む本体が、拒否される) | 「開発者の確認が要る点」の通り |
 | Go のイメージが、C言語のコンパイラを含むか | 手順4を、実行する | コンパイラを含むイメージを、検査のために用意することを、開発者に相談する。`-race` を、外さない |
 | テストのファイルが、構造の検査の対象になるか | 検出の確認で、テストのファイルに、違反を書く | 対象にならない場合は、テストの `import` を、レビューで確かめる事項とする |
-| WebSocket の接続の、別のオリジンからの要求への応答 | `cmd/server` の自動テスト | 接続が、受け付けられないことだけを、確かめる |
+| WebSocket の接続の、別のオリジンからの要求への応答 | `httpapi` の自動テスト | 接続が、受け付けられないことだけを、確かめる |
 | 空白の判定(標準ライブラリの `unicode.IsSpace` が、Unicode の White_Space と一致するか) | `domain` の自動テスト(U+3000、U+2028、U+00A0 など) | 範囲を、表として持つ |
 
 ## 開発者の確認が要る点
@@ -808,5 +838,5 @@ ADRが、実装の工程で確かめるとした事項は、それぞれのADR�
    - 新しい版の JSON のパッケージを使う。実験の指定なしで使えるか、対にならないサロゲートを、エラーにするかを、確かめていない。
 4. **利用者のIDに、識別名を使うこと**(「ドメイン」): 仮実装の範囲である。
 5. **固定ユーザーの一覧を、1つの操作にすること**(「手順」の `ListUsers`): 相手の候補から、自分を除くのは、クライアントである。WS-T3 の「自分を除く固定ユーザーの一覧」を、サーバーの操作としては、設けない。
-6. **届けるデータ構造に、送信者の表示名を含めないこと**(「データ構造」): 端末が、送信者のIDから、利用者の一覧を引いて、表示名を示す。含める場合は、ポートの口を包む変換(「手順」の `Subscribe`)の中で、端末ごとに、利用者を引くことになる。ドメインのメッセージは、表示名を持たないためである。フェーズ1で、利用者の一覧を取り除いた後は、端末が、表示名を得る手段(相手のプロフィール。UC-08、UC-10)を、定めることになる。
+6. **届けるデータ構造に、送信者の表示名を含めないこと**(「データ構造」): 端末が、送信者のIDから、利用者の一覧を引いて、表示名を示す。含める場合は、出力ポートの口を包む変換(「手順」の `Subscribe`)の中で、端末ごとに、利用者を引くことになる。ドメインのメッセージは、表示名を持たないためである。フェーズ1で、利用者の一覧を取り除いた後は、端末が、表示名を得る手段(相手のプロフィール。UC-08、UC-10)を、定めることになる。
 7. **表示を消す操作**(「状態と手順」): 送信できなかったメッセージと、拒否されたメッセージの表示を、送信者が消せる。仕様には、ない操作である。消しても、保管済みのメッセージには、影響しない。
