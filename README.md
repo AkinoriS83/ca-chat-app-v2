@@ -93,7 +93,7 @@ make check
 プルリクエストを作る、または、そのブランチにコミットを加えると、GitHub Actions が、`make check` を実行します(`.github/workflows/check.yml`)。実行する内容は、端末と同じで、`Makefile` と `compose.yaml` が定めます。
 
 - 成功をマージの条件とするには、GitHub の、リポジトリの設定で、`main` に対する規則(Rulesets、または、Branch protection rules)を作り、必須の確認(Require status checks to pass)に、`check` を指定します。`check` は、1度実行された後に、選べるようになります。この設定は、リポジトリの中のファイルでは、行えません。
-- GitHub の上での実行は、2026-12-12 の時点で、確かめていません。
+- GitHub の上で、`make check` の一通りが通ることを、2026-12-12 に、最初のプルリクエストで確かめました(ランナーは `ubuntu-26.04`。所要時間は、約4分)。必須の確認の設定は、AIは、確かめていません。
 
 ### 動作検証
 
