@@ -2,7 +2,7 @@
 
 Clean Architecture を実践して開発する、チャットアプリの雛形です。目的、機能スコープ、完了条件は、[企画書](docs/project-plan.md)にあります。
 
-現在は、ウォーキングスケルトン(テキスト1on1チャットを、薄く貫通させたもの)の、実装とテストがあります(2026-12-11)。開発者による動作検証と、完了の処理(アーキテクチャ概要の作成など)は、まだです。認証と、通信経路の暗号化は、ありません。ローカルの開発環境の中だけで、動かします(「手順」の「注意」)。
+現在は、ウォーキングスケルトン(テキスト1on1チャットを、薄く貫通させたもの)が、動作検証と、完了の処理まで、済んでいます(2026-12-12)。今の構造は、[アーキテクチャ概要](docs/architecture.md)にあります。認証と、通信経路の暗号化は、ありません。ローカルの開発環境の中だけで、動かします(「手順」の「注意」)。
 
 ## 文書
 
@@ -12,21 +12,22 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/project-plan.md](docs/project-plan.md) | 企画書(目的、開発体制、機能スコープ、非機能要件の目標水準、完了条件、リスク) |
 | [docs/use-cases.md](docs/use-cases.md) | ユースケース記述 |
 | [docs/specs/walking-skeleton.md](docs/specs/walking-skeleton.md) | ウォーキングスケルトンの仕様(機能仕様、受け入れ基準、技術要素の決定の条件、後続に送る事項)。確定している |
-| [docs/adr/index.md](docs/adr/index.md) | ADRの一覧(番号、題、スライス、状態、効力、探すための語)。ウォーキングスケルトンの設計で、技術要素と構造を決めたADR(ADR-0001〜ADR-0010)がある |
-| [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md) | ウォーキングスケルトンの詳細設計(どう実装するか)。使い捨てであり、完了の処理で、削除する |
+| [docs/adr/index.md](docs/adr/index.md) | ADRの一覧(番号、題、スライス、状態、効力、探すための語)。ウォーキングスケルトンの設計で、技術要素と構造を決めたADR(ADR-0001〜ADR-0010)がある。frozen であり、編集しない |
+| [docs/architecture.md](docs/architecture.md) | アーキテクチャ概要(今、コードが、どうなっているか)。配置、層とパッケージ、境界要素、経路、保管の定義、仮実装の箇所、レビューで確かめる事項 |
 | [docs/observations.md](docs/observations.md) | 観察記録(構造の先行実装が、妨げになった箇所と、助けになった箇所)。発生の都度、追記する |
+| [docs/completion-records.md](docs/completion-records.md) | スライスの完了時の記録(境界要素、パススルーなユースケースメソッド、構造の検査が検出した違反の数)。スライスの完了の処理で、追記する |
 | [CLAUDE.md](CLAUDE.md) | AIへの常設の指示(開発の流れ、文書の役割、判断の基準) |
 | [.claude/rules/specs.md](.claude/rules/specs.md) | 仕様を、書く・直す・レビューするときの、AIへの指示 |
 | [.claude/rules/adr.md](.claude/rules/adr.md) | ADRを、書く・直す・レビューするときの、AIへの指示 |
 | [.claude/rules/design.md](.claude/rules/design.md) | 詳細設計を、書く・直す・レビューするときの、AIへの指示 |
 
-仕様(`docs/specs/`)、アーキテクチャ概要(`docs/architecture.md`)は、作った時点で、この表に加えます。ADR(`docs/adr/`)は、この表に列挙せず、ADRの一覧に加えます。
+仕様(`docs/specs/`)と、詳細設計(`docs/design/`。使い捨てであり、スライスの完了の処理で、削除する)は、作った時点で、この表に加えます。ADR(`docs/adr/`)は、この表に列挙せず、ADRの一覧に加えます。ウォーキングスケルトンの詳細設計は、削除しました。リポジトリの履歴(`git log -- docs/design/walking-skeleton.md`)で参照できます。
 
 ## 配置
 
 | 場所 | 内容 |
 |---|---|
-| `server/` | サーバー(Go)。層と、`import` してよいものは、[ADR-0003](docs/adr/0003-layer-composition.md) にある |
+| `server/` | サーバー(Go)。層と、`import` してよいものは、[ADR-0003](docs/adr/0003-layer-composition.md) に、パッケージへの割り当ては、[アーキテクチャ概要](docs/architecture.md)にある |
 | `client/` | クライアント(Svelte、TypeScript、Vite) |
 | `e2e/` | E2Eテスト(Playwright) |
 | `Dockerfile`、`compose.yaml` | アプリと、検査のための、コンテナの定義 |

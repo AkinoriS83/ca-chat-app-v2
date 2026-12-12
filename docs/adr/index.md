@@ -21,13 +21,13 @@ ADR(`docs/adr/`)の一覧です。関わるADRを、全体を読まずに探す�
 
 | ADR | 題 | スライス | 状態 | 効力 | 探すための語 |
 |---|---|---|---|---|---|
-| [ADR-0001](0001-layering-scope.md) | 層構造を適用する範囲 | ウォーキングスケルトン | active | 有効 | サーバー、クライアント、UI、責務の分離、ビジネスルール、機械的な検査、観察記録、クライアントの配布物 |
-| [ADR-0002](0002-server-language.md) | サーバーの実装言語と、主な依存物 | ウォーキングスケルトン | active | 有効 | Go、標準ライブラリ、`net/http`、`log/slog`、`database/sql`、`go.mod`、Web フレームワーク、DI の道具、ORM、WebRTC |
-| [ADR-0003](0003-layer-composition.md) | 層の構成 | ウォーキングスケルトン | active | 有効 | ドメイン、ユースケース、入力ポート、出力ポート、アダプター(入力側、出力側)、ハンドラー、組み立て、`internal/domain`、`internal/usecase/inport`、`internal/usecase/outport`、`internal/adapter/`、`cmd/server`、`import` してよいもの、飛ばし禁止、推移的な依存、型を見せる範囲、開発者のレビュー |
-| [ADR-0004](0004-client.md) | クライアントの実装の手段 | ウォーキングスケルトン | active | 有効 | Svelte、TypeScript、Vite、SvelteKit、表示、状態と手順、通信、`{@html}`(WS-23)、React、Solid、Vue、コミュニティの評価 |
-| [ADR-0005](0005-communication.md) | 端末とサーバーの間の通信方式 | ウォーキングスケルトン | active | 有効 | HTTP、WebSocket、JSON、`github.com/coder/websocket`、同じオリジン、CORS、送信元の確認(WS-25)、Host、DNS rebinding、`CrossOriginProtection`、Server-Sent Events、保管した順の位置、SEC-2、SEC-3、PERF-3 |
-| [ADR-0006](0006-message-store.md) | メッセージの保管先 | ウォーキングスケルトン | active | 有効 | SQLite、`modernc.org/sqlite`、インメモリデータベース、ファイル、重複を許さない制約(WS-D2、WS-06)、同時の書き込み、トランザクション、書き込みを待つ時間、表の作成、移行の道具、PostgreSQL、ORM、PERF-2、PERF-3 |
-| [ADR-0007](0007-delivery-registry.md) | 接続中の端末と、配信の宛先を保持する手段 | ウォーキングスケルトン | active | 有効 | プロセスのメモリ、配信の出力ポート、端末へ届ける口、宛先の指定、登録の経路、配信の経路、配信の失敗、待ち行列、プレゼンス、WS-31、WS-32、PERF-3 |
-| [ADR-0008](0008-check-and-test-tools.md) | 検査とテストの道具 | ウォーキングスケルトン | active | 有効 | go-arch-lint、golangci-lint、depguard、`gofmt`、svelte-check、ESLint、`go test`、`-race`、Vitest、Playwright、Chromium、ブラウザコンテキスト、gitleaks、`make`、`Makefile`(WS-36)、シェルスクリプト、検出の確認(WS-34)、テストの割り当て |
-| [ADR-0009](0009-dev-environment.md) | 開発環境を構築し、起動する手段 | ウォーキングスケルトン | active | 有効 | Docker、Docker Compose、コンテナ、イメージの版、`127.0.0.1`(WS-D9)、ボリューム、WSL2、`make`、開発用のサーバー、Dev Containers |
-| [ADR-0010](0010-observation-record.md) | 観察記録の項目と、記録するタイミング | ウォーキングスケルトン | active | 有効 | `docs/observations.md`、妨げ、助け、項目(O-1〜)、作業の報告、スライスの完了時に数えるもの、境界要素、パススルー、検査が検出した違反、チェックポイント |
+| [ADR-0001](0001-layering-scope.md) | 層構造を適用する範囲 | ウォーキングスケルトン | frozen | 有効 | サーバー、クライアント、UI、責務の分離、ビジネスルール、機械的な検査、観察記録、クライアントの配布物 |
+| [ADR-0002](0002-server-language.md) | サーバーの実装言語と、主な依存物 | ウォーキングスケルトン | frozen | 有効 | Go、標準ライブラリ、`net/http`、`log/slog`、`database/sql`、`go.mod`、Web フレームワーク、DI の道具、ORM、WebRTC |
+| [ADR-0003](0003-layer-composition.md) | 層の構成 | ウォーキングスケルトン | frozen | 有効 | ドメイン、ユースケース、入力ポート、出力ポート、アダプター(入力側、出力側)、ハンドラー、組み立て、`internal/domain`、`internal/usecase/inport`、`internal/usecase/outport`、`internal/adapter/`、`cmd/server`、`import` してよいもの、飛ばし禁止、推移的な依存、型を見せる範囲、開発者のレビュー |
+| [ADR-0004](0004-client.md) | クライアントの実装の手段 | ウォーキングスケルトン | frozen | 有効 | Svelte、TypeScript、Vite、SvelteKit、表示、状態と手順、通信、`{@html}`(WS-23)、React、Solid、Vue、コミュニティの評価 |
+| [ADR-0005](0005-communication.md) | 端末とサーバーの間の通信方式 | ウォーキングスケルトン | frozen | 有効 | HTTP、WebSocket、JSON、`github.com/coder/websocket`、同じオリジン、CORS、送信元の確認(WS-25)、Host、DNS rebinding、`CrossOriginProtection`、Server-Sent Events、保管した順の位置、SEC-2、SEC-3、PERF-3 |
+| [ADR-0006](0006-message-store.md) | メッセージの保管先 | ウォーキングスケルトン | frozen | 有効 | SQLite、`modernc.org/sqlite`、インメモリデータベース、ファイル、重複を許さない制約(WS-D2、WS-06)、同時の書き込み、トランザクション、書き込みを待つ時間、表の作成、移行の道具、PostgreSQL、ORM、PERF-2、PERF-3 |
+| [ADR-0007](0007-delivery-registry.md) | 接続中の端末と、配信の宛先を保持する手段 | ウォーキングスケルトン | frozen | 有効 | プロセスのメモリ、配信の出力ポート、端末へ届ける口、宛先の指定、登録の経路、配信の経路、配信の失敗、待ち行列、プレゼンス、WS-31、WS-32、PERF-3 |
+| [ADR-0008](0008-check-and-test-tools.md) | 検査とテストの道具 | ウォーキングスケルトン | frozen | 有効 | go-arch-lint、golangci-lint、depguard、`gofmt`、svelte-check、ESLint、`go test`、`-race`、Vitest、Playwright、Chromium、ブラウザコンテキスト、gitleaks、`make`、`Makefile`(WS-36)、シェルスクリプト、検出の確認(WS-34)、テストの割り当て |
+| [ADR-0009](0009-dev-environment.md) | 開発環境を構築し、起動する手段 | ウォーキングスケルトン | frozen | 有効 | Docker、Docker Compose、コンテナ、イメージの版、`127.0.0.1`(WS-D9)、ボリューム、WSL2、`make`、開発用のサーバー、Dev Containers |
+| [ADR-0010](0010-observation-record.md) | 観察記録の項目と、記録するタイミング | ウォーキングスケルトン | frozen | 有効 | `docs/observations.md`、妨げ、助け、項目(O-1〜)、作業の報告、スライスの完了時に数えるもの、境界要素、パススルー、検査が検出した違反、チェックポイント |
