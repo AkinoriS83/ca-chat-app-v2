@@ -32,6 +32,7 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | `e2e/` | E2Eテスト(Playwright) |
 | `Dockerfile`、`compose.yaml` | アプリと、検査のための、コンテナの定義 |
 | `Makefile`、`scripts/` | 検査とテストの、1つの手順 |
+| `.github/workflows/` | プルリクエストに対して、検査とテストを実行する定義(GitHub Actions) |
 
 ## 手順
 
@@ -86,6 +87,13 @@ make check
 - 初回は、イメージの取得と、依存物の導入のために、時間がかかります。
 - 構造の検査の設定は、`server/.go-arch-lint.yml` に、標準ライブラリ(`net/http`、`database/sql`)の制限は、`server/.golangci.yml` にあります。パッケージを加えるときは、前者で、層を割り当てます。
 - 検査とテストは、アプリを起動していなくても、実行できます。ポートを、端末に公開しません。
+
+### プルリクエストでの検査とテスト
+
+プルリクエストを作る、または、そのブランチにコミットを加えると、GitHub Actions が、`make check` を実行します(`.github/workflows/check.yml`)。実行する内容は、端末と同じで、`Makefile` と `compose.yaml` が定めます。
+
+- 成功をマージの条件とするには、GitHub の、リポジトリの設定で、`main` に対する規則(Rulesets、または、Branch protection rules)を作り、必須の確認(Require status checks to pass)に、`check` を指定します。`check` は、1度実行された後に、選べるようになります。この設定は、リポジトリの中のファイルでは、行えません。
+- GitHub の上での実行は、2026-12-12 の時点で、確かめていません。
 
 ### 動作検証
 

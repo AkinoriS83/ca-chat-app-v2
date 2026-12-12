@@ -21,6 +21,8 @@ Dockerfile                   クライアントの依存物、クライアント
 Makefile                     検査とテストの、1つの手順(make check)と、確認の手段ごとのターゲット
 scripts/
   check-external-refs.sh     配布物が、外部のオリジンを指していないことの確認(WS-28)
+.github/workflows/
+  check.yml                  プルリクエストに対して、make check を実行する定義(GitHub Actions)
 server/                      サーバー(Go のモジュールの根)
   go.mod、go.sum
   .go-arch-lint.yml          構造の検査の設定
