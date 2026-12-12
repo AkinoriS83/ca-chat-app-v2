@@ -1,6 +1,6 @@
 # AIへの常設の指示
 
-このリポジトリで作業するAIへの指示です。本書には、どの作業にも要ることだけを置きます。置き場所ごとの指示(`.claude/rules/`)は、仕様についてのもの([.claude/rules/specs.md](.claude/rules/specs.md))と、ADRについてのもの([.claude/rules/adr.md](.claude/rules/adr.md))があります。仕様、または、ADRを、書く・直す・レビューするときに、該当するものを読んでください。ほかの指示は、該当する作業に入る時点で、加えるかどうかを、開発者が決めます。
+このリポジトリで作業するAIへの指示です。本書には、どの作業にも要ることだけを置きます。置き場所ごとの指示(`.claude/rules/`)は、仕様についてのもの([.claude/rules/specs.md](.claude/rules/specs.md))、ADRについてのもの([.claude/rules/adr.md](.claude/rules/adr.md))、詳細設計についてのもの([.claude/rules/design.md](.claude/rules/design.md))があります。仕様、ADR、詳細設計を、書く・直す・レビューするときに、該当するものを読んでください。ほかの指示は、該当する作業に入る時点で、加えるかどうかを、開発者が決めます。
 
 ## プロジェクト
 
