@@ -1,0 +1,34 @@
+# プルリクエストに対して、検査とテストを実行する。
+#
+# 実行するのは、端末と同じ、1つの手順(make check。README「手順」の「検査とテスト」)である。
+# 静的な検査、自動テスト、E2Eテストの内容は、Makefile と compose.yaml が定め、ここには、書かない。
+# マージの条件とするには、GitHub の側で、このジョブ(check)を、必須の確認に指定する(README)。
+name: check
+
+on:
+  pull_request:
+
+# リポジトリの内容を、読むだけである。
+permissions:
+  contents: read
+
+# 同じプルリクエストに、新しいコミットが来たら、古い実行を、取り消す。
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      # アクションの版は、コミットで固定する(v7.0.1)。
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # 秘密を含めないことの確認(make secrets)が、リポジトリの履歴を検査するため、すべての履歴を取得する。
+          fetch-depth: 0
+          # 取得に使う認証情報を、作業の場所に残さない。
+          persist-credentials: false
+
+      - name: 検査とテスト(make check)
+        run: make check

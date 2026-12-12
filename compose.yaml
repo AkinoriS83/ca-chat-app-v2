@@ -1,0 +1,89 @@
+# アプリと、検査のための、コンテナの定義(ADR-0009)。
+#
+# - 起動: docker compose up --build   → ブラウザで http://localhost:8080 を開く
+# - 検査のためのサービス(profiles: check)は、通常の起動では、動かない。make のターゲットから実行する。
+name: ca-chat-app-v2
+
+services:
+  # アプリ。1つのコンテナ、1つのプロセス、1つのポートで動く。
+  app:
+    build:
+      context: .
+      target: runtime
+    command: ["-addr", "0.0.0.0:8080", "-db", "/data/chat.db", "-static", "/dist"]
+    ports:
+      # 開発者の端末の、自分自身を指すアドレスにだけ、公開する。この指定を、変えない。
+      # アドレスを省くと、端末の、すべてのネットワークに公開される(WS-D9、SEC-2)。
+      - "127.0.0.1:8080:8080"
+    volumes:
+      # 保管データは、Docker が管理するボリュームに置く。コンテナを作り直しても、残る(WS-13)。
+      - chat-data:/data
+
+  # --- 検査のためのサービス。ポートを、端末に公開しない。
+
+  # 秘密を含めないことの確認(WS-29)
+  gitleaks:
+    profiles: ["check"]
+    image: zricethezav/gitleaks:v8.30.1
+    working_dir: /repo
+    volumes:
+      - .:/repo:ro
+
+  # サーバーの、書式の確認と、自動テスト。C言語のコンパイラを含む(-race のため)。
+  go:
+    profiles: ["check"]
+    image: golang:1.27.5-bookworm
+    working_dir: /src
+    volumes:
+      - ./server:/src:ro
+      - go-mod:/go/pkg/mod
+      - go-build:/root/.cache/go-build
+
+  # サーバーの、静的な検査
+  golangci-lint:
+    profiles: ["check"]
+    image: golangci/golangci-lint:v2.16.0
+    working_dir: /src
+    volumes:
+      - ./server:/src:ro
+      - go-mod:/go/pkg/mod
+      - golangci-cache:/root/.cache
+
+  # サーバーの、構造の検査(WS-34)
+  go-arch-lint:
+    profiles: ["check"]
+    image: fe3dback/go-arch-lint:release-v1.19.3
+    volumes:
+      - ./server:/app:ro
+
+  # クライアントの、型の検査、ESLint、自動テスト
+  client-check:
+    profiles: ["check"]
+    build:
+      context: .
+      target: client-deps
+
+  # 配布物が、外部のオリジンを指していないことの確認(WS-28)
+  external-refs:
+    profiles: ["check"]
+    build:
+      context: .
+      target: client-build
+    volumes:
+      - ./scripts:/scripts:ro
+    command: ["sh", "/scripts/check-external-refs.sh", "/app/dist"]
+
+  # E2Eテスト。コンテナの中で、サーバーとブラウザを動かす。
+  e2e:
+    profiles: ["check"]
+    build:
+      context: .
+      target: e2e
+    init: true
+    shm_size: "1gb"
+
+volumes:
+  chat-data:
+  go-mod:
+  go-build:
+  golangci-cache:

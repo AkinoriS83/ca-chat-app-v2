@@ -1,0 +1,23 @@
+# 静的な検査の設定(golangci-lint)。検査の組は、既定のもの(standard)とする(ADR-0008)。
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    # 構造の検査(go-arch-lint)が書けない、標準ライブラリの制限を補う(ADR-0008「構造の検査」)。
+    - depguard
+  settings:
+    depguard:
+      rules:
+        # 通信と保管に関わる標準ライブラリは、アダプターと、組み立てだけが import できる(ADR-0003)。
+        # ドメインと、ユースケースの層(入力ポート、ユースケース、出力ポート)は、import できない。テストのファイルも、同じ規則に従う。
+        business-rules:
+          list-mode: lax
+          files:
+            - "**/internal/domain/**"
+            - "**/internal/usecase/**"
+          deny:
+            - pkg: net/http
+              desc: 通信に関わる標準ライブラリは、アダプターと、組み立てだけが使える(ADR-0003)
+            - pkg: database/sql
+              desc: 保管に関わる標準ライブラリは、アダプターと、組み立てだけが使える(ADR-0003)
