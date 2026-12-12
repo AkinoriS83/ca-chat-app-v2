@@ -66,7 +66,8 @@ func New(cfg Config) *Handler {
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, codeNotFound)
 	})
-	mux.Handle("/", http.FileServer(http.Dir(cfg.StaticDir)))
+	// 配布物の、ディレクトリの中の、ファイルの一覧は、返さない(noListing)。
+	mux.Handle("/", http.FileServer(noListing{files: http.Dir(cfg.StaticDir)}))
 
 	// 送信元の確認(WS-25)。すべての要求を、Host、別のオリジンの順で確かめる。
 	// 別のオリジンからの利用を許可する応答(CORS の許可)は、どの応答にも、付けない。

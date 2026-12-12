@@ -30,9 +30,6 @@ func (p Pair) Low() UserID { return p.low }
 // High は、並べ直した順で、後の利用者を返す。
 func (p Pair) High() UserID { return p.high }
 
-// Has は、u が、2人のどちらかであるかを返す。
-func (p Pair) Has(u UserID) bool { return u == p.low || u == p.high }
-
 // Other は、u でない方の利用者を返す。u が、2人のどちらでもない場合は、ok が false になる。
 func (p Pair) Other(u UserID) (other UserID, ok bool) {
 	switch u {

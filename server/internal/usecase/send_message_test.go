@@ -228,7 +228,7 @@ func TestSendMessage_PairAlwaysIncludesActor(t *testing.T) {
 			t.Fatal(err)
 		}
 		d := fx.store.savedDrafts[0]
-		if !d.Pair.Has("carol") || d.Sender != "carol" {
+		if _, ok := d.Pair.Other("carol"); !ok || d.Sender != "carol" {
 			t.Errorf("キャロルの送信が、キャロルを含まない会話に入った: %+v", d)
 		}
 		if d.Pair == mustPair(t, "alice", "bob") {

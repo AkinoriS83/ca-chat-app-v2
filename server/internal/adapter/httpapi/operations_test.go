@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -329,5 +331,35 @@ func TestStaticFiles(t *testing.T) {
 	}
 	if rec := fx.do(newRequest(http.MethodGet, "/missing.js", "")); rec.Code != http.StatusNotFound {
 		t.Errorf("ない配布物への応答が違う: %d", rec.Code)
+	}
+}
+
+// 配布物の、ディレクトリを指す要求に、ファイルの一覧を返さない。ない配布物と同じ応答にする。
+func TestStaticFiles_NoDirectoryListing(t *testing.T) {
+	fx := newFixture(t)
+	const script = "console.log('テストの配布物')"
+	if err := os.Mkdir(filepath.Join(fx.staticDir, "assets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(fx.staticDir, "assets", "app.js"), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	missing := fx.do(newRequest(http.MethodGet, "/missing.js", ""))
+	for _, target := range []string{"/assets/", "/assets"} {
+		rec := fx.do(newRequest(http.MethodGet, target, ""))
+		if rec.Code != http.StatusNotFound || rec.Body.String() != missing.Body.String() {
+			t.Errorf("%s への応答が、ない配布物への応答と違う: %d %q", target, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "app.js") {
+			t.Errorf("%s への応答に、ファイルの名前が含まれている: %q", target, rec.Body.String())
+		}
+	}
+	// ディレクトリの中のファイルと、index.html のあるディレクトリは、返す。
+	if rec := fx.do(newRequest(http.MethodGet, "/assets/app.js", "")); rec.Code != http.StatusOK || rec.Body.String() != script {
+		t.Errorf("ディレクトリの中の配布物が返らない: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := fx.do(newRequest(http.MethodGet, "/", "")); rec.Code != http.StatusOK || rec.Body.String() != indexHTML {
+		t.Errorf("配布物が返らない: %d %q", rec.Code, rec.Body.String())
 	}
 }

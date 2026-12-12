@@ -115,7 +115,7 @@ func TestReadHistory_PairAlwaysIncludesActor(t *testing.T) {
 		}
 	}
 	for _, p := range fx.store.latestPairs {
-		if !p.Has("carol") {
+		if _, ok := p.Other("carol"); !ok {
 			t.Errorf("キャロルを含まない会話を、取得の対象にした: %+v", p)
 		}
 	}

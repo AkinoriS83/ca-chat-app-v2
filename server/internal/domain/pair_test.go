@@ -28,13 +28,10 @@ func TestNewPair_Self(t *testing.T) {
 	}
 }
 
-func TestPair_HasAndOther(t *testing.T) {
+func TestPair_Other(t *testing.T) {
 	p, err := NewPair("bob", "alice")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if !p.Has("alice") || !p.Has("bob") || p.Has("carol") {
-		t.Error("Has の結果が違う")
 	}
 	if o, ok := p.Other("alice"); !ok || o != "bob" {
 		t.Errorf("Other(alice) = %q, %v", o, ok)
