@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
@@ -12,27 +13,32 @@ import (
 
 // SendMessage は、メッセージを送る(UC-09)。
 type SendMessage struct {
+	sessions outport.SessionStore
+	events   outport.EventRecorder
 	users    outport.UserDirectory
 	store    outport.MessageStore
 	delivery outport.DeliveryRegistry
+	now      func() time.Time
 }
 
 var _ inport.SendMessage = (*SendMessage)(nil)
 
 // NewSendMessage は、SendMessage を作る。
-func NewSendMessage(users outport.UserDirectory, store outport.MessageStore, delivery outport.DeliveryRegistry) *SendMessage {
-	return &SendMessage{users: users, store: store, delivery: delivery}
+func NewSendMessage(sessions outport.SessionStore, events outport.EventRecorder, users outport.UserDirectory,
+	store outport.MessageStore, delivery outport.DeliveryRegistry, now func() time.Time) *SendMessage {
+	return &SendMessage{sessions: sessions, events: events, users: users, store: store, delivery: delivery, now: now}
 }
 
 // Execute は、メッセージを保管し、会話の2人に配信して、送信者から見たメッセージを返す。
 //
-// 判定の順序は、WS-D2 が定める。同じ送信かどうかを、仮の身元を確かめた後、相手と本文を検証する前に、判定する。
+// 判定の順序は、WS-D2 が定める。同じ送信かどうかを、操作している利用者を決めた後、相手と本文を検証する前に、判定する。
 func (uc *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) (inport.MessageOutput, error) {
 	// 1. 操作している利用者を決める。
-	actor, err := resolveActor(ctx, uc.users, in.Identity)
+	session, _, err := resolveSession(ctx, uc.sessions, uc.events, uc.now(), in.Caller)
 	if err != nil {
 		return inport.MessageOutput{}, err
 	}
+	actor := session.User
 
 	// 2. 送信の識別子の形式を検証する。
 	sendID, err := domain.NewSendID(in.SendID)

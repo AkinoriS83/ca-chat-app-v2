@@ -1,8 +1,16 @@
-# アプリと、検査のための、コンテナの定義(ADR-0009)。
+# アプリと、検査のための、コンテナの定義(ADR-0009、ADR-0011)。
 #
 # - 起動: docker compose up --build   → ブラウザで http://localhost:8080 を開く
-# - 検査のためのサービス(profiles: check)は、通常の起動では、動かない。make のターゲットから実行する。
+# - 検査のためのサービス(profiles: check)と、道具のためのサービス(profiles: tools)は、通常の起動では、動かない。
+#   make のターゲットから実行する。
+# - 起動にも、検査にも、環境ファイル(.env)の CHAT_PG_PASSWORD_FILE が要る(README「端末を用意する」)。
 name: ca-chat-app-v2
+
+# PostgreSQL のパスワード。リポジトリの外のファイルから、コンテナの /run/secrets/pg_password に渡す。
+# 場所の指定がない場合は、理由を示して、失敗する。Compose は、どのサービスを動かす場合も、このファイルの全体を読む。
+secrets:
+  pg_password:
+    file: ${CHAT_PG_PASSWORD_FILE:?環境ファイル(.env)に、CHAT_PG_PASSWORD_FILE(PostgreSQL のパスワードのファイルの場所)を、指定してください。手順は、README「端末を用意する」にあります}
 
 services:
   # アプリ。1つのコンテナ、1つのプロセス、1つのポートで動く。
@@ -10,14 +18,68 @@ services:
     build:
       context: .
       target: runtime
-    command: ["-addr", "0.0.0.0:8080", "-db", "/data/chat.db", "-static", "/dist"]
+    command:
+      - "-addr"
+      - "0.0.0.0:8080"
+      # 接続の指定は、パスワードを含まない。パスワードは、アプリが、ファイルから読む。
+      - "-pg-url"
+      - "postgres://chat@db:5432/chat"
+      - "-pg-password-file"
+      - "/run/secrets/pg_password"
+      - "-guidance-dir"
+      - "/guidance"
+      - "-public-url"
+      - "http://localhost:8080"
+      - "-static"
+      - "/dist"
+    secrets:
+      - pg_password
+    depends_on:
+      # PostgreSQL が、接続を受け付けるまで、待つ。待つ処理を、アプリには、書かない。
+      db:
+        condition: service_healthy
     ports:
       # 開発者の端末の、自分自身を指すアドレスにだけ、公開する。この指定を、変えない。
       # アドレスを省くと、端末の、すべてのネットワークに公開される(WS-D9、SEC-2)。
       - "127.0.0.1:8080:8080"
     volumes:
+      # 案内(登録の手続きの、連絡先への案内)の置き場所。開発者は、make guidance で、最新の1通を読む(ADR-0014)。
+      - chat-guidance:/guidance
+
+  # 保管先(PostgreSQL)。動作検証と、通常の起動で使う(ADR-0011)。
+  # ポートを、端末に公開しない。届くのは、同じ Compose の中のコンテナだけである。ports を、加えない。
+  db:
+    image: postgres:19.0-bookworm
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_DB: chat
+      # パスワードは、ファイルから読ませる。効くのは、保管データを、初めて作るときだけである。
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+    secrets:
+      - pg_password
+    volumes:
       # 保管データは、Docker が管理するボリュームに置く。コンテナを作り直しても、残る(WS-13)。
-      - chat-data:/data
+      - chat-pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username=chat", "--dbname=chat"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # --- 道具のためのサービス。
+
+  # 最新の案内を示す(make guidance)。案内の置き場所を、読むだけの形で見せる。
+  guidance:
+    profiles: ["tools"]
+    image: golang:1.27.5-bookworm
+    network_mode: none
+    volumes:
+      - chat-guidance:/guidance:ro
+    command:
+      - sh
+      - -c
+      # ファイルの名前は、書いた時刻で始まるため、名前の順の、最後のものが、最新である。
+      - 'latest="$$(ls /guidance | sort | tail -n 1)"; if [ -z "$$latest" ]; then echo "案内は、ない"; else cat "/guidance/$$latest"; fi'
 
   # --- 検査のためのサービス。ポートを、端末に公開しない。
 
@@ -29,15 +91,52 @@ services:
     volumes:
       - .:/repo:ro
 
-  # サーバーの、書式の確認と、自動テスト。C言語のコンパイラを含む(-race のため)。
+  # 保管のアダプターのテストのための PostgreSQL(ADR-0011)。保管データを、メモリの上に置く。
+  # 動作検証の保管データ(db)を、使わない。make server-test が、終わった後に、止めて、消す。
+  postgres-test:
+    profiles: ["check"]
+    image: postgres:19.0-bookworm
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_DB: chat_test
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_password
+    secrets:
+      - pg_password
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username=chat", "--dbname=chat_test"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  # サーバーの、自動テスト。C言語のコンパイラを含む(-race のため)。
   go:
     profiles: ["check"]
     image: golang:1.27.5-bookworm
     working_dir: /src
+    environment:
+      # PostgreSQL の保管のアダプターのテストが、読む。指定がない場合、そのテストは、飛ばさずに、失敗する。
+      CHAT_TEST_PG_URL: postgres://chat@postgres-test:5432/chat_test
+      CHAT_TEST_PG_PASSWORD_FILE: /run/secrets/pg_password
+    secrets:
+      - pg_password
+    depends_on:
+      postgres-test:
+        condition: service_healthy
     volumes:
       - ./server:/src:ro
       - go-mod:/go/pkg/mod
       - go-build:/root/.cache/go-build
+
+  # サーバーの、書式の確認。保管先を、要しない。
+  gofmt:
+    profiles: ["check"]
+    image: golang:1.27.5-bookworm
+    working_dir: /src
+    network_mode: none
+    volumes:
+      - ./server:/src:ro
 
   # サーバーの、静的な検査
   golangci-lint:
@@ -73,7 +172,7 @@ services:
       - ./scripts:/scripts:ro
     command: ["sh", "/scripts/check-external-refs.sh", "/app/dist"]
 
-  # E2Eテスト。コンテナの中で、サーバーとブラウザを動かす。
+  # E2Eテスト。コンテナの中で、サーバーとブラウザを動かす。保管先は、SQLite のインメモリである。
   e2e:
     profiles: ["check"]
     build:
@@ -83,7 +182,8 @@ services:
     shm_size: "1gb"
 
 volumes:
-  chat-data:
+  chat-pgdata:
+  chat-guidance:
   go-mod:
   go-build:
   golangci-cache:

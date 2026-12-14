@@ -48,10 +48,10 @@ func dial(t *testing.T, ctx context.Context, url string) *websocket.Conn {
 func TestStream_DeliversFrames(t *testing.T) {
 	fx := newFixture(t)
 	ctx := testContext(t)
-	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?user=bob")
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?mark=mark-bob")
 
 	sink := fx.subscribe.waitSink(t, 0)
-	if got := fx.subscribe.calls[0]; got != (inport.SubscribeInput{Identity: "bob"}) {
+	if got := fx.subscribe.calls[0]; got != (inport.SubscribeInput{Caller: inport.Caller{Source: "127.0.0.1", SessionMark: "mark-bob"}}) {
 		t.Errorf("入力が違う: %+v", got)
 	}
 
@@ -95,17 +95,17 @@ func TestStream_DeliversFrames(t *testing.T) {
 func TestStream_ClientCloseCancelsSubscription(t *testing.T) {
 	fx := newFixture(t)
 	ctx := testContext(t)
-	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?user=alice")
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?mark=mark-alice")
 	fx.subscribe.waitSink(t, 0)
 
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 	fx.subscribe.waitCancelled(t)
 }
 
-// WS-21: 拒否された場合は、配信の接続を、受け付けない。
-func TestStream_RejectedIdentityIsNotAccepted(t *testing.T) {
+// RL-25: 拒否された場合は、配信の接続を、受け付けない。
+func TestStream_RejectedSessionIsNotAccepted(t *testing.T) {
 	fx := newFixture(t)
-	fx.subscribe.err = &inport.RejectedError{Reason: inport.ReasonIdentity}
+	fx.subscribe.err = &inport.RejectedError{Reason: inport.ReasonSessionInvalid}
 	ctx := testContext(t)
 
 	conn, resp, err := websocket.Dial(ctx, startServer(t, fx)+"/api/stream", nil)
@@ -117,8 +117,8 @@ func TestStream_RejectedIdentityIsNotAccepted(t *testing.T) {
 		t.Fatalf("応答が違う: %v", resp)
 	}
 	_ = resp.Body.Close()
-	if len(fx.subscribe.calls) != 1 || fx.subscribe.calls[0].Identity != "" {
-		t.Errorf("入力の身元が違う: %+v", fx.subscribe.calls)
+	if len(fx.subscribe.calls) != 1 || fx.subscribe.calls[0].Caller != (inport.Caller{Source: "127.0.0.1"}) {
+		t.Errorf("入力の、呼び出した側が違う: %+v", fx.subscribe.calls)
 	}
 }
 
@@ -127,7 +127,7 @@ func TestStream_CrossOriginIsNotAccepted(t *testing.T) {
 	fx := newFixture(t)
 	ctx := testContext(t)
 
-	conn, resp, err := websocket.Dial(ctx, startServer(t, fx)+"/api/stream?user=alice", &websocket.DialOptions{
+	conn, resp, err := websocket.Dial(ctx, startServer(t, fx)+"/api/stream?mark=mark-alice", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Origin": []string{"http://evil.example"}},
 	})
 	if err == nil {
@@ -150,7 +150,7 @@ func TestStream_SameOriginIsAccepted(t *testing.T) {
 	fx := newFixture(t)
 	ctx := testContext(t)
 	url := startServer(t, fx)
-	conn, resp, err := websocket.Dial(ctx, url+"/api/stream?user=alice", &websocket.DialOptions{
+	conn, resp, err := websocket.Dial(ctx, url+"/api/stream?mark=mark-alice", &websocket.DialOptions{
 		HTTPHeader: http.Header{"Origin": []string{"http" + strings.TrimPrefix(url, "ws")}},
 	})
 	if err != nil {
@@ -205,7 +205,7 @@ func TestStream_OverflowEndsDelivery(t *testing.T) {
 	fx := newFixture(t)
 	ctx := testContext(t)
 	// 端末は、接続を開いたまま、読み取らない。
-	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?user=bob")
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?mark=mark-bob")
 	sink := fx.subscribe.waitSink(t, 0)
 
 	big := strings.Repeat("あ", 1<<20/3)
@@ -239,7 +239,7 @@ func TestClose_ClosesOpenStreams(t *testing.T) {
 	fx := newFixture(t)
 	ctx := testContext(t)
 	wsURL := startServer(t, fx)
-	conn := dial(t, ctx, wsURL+"/api/stream?user=alice")
+	conn := dial(t, ctx, wsURL+"/api/stream?mark=mark-alice")
 	fx.subscribe.waitSink(t, 0)
 
 	closed := make(chan struct{})
@@ -259,7 +259,7 @@ func TestClose_ClosesOpenStreams(t *testing.T) {
 	fx.subscribe.waitCancelled(t)
 
 	// 停止の後は、新しい接続を、受け付けない。
-	if c, resp, err := websocket.Dial(ctx, wsURL+"/api/stream?user=alice", nil); err == nil {
+	if c, resp, err := websocket.Dial(ctx, wsURL+"/api/stream?mark=mark-alice", nil); err == nil {
 		_ = c.CloseNow()
 		t.Error("停止の後に、接続が受け付けられた")
 	} else if resp != nil {

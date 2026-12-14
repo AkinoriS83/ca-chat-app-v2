@@ -11,36 +11,350 @@ import (
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
 )
 
-// 出力ポートの、偽の実装。呼ばれた順を、events に残す。
+// 出力ポートの、偽の実装。
+//
+// メッセージの保管と、配信は、呼ばれた順を、events に残す(今までのテストが、順を確かめる)。
+// 本スライスで加えた出力ポートは、呼ばれた順を、calls に残す。
 
-type fakeUsers struct {
-	findErr error
-	listErr error
+// テストの利用者。IDは、テストの中の名前である。
+var testUsers = []domain.User{
+	{ID: "alice", Handle: domain.RestoreHandle("alice_01"), DisplayName: domain.RestoreDisplayName("アリス")},
+	{ID: "bob", Handle: domain.RestoreHandle("bob_02"), DisplayName: domain.RestoreDisplayName("ボブ")},
+	{ID: "carol", Handle: domain.RestoreHandle("carol_03"), DisplayName: domain.RestoreDisplayName("キャロル")},
 }
 
-var fixedUsers = []domain.User{
-	{ID: "alice", DisplayName: "アリス"},
-	{ID: "bob", DisplayName: "ボブ"},
-	{ID: "carol", DisplayName: "キャロル"},
+func userByID(id domain.UserID) domain.User {
+	for _, u := range testUsers {
+		if u.ID == id {
+			return u
+		}
+	}
+	return domain.User{}
+}
+
+const testSource = "192.0.2.1"
+
+// t0 は、テストの、最初の時刻。
+var t0 = time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+
+// clock は、進められる時刻。
+type clock struct{ at time.Time }
+
+func (c *clock) now() time.Time { return c.at }
+
+// callerOf は、テストの利用者 name の、有効なログイン状態を示す、呼び出した側を返す。
+// 空の場合は、資格がない。テストの利用者でない場合は、引けない資格になる。
+func callerOf(name string) inport.Caller {
+	if name == "" {
+		return inport.Caller{Source: testSource}
+	}
+	return inport.Caller{Source: testSource, Credential: "cred-" + name, SessionMark: "mark-" + name}
+}
+
+func digestOf(credential string) domain.CredentialDigest {
+	return domain.PresentedCredential(credential).Digest()
+}
+
+type fakeUsers struct {
+	calls   *[]string
+	findErr error
 }
 
 func (f *fakeUsers) Find(_ context.Context, id domain.UserID) (domain.User, bool, error) {
 	if f.findErr != nil {
 		return domain.User{}, false, f.findErr
 	}
-	for _, u := range fixedUsers {
-		if u.ID == id {
+	u := userByID(id)
+	return u, u.ID != "", nil
+}
+
+func (f *fakeUsers) FindByHandle(_ context.Context, handle domain.Handle) (domain.User, bool, error) {
+	*f.calls = append(*f.calls, "users.findByHandle:"+handle.String())
+	if f.findErr != nil {
+		return domain.User{}, false, f.findErr
+	}
+	for _, u := range testUsers {
+		if u.Handle == handle {
 			return u, true, nil
 		}
 	}
 	return domain.User{}, false, nil
 }
 
-func (f *fakeUsers) List(context.Context) ([]domain.User, error) {
-	if f.listErr != nil {
-		return nil, f.listErr
+type fakeSessions struct {
+	calls *[]string
+	rows  map[domain.CredentialDigest]domain.Session
+
+	findErr, createErr, deleteErr, expireErr error
+	// afterFind は、Find のたびに、戻る前に呼ぶ。決定と、登録の間に、無効にされた場合を、作るためである。
+	afterFind func()
+	expired   []domain.SessionMark
+	expiredAt []time.Time
+}
+
+func newFakeSessions(calls *[]string) *fakeSessions {
+	f := &fakeSessions{calls: calls, rows: map[domain.CredentialDigest]domain.Session{}}
+	for _, u := range testUsers {
+		f.rows[digestOf("cred-"+string(u.ID))] = domain.Session{
+			Mark: domain.SessionMark("mark-" + string(u.ID)), User: u, ExpiresAt: t0.Add(domain.SessionTTL),
+		}
 	}
-	return fixedUsers, nil
+	return f
+}
+
+func (f *fakeSessions) Create(_ context.Context, digest domain.CredentialDigest, session domain.Session) error {
+	*f.calls = append(*f.calls, "sessions.create")
+	if f.createErr != nil {
+		return f.createErr
+	}
+	f.rows[digest] = session
+	return nil
+}
+
+func (f *fakeSessions) Find(_ context.Context, digest domain.CredentialDigest) (domain.Session, bool, error) {
+	if f.findErr != nil {
+		return domain.Session{}, false, f.findErr
+	}
+	session, ok := f.rows[digest]
+	if f.afterFind != nil {
+		f.afterFind()
+	}
+	return session, ok, nil
+}
+
+func (f *fakeSessions) Delete(_ context.Context, digest domain.CredentialDigest) (domain.Session, bool, error) {
+	*f.calls = append(*f.calls, "sessions.delete")
+	if f.deleteErr != nil {
+		return domain.Session{}, false, f.deleteErr
+	}
+	session, ok := f.rows[digest]
+	delete(f.rows, digest)
+	return session, ok, nil
+}
+
+func (f *fakeSessions) DeleteExpired(_ context.Context, at time.Time) ([]domain.SessionMark, error) {
+	*f.calls = append(*f.calls, "sessions.deleteExpired")
+	f.expiredAt = append(f.expiredAt, at)
+	if f.expireErr != nil {
+		return nil, f.expireErr
+	}
+	return f.expired, nil
+}
+
+type registerCall struct {
+	application domain.CredentialDigest
+	account     domain.Account
+}
+
+type fakeAccounts struct {
+	calls     *[]string
+	byContact map[domain.Contact]domain.Account
+	registers []registerCall
+
+	findErr, registerErr error
+}
+
+func (f *fakeAccounts) FindByContact(_ context.Context, contact domain.Contact) (domain.Account, bool, error) {
+	*f.calls = append(*f.calls, "accounts.findByContact")
+	if f.findErr != nil {
+		return domain.Account{}, false, f.findErr
+	}
+	account, ok := f.byContact[contact]
+	return account, ok, nil
+}
+
+func (f *fakeAccounts) Register(_ context.Context, application domain.CredentialDigest, account domain.Account) error {
+	*f.calls = append(*f.calls, "accounts.register")
+	f.registers = append(f.registers, registerCall{application: application, account: account})
+	return f.registerErr
+}
+
+type fakeApplications struct {
+	calls    *[]string
+	rows     map[domain.CredentialDigest]domain.Application
+	replaced []domain.Application
+	purgedAt []time.Time
+
+	findErr, replaceErr, expireErr error
+}
+
+func (f *fakeApplications) Replace(_ context.Context, app domain.Application) error {
+	*f.calls = append(*f.calls, "applications.replace")
+	if f.replaceErr != nil {
+		return f.replaceErr
+	}
+	f.replaced = append(f.replaced, app)
+	f.rows[app.Digest] = app
+	return nil
+}
+
+func (f *fakeApplications) Find(_ context.Context, digest domain.CredentialDigest) (domain.Application, bool, error) {
+	if f.findErr != nil {
+		return domain.Application{}, false, f.findErr
+	}
+	app, ok := f.rows[digest]
+	return app, ok, nil
+}
+
+func (f *fakeApplications) DeleteExpired(_ context.Context, at time.Time) error {
+	*f.calls = append(*f.calls, "applications.deleteExpired")
+	f.purgedAt = append(f.purgedAt, at)
+	return f.expireErr
+}
+
+// fakeLimiter は、判定の結果を、テストが決める。exceeded に入れた単位は、上限に達している。
+type fakeLimiter struct {
+	calls    *[]string
+	exceeded map[domain.RateKey]bool
+	taken    [][]domain.RateKey
+	checked  [][]domain.RateKey
+	added    [][]domain.RateKey
+	resets   []domain.RateKey
+	times    []time.Time
+
+	takeErr, checkErr, addErr, resetErr, purgeErr error
+}
+
+func (f *fakeLimiter) first(keys []domain.RateKey) (domain.RateKey, bool) {
+	for _, key := range keys {
+		if f.exceeded[key] {
+			return key, true
+		}
+	}
+	return domain.RateKey{}, false
+}
+
+func (f *fakeLimiter) Take(_ context.Context, at time.Time, keys ...domain.RateKey) (bool, domain.RateKey, error) {
+	*f.calls = append(*f.calls, "limiter.take")
+	f.times = append(f.times, at)
+	if f.takeErr != nil {
+		return false, domain.RateKey{}, f.takeErr
+	}
+	if key, ok := f.first(keys); ok {
+		return false, key, nil
+	}
+	f.taken = append(f.taken, keys)
+	return true, domain.RateKey{}, nil
+}
+
+func (f *fakeLimiter) Check(_ context.Context, at time.Time, keys ...domain.RateKey) (bool, domain.RateKey, error) {
+	*f.calls = append(*f.calls, "limiter.check")
+	f.times = append(f.times, at)
+	f.checked = append(f.checked, keys)
+	if f.checkErr != nil {
+		return false, domain.RateKey{}, f.checkErr
+	}
+	if key, ok := f.first(keys); ok {
+		return false, key, nil
+	}
+	return true, domain.RateKey{}, nil
+}
+
+func (f *fakeLimiter) Add(_ context.Context, at time.Time, keys ...domain.RateKey) error {
+	*f.calls = append(*f.calls, "limiter.add")
+	f.times = append(f.times, at)
+	if f.addErr != nil {
+		return f.addErr
+	}
+	f.added = append(f.added, keys)
+	return nil
+}
+
+func (f *fakeLimiter) Reset(_ context.Context, key domain.RateKey) error {
+	*f.calls = append(*f.calls, "limiter.reset")
+	if f.resetErr != nil {
+		return f.resetErr
+	}
+	f.resets = append(f.resets, key)
+	return nil
+}
+
+func (f *fakeLimiter) Purge(_ context.Context, at time.Time) error {
+	*f.calls = append(*f.calls, "limiter.purge")
+	f.times = append(f.times, at)
+	return f.purgeErr
+}
+
+// fakeHasher の変換は、秘密の前に「hash:」を付けるだけである。
+type fakeHasher struct {
+	calls                          *[]string
+	acquireErr, hashErr, verifyErr error
+	held                           int // 得たまま、返していない枠の数
+}
+
+func (f *fakeHasher) Acquire(context.Context) (outport.HashSlot, error) {
+	*f.calls = append(*f.calls, "hasher.acquire")
+	if f.acquireErr != nil {
+		return nil, f.acquireErr
+	}
+	f.held++
+	return &fakeSlot{hasher: f}, nil
+}
+
+type fakeSlot struct {
+	hasher   *fakeHasher
+	released bool
+}
+
+func (s *fakeSlot) Hash(secret domain.Secret) (domain.SecretHash, error) {
+	*s.hasher.calls = append(*s.hasher.calls, "slot.hash")
+	if s.hasher.hashErr != nil {
+		return domain.SecretHash{}, s.hasher.hashErr
+	}
+	return domain.NewSecretHash("hash:" + secret.Reveal()), nil
+}
+
+func (s *fakeSlot) Verify(secret string, hash domain.SecretHash) (bool, error) {
+	*s.hasher.calls = append(*s.hasher.calls, "slot.verify")
+	if s.hasher.verifyErr != nil {
+		return false, s.hasher.verifyErr
+	}
+	return hash.String() == "hash:"+secret, nil
+}
+
+func (s *fakeSlot) Spend(string) { *s.hasher.calls = append(*s.hasher.calls, "slot.spend") }
+
+func (s *fakeSlot) Release() {
+	if !s.released {
+		s.released = true
+		s.hasher.held--
+		*s.hasher.calls = append(*s.hasher.calls, "slot.release")
+	}
+}
+
+type sentGuidance struct {
+	kind       string // "registration"、または、"already_registered"
+	to         domain.Contact
+	credential domain.Credential
+	expiresAt  time.Time
+}
+
+type fakeGuidance struct {
+	calls *[]string
+	sent  []sentGuidance
+	err   error
+}
+
+func (f *fakeGuidance) SendRegistration(_ context.Context, to domain.Contact, credential domain.Credential, expiresAt time.Time) error {
+	*f.calls = append(*f.calls, "guidance.registration")
+	f.sent = append(f.sent, sentGuidance{kind: "registration", to: to, credential: credential, expiresAt: expiresAt})
+	return f.err
+}
+
+func (f *fakeGuidance) SendAlreadyRegistered(_ context.Context, to domain.Contact) error {
+	*f.calls = append(*f.calls, "guidance.already_registered")
+	f.sent = append(f.sent, sentGuidance{kind: "already_registered", to: to})
+	return f.err
+}
+
+type fakeRecorder struct {
+	calls  *[]string
+	events []outport.Event
+}
+
+func (f *fakeRecorder) Record(_ context.Context, event outport.Event) {
+	*f.calls = append(*f.calls, "record")
+	f.events = append(f.events, event)
 }
 
 type sendKey struct {
@@ -113,19 +427,23 @@ type delivered struct {
 
 type fakeDelivery struct {
 	events *[]string
+	calls  *[]string
 
 	delivered    []delivered
 	registered   map[domain.UserID][]outport.MessageSink
+	sessions     []domain.SessionMark // 登録に結び付けた、ログイン状態
+	invalidated  [][]domain.SessionMark
 	unregistered int
 }
 
-func newFakeDelivery(events *[]string) *fakeDelivery {
-	return &fakeDelivery{events: events, registered: map[domain.UserID][]outport.MessageSink{}}
+func newFakeDelivery(events, calls *[]string) *fakeDelivery {
+	return &fakeDelivery{events: events, calls: calls, registered: map[domain.UserID][]outport.MessageSink{}}
 }
 
-func (f *fakeDelivery) Register(user domain.UserID, sink outport.MessageSink) func() {
+func (f *fakeDelivery) Register(user domain.UserID, session domain.SessionMark, sink outport.MessageSink) func() {
 	*f.events = append(*f.events, "register")
 	f.registered[user] = append(f.registered[user], sink)
+	f.sessions = append(f.sessions, session)
 	return func() { f.unregistered++ }
 }
 
@@ -134,34 +452,136 @@ func (f *fakeDelivery) Deliver(recipients []domain.UserID, msg domain.Message) {
 	f.delivered = append(f.delivered, delivered{recipients: recipients, msg: msg})
 }
 
+func (f *fakeDelivery) Invalidate(sessions []domain.SessionMark) {
+	*f.calls = append(*f.calls, "delivery.invalidate")
+	f.invalidated = append(f.invalidated, sessions)
+}
+
 // 入力ポートの、端末へ届ける口の、偽の実装。
 type fakeSink struct {
-	got []inport.MessageOutput
+	got     []inport.MessageOutput
+	notices []inport.Notice
 }
 
 func (f *fakeSink) Deliver(out inport.MessageOutput) { f.got = append(f.got, out) }
+func (f *fakeSink) Notify(n inport.Notice)           { f.notices = append(f.notices, n) }
 
 type fixture struct {
-	events   []string
-	users    *fakeUsers
-	store    *fakeStore
-	delivery *fakeDelivery
+	events []string // メッセージの保管と、配信の、呼ばれた順
+	calls  []string // 本スライスで加えた出力ポートの、呼ばれた順
+	clock  *clock
+
+	users        *fakeUsers
+	store        *fakeStore
+	delivery     *fakeDelivery
+	sessions     *fakeSessions
+	accounts     *fakeAccounts
+	applications *fakeApplications
+	limiter      *fakeLimiter
+	hasher       *fakeHasher
+	guidance     *fakeGuidance
+	recorder     *fakeRecorder
 }
 
 func newFixture() *fixture {
-	fx := &fixture{users: &fakeUsers{}}
+	fx := &fixture{clock: &clock{at: t0}}
+	fx.users = &fakeUsers{calls: &fx.calls}
 	fx.store = newFakeStore(&fx.events)
-	fx.delivery = newFakeDelivery(&fx.events)
+	fx.delivery = newFakeDelivery(&fx.events, &fx.calls)
+	fx.sessions = newFakeSessions(&fx.calls)
+	fx.accounts = &fakeAccounts{calls: &fx.calls, byContact: map[domain.Contact]domain.Account{}}
+	fx.applications = &fakeApplications{calls: &fx.calls, rows: map[domain.CredentialDigest]domain.Application{}}
+	fx.limiter = &fakeLimiter{calls: &fx.calls, exceeded: map[domain.RateKey]bool{}}
+	fx.hasher = &fakeHasher{calls: &fx.calls}
+	fx.guidance = &fakeGuidance{calls: &fx.calls}
+	fx.recorder = &fakeRecorder{calls: &fx.calls}
 	return fx
 }
 
 func (fx *fixture) sendMessage() *SendMessage {
-	return NewSendMessage(fx.users, fx.store, fx.delivery)
+	return NewSendMessage(fx.sessions, fx.recorder, fx.users, fx.store, fx.delivery, fx.clock.now)
 }
 
-func (fx *fixture) readHistory() *ReadHistory { return NewReadHistory(fx.users, fx.store) }
+func (fx *fixture) readHistory() *ReadHistory {
+	return NewReadHistory(fx.sessions, fx.recorder, fx.users, fx.store, fx.clock.now)
+}
 
-func (fx *fixture) subscribe() *Subscribe { return NewSubscribe(fx.users, fx.delivery) }
+func (fx *fixture) subscribe() *Subscribe {
+	return NewSubscribe(fx.sessions, fx.recorder, fx.delivery, fx.clock.now)
+}
+
+func (fx *fixture) requestRegistration() *RequestRegistration {
+	return NewRequestRegistration(fx.accounts, fx.applications, fx.limiter, fx.guidance, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) checkRegistration() *CheckRegistration {
+	return NewCheckRegistration(fx.applications, fx.clock.now)
+}
+
+func (fx *fixture) completeRegistration() *CompleteRegistration {
+	return NewCompleteRegistration(fx.applications, fx.accounts, fx.limiter, fx.hasher, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) login() *Login {
+	return NewLogin(fx.accounts, fx.sessions, fx.limiter, fx.hasher, fx.delivery, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) logout() *Logout {
+	return NewLogout(fx.sessions, fx.delivery, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) currentSession() *CurrentSession {
+	return NewCurrentSession(fx.sessions, fx.clock.now)
+}
+
+func (fx *fixture) findPartner() *FindPartner {
+	return NewFindPartner(fx.sessions, fx.users, fx.limiter, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) sweep() *Sweep {
+	return NewSweep(fx.sessions, fx.applications, fx.limiter, fx.delivery, fx.clock.now)
+}
+
+// addAccount は、登録を完了したアカウントを、偽の保管に加える。秘密は、secret である。
+func (fx *fixture) addAccount(t *testing.T, user domain.User, contact, secret string) domain.Account {
+	t.Helper()
+	c, err := domain.NewContact(contact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account := domain.Account{User: user, Contact: c, SecretHash: domain.NewSecretHash("hash:" + secret)}
+	fx.accounts.byContact[c] = account
+	return account
+}
+
+// addApplication は、有効な申し込みを、偽の保管に加え、確認のための資格を返す。
+func (fx *fixture) addApplication(t *testing.T, contact string) string {
+	t.Helper()
+	c, err := domain.NewContact(contact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const credential = "application-credential"
+	fx.applications.rows[digestOf(credential)] = domain.Application{
+		Contact: c, Digest: digestOf(credential), ExpiresAt: fx.clock.at.Add(domain.ApplicationTTL),
+	}
+	return credential
+}
+
+// wantRecorded は、記録した出来事が、want と、同じであることを確かめる。
+func (fx *fixture) wantRecorded(t *testing.T, want ...outport.Event) {
+	t.Helper()
+	if len(fx.recorder.events) != len(want) {
+		t.Fatalf("記録した出来事の数が違う: got %+v, want %+v", fx.recorder.events, want)
+	}
+	for i := range want {
+		got := fx.recorder.events[i]
+		if got.Kind != want[i].Kind || got.Source != want[i].Source || got.User != want[i].User || got.Limit != want[i].Limit ||
+			!errors.Is(got.Err, want[i].Err) {
+			t.Errorf("%d件目の出来事が違う: got %+v, want %+v", i+1, got, want[i])
+		}
+	}
+}
 
 // wantRejected は、err が、理由 want の拒否であることを確かめる。
 func wantRejected(t *testing.T, err error, want inport.Reason) {

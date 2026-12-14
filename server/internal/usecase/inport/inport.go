@@ -1,4 +1,4 @@
-// Package inport は、入力ポート(ハンドラーが呼ぶ口、配信でハンドラーが実装する口と、受け渡すデータ構造)を置く。
+// Package inport は、入力ポート(入力側のアダプターが呼ぶ口、配信でハンドラーが実装する口と、受け渡すデータ構造)を置く。
 //
 // 入力側の境界であり、サーバーの中のパッケージを、import しない。手順を、置かない(ADR-0003)。
 // どの口のメソッドも、引数か戻り値に、このパッケージが定義する型を含む。
@@ -10,9 +10,48 @@ import (
 	"time"
 )
 
-// ListUsers は、固定ユーザーの一覧を返す。仮実装(WS-T2、WS-T3)のための口であり、フェーズ1で取り除く。
-type ListUsers interface {
-	Execute(ctx context.Context) ([]UserOutput, error)
+// Caller は、ログイン状態が要る操作を、呼び出した側。ハンドラーが、要求から取り出して、そのまま入れる。
+// 操作している利用者は、ユースケースが、操作のたびに、ここから決める(RL-25)。
+type Caller struct {
+	Source      string // 送信元(接続の相手のアドレス。ポートの番号を除く)
+	Credential  string // Cookie の資格。なければ、空
+	SessionMark string // タブが示した、見分ける値。なければ、空
+}
+
+// RequestRegistration は、登録を申し込む(UC-01 基本フロー 1〜3)。
+type RequestRegistration interface {
+	Execute(ctx context.Context, in RequestRegistrationInput) error
+}
+
+// CheckRegistration は、確認のための資格が、有効かを確かめる(UC-01 基本フロー 4)。
+type CheckRegistration interface {
+	Execute(ctx context.Context, in CheckRegistrationInput) error
+}
+
+// CompleteRegistration は、登録を完了する(UC-01 基本フロー 4〜5)。
+type CompleteRegistration interface {
+	Execute(ctx context.Context, in CompleteRegistrationInput) error
+}
+
+// Login は、ログインする(UC-02)。
+type Login interface {
+	Execute(ctx context.Context, in LoginInput) (LoginOutput, error)
+}
+
+// Logout は、ログアウトする(UC-03)。
+type Logout interface {
+	Execute(ctx context.Context, in LogoutInput) error
+}
+
+// CurrentSession は、現在のログイン状態を返す。
+type CurrentSession interface {
+	// Execute は、ログイン状態がない、または、無効な場合は、拒否とせず、loggedIn を false にする。
+	Execute(ctx context.Context, in CurrentSessionInput) (out SessionOutput, loggedIn bool, err error)
+}
+
+// FindPartner は、識別名から、相手を特定する(UC-08)。
+type FindPartner interface {
+	Execute(ctx context.Context, in FindPartnerInput) (ProfileOutput, error)
 }
 
 // SendMessage は、メッセージを送る(UC-09)。
@@ -32,9 +71,58 @@ type Subscribe interface {
 	Execute(ctx context.Context, in SubscribeInput, sink DeliverySink) (cancel func(), err error)
 }
 
-// SendMessageInput は、メッセージを送る操作の入力。Identity は、端末が示した、仮の身元である(WS-D7)。
+// Sweep は、定期的な処理。期限を過ぎたログイン状態、申し込み、上限を数えるための値を消す(RL-10、RL-18)。
+type Sweep interface {
+	Execute(ctx context.Context, in SweepInput) error
+}
+
+// RequestRegistrationInput は、登録の申し込みの入力。
+type RequestRegistrationInput struct {
+	Source  string
+	Contact string
+}
+
+// CheckRegistrationInput は、資格の確認の入力。
+type CheckRegistrationInput struct {
+	Credential string
+}
+
+// CompleteRegistrationInput は、登録の完了の入力。
+type CompleteRegistrationInput struct {
+	Source      string
+	Credential  string
+	Handle      string
+	DisplayName string
+	Secret      string
+}
+
+// LoginInput は、ログインの入力。PriorCredential は、要求に付いていた資格である。ログイン状態としては、採らない(RL-17)。
+type LoginInput struct {
+	Source          string
+	Contact         string
+	Secret          string
+	PriorCredential string
+}
+
+// LogoutInput は、ログアウトの入力。
+type LogoutInput struct {
+	Caller Caller
+}
+
+// CurrentSessionInput は、現在のログイン状態を返す操作の入力。見分ける値を、求めない。
+type CurrentSessionInput struct {
+	Credential string
+}
+
+// FindPartnerInput は、相手の特定の入力。
+type FindPartnerInput struct {
+	Caller Caller
+	Handle string
+}
+
+// SendMessageInput は、メッセージを送る操作の入力。
 type SendMessageInput struct {
-	Identity  string
+	Caller    Caller
 	PartnerID string
 	SendID    string
 	Body      string
@@ -42,19 +130,37 @@ type SendMessageInput struct {
 
 // ReadHistoryInput は、履歴を読む操作の入力。
 type ReadHistoryInput struct {
-	Identity  string
+	Caller    Caller
 	PartnerID string
 }
 
 // SubscribeInput は、配信を受け始める操作の入力。
 type SubscribeInput struct {
-	Identity string
+	Caller Caller
 }
 
-// UserOutput は、利用者。仮実装の一覧のための結果であり、フェーズ1で取り除く。
-type UserOutput struct {
+// SweepInput は、定期的な処理の入力。項目を持たない。口のメソッドに、入力ポートの型を含めるために置く(ADR-0003)。
+type SweepInput struct{}
+
+// ProfileOutput は、利用者のプロフィール。連絡先を、含めない(RL-28)。
+// ID は、相手を指定する値でもある(RL-D6)。
+type ProfileOutput struct {
 	ID          string
+	Handle      string
 	DisplayName string
+}
+
+// SessionOutput は、ログイン状態。資格を、含めない。
+type SessionOutput struct {
+	SessionMark string // ログイン状態を見分ける値。タブが、以後の要求に付ける
+	Me          ProfileOutput
+}
+
+// LoginOutput は、ログインの結果。
+type LoginOutput struct {
+	Credential string // 新しい資格。ハンドラーは、Cookie にだけ入れる
+	ExpiresAt  time.Time
+	Session    SessionOutput
 }
 
 // MessageOutput は、端末へ渡すメッセージ。受け取る利用者から見た形である。
@@ -68,36 +174,62 @@ type MessageOutput struct {
 	SendID    string // 受け取る利用者が、送信者である場合にだけ、入れる。そのほかは、空
 }
 
+// Notice は、端末へ届ける知らせ。
+type Notice int
+
+// 知らせの値。
+const (
+	NoticeSessionInvalidated Notice = iota + 1 // ログイン状態が、無効になった(RL-18)
+)
+
 // DeliverySink は、入力ポートが定義する、端末へ届ける口。
-// ハンドラーが、配信の接続ごとに実装する。呼び出した側を、待たせない。
+// ハンドラーが、配信の接続ごとに実装する。どの操作も、呼び出した側を、待たせない。
 type DeliverySink interface {
 	Deliver(out MessageOutput)
+	Notify(n Notice)
 }
+
+// Field は、登録の入力のうち、正しくない項目。
+type Field int
+
+// 項目の値。
+const (
+	FieldHandle Field = iota + 1
+	FieldDisplayName
+	FieldSecret
+)
 
 // Reason は、拒否の理由。
 type Reason int
 
 // 拒否の理由の値。
 const (
-	ReasonIdentity        Reason = iota + 1 // 仮の身元がない。固定ユーザーでない(WS-21)
-	ReasonSendID                            // 送信の識別子の形式が、正しくない(WS-D2)
-	ReasonPartnerIsSelf                     // 自分自身を、相手に指定した(WS-07、WS-17)
-	ReasonPartnerNotFound                   // 相手が、存在しない(WS-09、WS-17)
-	ReasonBodyInvalidChar                   // 本文が、使えない文字を含む(WS-08)
-	ReasonBodyEmpty                         // 本文が、空である(WS-08)
-	ReasonBodyTooLong                       // 本文が、長さの上限を超える(WS-08)
+	ReasonSessionInvalid      Reason = iota + 1 // ログイン状態がない、無効である、見分ける値が合わない(RL-25、RL-38)
+	ReasonSendID                                // 送信の識別子の形式が、正しくない(WS-D2)
+	ReasonPartnerIsSelf                         // 自分自身を、相手に指定した(WS-07、WS-17、RL-22)
+	ReasonPartnerNotFound                       // 相手が、存在しない。識別名の形式が、正しくない(WS-09、WS-17、RL-22)
+	ReasonBodyInvalidChar                       // 本文が、使えない文字を含む(WS-08)
+	ReasonBodyEmpty                             // 本文が、空である(WS-08)
+	ReasonBodyTooLong                           // 本文が、長さの上限を超える(WS-08)
+	ReasonContactInvalid                        // 申し込みの連絡先が、正しくない(RL-05)
+	ReasonRegistrationInvalid                   // 確認のための資格が、無効である。理由を、区別しない(RL-08)
+	ReasonInputInvalid                          // 識別名、表示名、秘密が、正しくない(RL-05)
+	ReasonHandleTaken                           // 識別名が、使われている(RL-07)
+	ReasonLoginFailed                           // 照合の失敗。理由を、区別しない(RL-15)
+	ReasonRateLimited                           // 上限を超えた。ログインの、連続した失敗を含む(RL-09、RL-16、RL-23)
 )
 
 // RejectedError は、拒否を表すエラー。ユースケースが返す、これ以外のエラーは、すべて、処理の失敗である。
 type RejectedError struct {
 	Reason Reason
+	Fields []Field // ReasonInputInvalid の場合の、正しくない項目のすべて
 }
 
-// Error は、エラーの文面を返す。入力の内容(本文など)を、含めない(WS-33)。
+// Error は、エラーの文面を返す。入力の内容(本文、連絡先、秘密、資格など)を、含めない(WS-33、RL-26)。
 func (e *RejectedError) Error() string {
 	switch e.Reason {
-	case ReasonIdentity:
-		return "拒否: 仮の身元が、正しくない"
+	case ReasonSessionInvalid:
+		return "拒否: ログイン状態がない。または、無効である"
 	case ReasonSendID:
 		return "拒否: 送信の識別子の形式が、正しくない"
 	case ReasonPartnerIsSelf:
@@ -110,6 +242,18 @@ func (e *RejectedError) Error() string {
 		return "拒否: 本文が、空である"
 	case ReasonBodyTooLong:
 		return "拒否: 本文が、長さの上限を超える"
+	case ReasonContactInvalid:
+		return "拒否: 連絡先が、正しくない"
+	case ReasonRegistrationInvalid:
+		return "拒否: 確認のための資格が、無効である"
+	case ReasonInputInvalid:
+		return "拒否: 登録の入力が、正しくない"
+	case ReasonHandleTaken:
+		return "拒否: 識別名が、使われている"
+	case ReasonLoginFailed:
+		return "拒否: 照合に失敗した"
+	case ReasonRateLimited:
+		return "拒否: 上限を超えた"
 	default:
 		return "拒否"
 	}

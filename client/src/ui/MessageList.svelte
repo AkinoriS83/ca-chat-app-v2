@@ -1,18 +1,18 @@
 <script lang="ts">
   // メッセージの一覧。完了したメッセージを、会話の順序で示し、その後に、完了を待っている送信を示す。
-  import type { ChatState, Message, Outgoing, RejectReason, User } from '../chat/types';
+  import type { ChatState, Message, Outgoing, Profile, RejectReason } from '../chat/types';
 
   let {
-    users,
     me,
+    partner,
     history,
     messages,
     outgoing,
     onretry,
     ondismiss,
   }: {
-    users: User[];
-    me: User;
+    me: Profile;
+    partner: Profile;
     history: ChatState['history'];
     messages: Message[];
     outgoing: Outgoing[];
@@ -34,8 +34,10 @@
     return Number.isNaN(date.getTime()) ? '' : dateFormat.format(date);
   }
 
+  // 送信者の表示名は、本人と、相手のプロフィールから引く。1on1会話の送信者は、どちらかである。
   function displayName(userId: string): string {
-    return users.find((u) => u.id === userId)?.displayName ?? userId;
+    if (userId === me.id) return me.displayName;
+    return userId === partner.id ? partner.displayName : '';
   }
 
   function reasonText(reason: RejectReason | undefined): string {

@@ -1,0 +1,266 @@
+package sqlitestore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/sqlitestore/sqlitedb"
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
+)
+
+// --- 利用者(outport.UserDirectory)
+
+// userRow は、保管した利用者の、プロフィールの列の値。
+type userRow struct {
+	id, handle, displayName string
+}
+
+// restore は、保管した値から、プロフィールを組み立て直す。検証を、やり直さない。
+func (r userRow) restore() domain.User {
+	return domain.User{
+		ID:          domain.UserID(r.id),
+		Handle:      domain.RestoreHandle(r.handle),
+		DisplayName: domain.RestoreDisplayName(r.displayName),
+	}
+}
+
+// Find は、利用者を引く。
+func (s *Store) Find(ctx context.Context, id domain.UserID) (domain.User, bool, error) {
+	var row userRow
+	found, err := s.db.QueryRow(ctx,
+		`SELECT id, handle, display_name FROM users WHERE id = ?`, string(id)).Scan(&row.id, &row.handle, &row.displayName)
+	if err != nil {
+		return domain.User{}, false, fmt.Errorf("sqlitestore: 利用者を引けなかった: %w", err)
+	}
+	if !found {
+		return domain.User{}, false, nil
+	}
+	return row.restore(), true, nil
+}
+
+// FindByHandle は、識別名が、完全に一致する利用者を引く(RL-20)。
+func (s *Store) FindByHandle(ctx context.Context, handle domain.Handle) (domain.User, bool, error) {
+	var row userRow
+	found, err := s.db.QueryRow(ctx,
+		`SELECT id, handle, display_name FROM users WHERE handle = ?`, handle.String()).Scan(&row.id, &row.handle, &row.displayName)
+	if err != nil {
+		return domain.User{}, false, fmt.Errorf("sqlitestore: 利用者を、識別名で引けなかった: %w", err)
+	}
+	if !found {
+		return domain.User{}, false, nil
+	}
+	return row.restore(), true, nil
+}
+
+// --- アカウント(outport.AccountStore)
+
+// FindByContact は、連絡先が一致するアカウントを引く。
+func (s *Store) FindByContact(ctx context.Context, contact domain.Contact) (domain.Account, bool, error) {
+	var row userRow
+	var storedContact, secretHash string
+	found, err := s.db.QueryRow(ctx,
+		`SELECT id, handle, display_name, contact, secret_hash FROM users WHERE contact = ?`, contact.String()).Scan(
+		&row.id, &row.handle, &row.displayName, &storedContact, &secretHash)
+	if err != nil {
+		return domain.Account{}, false, fmt.Errorf("sqlitestore: アカウントを引けなかった: %w", err)
+	}
+	if !found {
+		return domain.Account{}, false, nil
+	}
+	return domain.Account{
+		User:       row.restore(),
+		Contact:    domain.RestoreContact(storedContact),
+		SecretHash: domain.NewSecretHash(secretHash),
+	}, true, nil
+}
+
+// errUserNotInserted は、利用者が、制約に当たって、入らなかったことを、トランザクションの外へ伝える。
+var errUserNotInserted = errors.New("sqlitestore: 利用者が、制約に当たって、入らなかった")
+
+// Register は、1つのトランザクションで、申し込みを消し、利用者を作る。約束は、出力ポートにある。
+//
+// 同じ申し込み、同じ識別名での、同時の呼び出しは、書き込みが、1つずつ順に行われるため、1つだけが成功する。
+// 重複は、「制約に当たれば、何もしない」書き方と、入った行の数で見分ける。エラーの中身は、見ない。
+func (s *Store) Register(ctx context.Context, application domain.CredentialDigest, account domain.Account) error {
+	err := s.db.InTx(ctx, func(tx *sqlitedb.Tx) error {
+		// 1. 申し込みを消す(使用済み)。消えた行がなければ、申し込みは、ない。
+		deleted, err := tx.Exec(ctx, `DELETE FROM applications WHERE credential_digest = ?`, application.String())
+		if err != nil {
+			return fmt.Errorf("sqlitestore: 申し込みを消せなかった: %w", err)
+		}
+		if deleted == 0 {
+			return outport.ErrApplicationNotFound
+		}
+		// 2. 利用者を入れる。連絡先、または、識別名の制約に当たった場合は、何もしない。
+		inserted, err := tx.Exec(ctx, `
+INSERT INTO users (id, contact, handle, display_name, secret_hash) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT DO NOTHING`,
+			string(account.User.ID), account.Contact.String(), account.User.Handle.String(),
+			account.User.DisplayName.String(), account.SecretHash.String())
+		if err != nil {
+			return fmt.Errorf("sqlitestore: 利用者を保管できなかった: %w", err)
+		}
+		// 3. 入らなかった場合は、取り消す(申し込みを、残す)。
+		if inserted == 0 {
+			return errUserNotInserted
+		}
+		return nil
+	})
+	if errors.Is(err, errUserNotInserted) {
+		// 当たった制約を、見分ける。連絡先が登録済みであれば、申し込みは、使えない。そうでなければ、識別名が、使われている。
+		_, registered, err := s.FindByContact(ctx, account.Contact)
+		if err != nil {
+			return err
+		}
+		if registered {
+			return outport.ErrApplicationNotFound
+		}
+		return outport.ErrHandleTaken
+	}
+	return err
+}
+
+// --- 申し込み(outport.ApplicationStore)
+
+// Applications は、Store を、outport.ApplicationStore として見せる。
+//
+// 申し込みと、ログイン状態の出力ポートは、利用者の出力ポートと、同じ名前の操作(Find)を持つため、
+// 1つの型では、実装できない。保管先は、Store と、同じものである。
+type Applications struct {
+	db *sqlitedb.DB
+}
+
+var _ outport.ApplicationStore = Applications{}
+
+// Applications は、申し込みの保管を返す。
+func (s *Store) Applications() Applications { return Applications{db: s.db} }
+
+// Replace は、申し込みを保管する。同じ連絡先の申し込みがあれば、資格と期限を書き換える。1つの文で行う。
+func (a Applications) Replace(ctx context.Context, app domain.Application) error {
+	if _, err := a.db.Exec(ctx, `
+INSERT INTO applications (contact, credential_digest, expires_at_ms) VALUES (?, ?, ?)
+ON CONFLICT (contact) DO UPDATE SET credential_digest = excluded.credential_digest, expires_at_ms = excluded.expires_at_ms`,
+		app.Contact.String(), app.Digest.String(), app.ExpiresAt.UnixMilli()); err != nil {
+		return fmt.Errorf("sqlitestore: 申し込みを保管できなかった: %w", err)
+	}
+	return nil
+}
+
+// Find は、変換した資格が一致する申し込みを引く。有効期限を、判定しない。
+func (a Applications) Find(ctx context.Context, digest domain.CredentialDigest) (domain.Application, bool, error) {
+	var contact, storedDigest string
+	var expiresAtMs int64
+	found, err := a.db.QueryRow(ctx,
+		`SELECT contact, credential_digest, expires_at_ms FROM applications WHERE credential_digest = ?`, digest.String()).Scan(
+		&contact, &storedDigest, &expiresAtMs)
+	if err != nil {
+		return domain.Application{}, false, fmt.Errorf("sqlitestore: 申し込みを引けなかった: %w", err)
+	}
+	if !found {
+		return domain.Application{}, false, nil
+	}
+	return domain.Application{
+		Contact:   domain.RestoreContact(contact),
+		Digest:    domain.RestoreCredentialDigest(storedDigest),
+		ExpiresAt: time.UnixMilli(expiresAtMs).UTC(),
+	}, true, nil
+}
+
+// DeleteExpired は、有効期限が、at 以前の申し込みを消す(RL-10)。
+func (a Applications) DeleteExpired(ctx context.Context, at time.Time) error {
+	if _, err := a.db.Exec(ctx, `DELETE FROM applications WHERE expires_at_ms <= ?`, at.UnixMilli()); err != nil {
+		return fmt.Errorf("sqlitestore: 期限を過ぎた申し込みを、消せなかった: %w", err)
+	}
+	return nil
+}
+
+// --- ログイン状態(outport.SessionStore)
+
+// Sessions は、Store を、outport.SessionStore として見せる。分ける理由は、Applications と同じである。
+type Sessions struct {
+	db *sqlitedb.DB
+}
+
+var _ outport.SessionStore = Sessions{}
+
+// Sessions は、ログイン状態の保管を返す。
+func (s *Store) Sessions() Sessions { return Sessions{db: s.db} }
+
+// sessionRow は、保管したログイン状態と、その利用者のプロフィールの、列の値。
+type sessionRow struct {
+	mark        string
+	expiresAtMs int64
+	user        userRow
+}
+
+func (r *sessionRow) dest() []any {
+	return []any{&r.mark, &r.expiresAtMs, &r.user.id, &r.user.handle, &r.user.displayName}
+}
+
+func (r sessionRow) restore() domain.Session {
+	return domain.Session{Mark: domain.SessionMark(r.mark), User: r.user.restore(), ExpiresAt: time.UnixMilli(r.expiresAtMs).UTC()}
+}
+
+// Create は、ログイン状態を保管する。
+func (s Sessions) Create(ctx context.Context, digest domain.CredentialDigest, session domain.Session) error {
+	if _, err := s.db.Exec(ctx,
+		`INSERT INTO sessions (credential_digest, mark, user_id, expires_at_ms) VALUES (?, ?, ?, ?)`,
+		digest.String(), string(session.Mark), string(session.User.ID), session.ExpiresAt.UnixMilli()); err != nil {
+		return fmt.Errorf("sqlitestore: ログイン状態を保管できなかった: %w", err)
+	}
+	return nil
+}
+
+// Find は、変換した資格が一致するログイン状態を引く。有効期限を、判定しない。
+func (s Sessions) Find(ctx context.Context, digest domain.CredentialDigest) (domain.Session, bool, error) {
+	var row sessionRow
+	found, err := s.db.QueryRow(ctx, `
+SELECT s.mark, s.expires_at_ms, u.id, u.handle, u.display_name
+FROM sessions AS s
+JOIN users AS u ON u.id = s.user_id
+WHERE s.credential_digest = ?`, digest.String()).Scan(row.dest()...)
+	if err != nil {
+		return domain.Session{}, false, fmt.Errorf("sqlitestore: ログイン状態を引けなかった: %w", err)
+	}
+	if !found {
+		return domain.Session{}, false, nil
+	}
+	return row.restore(), true, nil
+}
+
+// Delete は、ログイン状態を消し、消したものを返す。消した行を返す、1つの文で行う。
+func (s Sessions) Delete(ctx context.Context, digest domain.CredentialDigest) (domain.Session, bool, error) {
+	var row sessionRow
+	found, err := s.db.QueryRow(ctx, `
+DELETE FROM sessions WHERE credential_digest = ?
+RETURNING mark, expires_at_ms, user_id,
+  (SELECT handle FROM users WHERE users.id = sessions.user_id),
+  (SELECT display_name FROM users WHERE users.id = sessions.user_id)`, digest.String()).Scan(row.dest()...)
+	if err != nil {
+		return domain.Session{}, false, fmt.Errorf("sqlitestore: ログイン状態を消せなかった: %w", err)
+	}
+	if !found {
+		return domain.Session{}, false, nil
+	}
+	return row.restore(), true, nil
+}
+
+// DeleteExpired は、有効期限が、at 以前のログイン状態を消し、消したものの、見分ける値を返す。
+func (s Sessions) DeleteExpired(ctx context.Context, at time.Time) ([]domain.SessionMark, error) {
+	var marks []domain.SessionMark
+	err := s.db.Query(ctx, func(scan func(dest ...any) error) error {
+		var mark string
+		if err := scan(&mark); err != nil {
+			return err
+		}
+		marks = append(marks, domain.SessionMark(mark))
+		return nil
+	}, `DELETE FROM sessions WHERE expires_at_ms <= ? RETURNING mark`, at.UnixMilli())
+	if err != nil {
+		return nil, fmt.Errorf("sqlitestore: 期限を過ぎたログイン状態を、消せなかった: %w", err)
+	}
+	return marks, nil
+}

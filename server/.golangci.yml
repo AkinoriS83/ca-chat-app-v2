@@ -9,7 +9,7 @@ linters:
   settings:
     depguard:
       rules:
-        # 通信と保管に関わる標準ライブラリは、アダプターと、組み立てだけが import できる(ADR-0003)。
+        # 通信に関わる標準ライブラリは、アダプターと、組み立てだけが import できる(ADR-0003)。
         # ドメインと、ユースケースの層(入力ポート、ユースケース、出力ポート)は、import できない。テストのファイルも、同じ規則に従う。
         business-rules:
           list-mode: lax
@@ -19,5 +19,23 @@ linters:
           deny:
             - pkg: net/http
               desc: 通信に関わる標準ライブラリは、アダプターと、組み立てだけが使える(ADR-0003)
+        # 保管に関わる標準ライブラリ(下位のパッケージを含む)は、問い合わせを発行する口だけが import できる(ADR-0011)。
+        # 組み立てと、保管のアダプターの本体、テストのファイルも、import できない。
+        query-port:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/adapter/sqlitestore/sqlitedb/**"
+            - "!**/internal/adapter/pgstore/pgdb/**"
+          deny:
             - pkg: database/sql
-              desc: 保管に関わる標準ライブラリは、アダプターと、組み立てだけが使える(ADR-0003)
+              desc: 保管に関わる標準ライブラリは、問い合わせを発行する口(sqlitedb、pgdb)だけが使える(ADR-0011)
+        # 秘密の変換の実装は、秘密のアダプターだけが import できる(ADR-0012)。
+        secret-hashing:
+          list-mode: lax
+          files:
+            - $all
+            - "!**/internal/adapter/argon2hasher/**"
+          deny:
+            - pkg: golang.org/x/crypto
+              desc: 秘密の変換の実装は、秘密のアダプター(argon2hasher)だけが使える(ADR-0012)

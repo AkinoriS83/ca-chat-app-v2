@@ -24,7 +24,7 @@ func TestSend_PassesInput(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("状態コードが違う: %d %s", rec.Code, rec.Body.String())
 	}
-	want := inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: validSendID, Body: "こんにちは"}
+	want := inport.SendMessageInput{Caller: aliceCaller, PartnerID: "bob", SendID: validSendID, Body: "こんにちは"}
 	if len(fx.send.calls) != 1 || fx.send.calls[0] != want {
 		t.Errorf("入力が違う: %+v", fx.send.calls)
 	}
@@ -38,15 +38,19 @@ func TestSend_PassesInput(t *testing.T) {
 	}
 }
 
-// 仮の身元がない要求は、空の身元を、入力に入れる。固定ユーザーであるかは、ユースケースが確かめる(WS-D7)。
-func TestSend_NoIdentityHeader(t *testing.T) {
+// RL-25: Cookie と、見分ける値がない要求は、空の値を、入力に入れる。ログイン状態は、ユースケースが確かめる(WS-D7)。
+// 拒否の応答で、Cookie を破棄させない(RL-38)。
+func TestSend_NoCredential(t *testing.T) {
 	fx := newFixture(t)
-	fx.send.err = &inport.RejectedError{Reason: inport.ReasonIdentity}
+	fx.send.err = &inport.RejectedError{Reason: inport.ReasonSessionInvalid}
 	req := newRequest(http.MethodPost, "/api/partners/bob/messages", validSendBody())
 	rec := fx.do(req)
-	wantError(t, rec, http.StatusUnauthorized, "identity_invalid")
-	if len(fx.send.calls) != 1 || fx.send.calls[0].Identity != "" {
-		t.Errorf("入力の身元が違う: %+v", fx.send.calls)
+	wantError(t, rec, http.StatusUnauthorized, "session_invalid")
+	if len(fx.send.calls) != 1 || fx.send.calls[0].Caller != (inport.Caller{Source: testSource}) {
+		t.Errorf("入力の、呼び出した側が違う: %+v", fx.send.calls)
+	}
+	if got := rec.Header().Values("Set-Cookie"); len(got) != 0 {
+		t.Errorf("拒否の応答が、Cookie を変えた: %v", got)
 	}
 }
 
@@ -126,7 +130,12 @@ func TestRejections_SameResponseForSendAndHistory(t *testing.T) {
 		status int
 		code   string
 	}{
-		{inport.ReasonIdentity, http.StatusUnauthorized, "identity_invalid"},
+		{inport.ReasonSessionInvalid, http.StatusUnauthorized, "session_invalid"},
+		{inport.ReasonLoginFailed, http.StatusUnauthorized, "login_failed"},
+		{inport.ReasonHandleTaken, http.StatusConflict, "handle_taken"},
+		{inport.ReasonContactInvalid, http.StatusUnprocessableEntity, "contact_invalid"},
+		{inport.ReasonRegistrationInvalid, http.StatusUnprocessableEntity, "registration_invalid"},
+		{inport.ReasonRateLimited, http.StatusTooManyRequests, "rate_limited"},
 		{inport.ReasonSendID, http.StatusBadRequest, "invalid_request"},
 		{inport.ReasonPartnerIsSelf, http.StatusUnprocessableEntity, "partner_is_self"},
 		{inport.ReasonPartnerNotFound, http.StatusNotFound, "partner_not_found"},
@@ -145,9 +154,7 @@ func TestRejections_SameResponseForSendAndHistory(t *testing.T) {
 			sendRec := fx.do(sendRequest(validSendBody()))
 			wantError(t, sendRec, tt.status, tt.code)
 
-			req := newRequest(http.MethodGet, "/api/partners/bob/messages", "")
-			req.Header.Set("X-Provisional-User", "alice")
-			historyRec := fx.do(req)
+			historyRec := fx.do(asAlice(newRequest(http.MethodGet, "/api/partners/bob/messages", "")))
 			wantError(t, historyRec, tt.status, tt.code)
 
 			if sendRec.Body.String() != historyRec.Body.String() {
@@ -157,7 +164,7 @@ func TestRejections_SameResponseForSendAndHistory(t *testing.T) {
 	}
 }
 
-// 履歴の応答の項目(WS-14)。仮の身元と、相手を、要求から取り出して、入力に入れる(WS-21)。
+// 履歴の応答の項目(WS-14)。呼び出した側と、相手を、要求から取り出して、入力に入れる(RL-25)。
 func TestHistory_ResponseShape(t *testing.T) {
 	fx := newFixture(t)
 	fx.history.out = []inport.MessageOutput{
@@ -165,12 +172,12 @@ func TestHistory_ResponseShape(t *testing.T) {
 		{PartnerID: "bob", Position: 2, SenderID: "alice", Body: "<b>x</b>", SentAt: time.Date(2026, 12, 10, 4, 5, 7, 999_000_000, time.UTC), SendID: validSendID},
 	}
 	req := newRequest(http.MethodGet, "/api/partners/bob/messages", "")
-	req.Header.Set("X-Provisional-User", "alice")
+	asAlice(req)
 	rec := fx.do(req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("状態コードが違う: %d", rec.Code)
 	}
-	if len(fx.history.calls) != 1 || fx.history.calls[0] != (inport.ReadHistoryInput{Identity: "alice", PartnerID: "bob"}) {
+	if len(fx.history.calls) != 1 || fx.history.calls[0] != (inport.ReadHistoryInput{Caller: aliceCaller, PartnerID: "bob"}) {
 		t.Errorf("入力が違う: %+v", fx.history.calls)
 	}
 
@@ -220,33 +227,28 @@ func TestHistory_PartnerFromPathIsPassedAsIs(t *testing.T) {
 }
 
 // 利用者の一覧は、仮の身元を求めない。
-func TestListUsers_ResponseShape(t *testing.T) {
-	fx := newFixture(t)
-	fx.list.out = []inport.UserOutput{{ID: "alice", DisplayName: "アリス"}, {ID: "bob", DisplayName: "ボブ"}}
-	rec := fx.do(newRequest(http.MethodGet, "/api/users", ""))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("状態コードが違う: %d", rec.Code)
-	}
-	want := `{"users":[{"id":"alice","displayName":"アリス"},{"id":"bob","displayName":"ボブ"}]}`
-	if got := strings.TrimSpace(rec.Body.String()); got != want {
-		t.Errorf("応答の本体が違う:\n got %s\nwant %s", got, want)
-	}
-}
 
 // WS-26: 処理の失敗の応答の本体は、符号だけである。内部のエラーの文面を、含めない。ログには、文面と、経路の名前を書く。
 func TestFailure_ResponseHasCodeOnly(t *testing.T) {
 	internal := errors.New("sqlitestore: no such table: messages (modernc.org/sqlite v1.64.0, store.go:123)")
 	fx := newFixture(t)
-	fx.list.err = internal
+	fx.request.err, fx.check.err, fx.complete.err = internal, internal, internal
+	fx.login.err, fx.logout.err, fx.current.err, fx.find.err = internal, internal, internal, internal
 	fx.send.err = internal
 	fx.history.err = internal
 	fx.subscribe.err = internal
 
 	requests := map[string]*http.Request{
-		"list_users":   newRequest(http.MethodGet, "/api/users", ""),
-		"send_message": sendRequest(validSendBody()),
-		"read_history": newRequest(http.MethodGet, "/api/partners/bob/messages", ""),
-		"stream":       newRequest(http.MethodGet, "/api/stream?user=alice", ""),
+		"request_registration":  newRequest(http.MethodPost, "/api/registrations", `{"contact":"a@example.com"}`),
+		"check_registration":    newRequest(http.MethodPost, "/api/registrations/check", `{"credential":"c"}`),
+		"complete_registration": newRequest(http.MethodPost, "/api/registrations/complete", validCompleteBody),
+		"login":                 newRequest(http.MethodPost, "/api/session/login", `{"contact":"a@example.com","secret":"s"}`),
+		"logout":                newRequest(http.MethodPost, "/api/session/logout", `{}`),
+		"current_session":       newRequest(http.MethodGet, "/api/session", ""),
+		"find_partner":          newRequest(http.MethodPost, "/api/partner-lookup", `{"handle":"bob_02"}`),
+		"send_message":          sendRequest(validSendBody()),
+		"read_history":          newRequest(http.MethodGet, "/api/partners/bob/messages", ""),
+		"stream":                newRequest(http.MethodGet, "/api/stream?mark=mark-alice", ""),
 	}
 	for route, req := range requests {
 		rec := fx.do(req)
@@ -259,6 +261,10 @@ func TestFailure_ResponseHasCodeOnly(t *testing.T) {
 		if !strings.Contains(fx.logs.String(), "route="+route) {
 			t.Errorf("%s: ログに、経路の名前がない: %s", route, fx.logs.String())
 		}
+	}
+	// 処理の失敗のログには、送信元を加える。
+	if !strings.Contains(fx.logs.String(), "source="+testSource) {
+		t.Errorf("ログに、送信元がない: %s", fx.logs.String())
 	}
 	if !strings.Contains(fx.logs.String(), "no such table") {
 		t.Errorf("ログに、エラーの文面がない: %s", fx.logs.String())
@@ -309,16 +315,28 @@ func TestUnknownAPIRoute(t *testing.T) {
 	for _, req := range []*http.Request{
 		newRequest(http.MethodGet, "/api/unknown", ""),
 		newRequest(http.MethodGet, "/api/", ""),
+		// 複数の利用者を返す経路は、ない(RL-24)。
+		newRequest(http.MethodGet, "/api/users", ""),
 		newRequest(http.MethodPost, "/api/users", ""),
+		newRequest(http.MethodGet, "/api/partner-lookup?handle=bob_02", ""),
+		newRequest(http.MethodGet, "/api/partners", ""),
+		// 資格を含む要求と、状態を変える要求は、POST でだけ受け付ける。
+		newRequest(http.MethodGet, "/api/registrations", ""),
+		newRequest(http.MethodGet, "/api/registrations/check?credential=c", ""),
+		newRequest(http.MethodGet, "/api/registrations/complete", ""),
+		newRequest(http.MethodGet, "/api/session/login", ""),
+		newRequest(http.MethodGet, "/api/session/logout", ""),
+		newRequest(http.MethodPost, "/api/session", "{}"),
 		newRequest(http.MethodPut, "/api/partners/bob/messages", validSendBody()),
 		newRequest(http.MethodDelete, "/api/partners/bob/messages", ""),
-		newRequest(http.MethodPost, "/api/stream?user=alice", ""),
+		newRequest(http.MethodPost, "/api/stream?mark=mark-alice", ""),
 	} {
 		rec := fx.do(req)
 		wantError(t, rec, http.StatusNotFound, "not_found")
 	}
-	if fx.send.callCount() != 0 {
-		t.Error("経路に当たらない要求で、送信を呼んだ")
+	if fx.send.callCount() != 0 || len(fx.login.calls) != 0 || len(fx.logout.calls) != 0 || len(fx.find.calls) != 0 ||
+		len(fx.request.calls) != 0 || len(fx.check.calls) != 0 || len(fx.complete.calls) != 0 || len(fx.current.calls) != 0 {
+		t.Error("経路に当たらない要求で、ユースケースを呼んだ")
 	}
 }
 

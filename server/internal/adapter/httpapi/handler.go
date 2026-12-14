@@ -18,10 +18,16 @@ import (
 
 // Config は、ハンドラーが、組み立てから受け取るもの。
 type Config struct {
-	ListUsers   inport.ListUsers
-	SendMessage inport.SendMessage
-	ReadHistory inport.ReadHistory
-	Subscribe   inport.Subscribe
+	RequestRegistration  inport.RequestRegistration
+	CheckRegistration    inport.CheckRegistration
+	CompleteRegistration inport.CompleteRegistration
+	Login                inport.Login
+	Logout               inport.Logout
+	CurrentSession       inport.CurrentSession
+	FindPartner          inport.FindPartner
+	SendMessage          inport.SendMessage
+	ReadHistory          inport.ReadHistory
+	Subscribe            inport.Subscribe
 
 	// StaticDir は、クライアントの配布物の置き場所。
 	StaticDir string
@@ -58,9 +64,17 @@ func New(cfg Config) *Handler {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/users", h.handleListUsers)
+	// 状態を変える操作は、POST でだけ受け付ける(ADR-0005「送信元の確認」)。相手の特定も、上限を数えるため、これに含める。
+	// 資格を含む要求は、すべて、POST の本体で受ける。資格が、要求の場所に現れないようにするためである(RL-26)。
+	// 複数の利用者を返す経路と、識別名の完全一致のほかで、利用者を探せる経路は、ない(RL-24)。
+	mux.HandleFunc("POST /api/registrations", h.handleRequestRegistration)
+	mux.HandleFunc("POST /api/registrations/check", h.handleCheckRegistration)
+	mux.HandleFunc("POST /api/registrations/complete", h.handleCompleteRegistration)
+	mux.HandleFunc("GET /api/session", h.handleCurrentSession)
+	mux.HandleFunc("POST /api/session/login", h.handleLogin)
+	mux.HandleFunc("POST /api/session/logout", h.handleLogout)
+	mux.HandleFunc("POST /api/partner-lookup", h.handleFindPartner)
 	mux.HandleFunc("GET /api/partners/{partner}/messages", h.handleReadHistory)
-	// 状態を変える操作(送信)は、POST でだけ受け付ける(ADR-0005「送信元の確認」)。
 	mux.HandleFunc("POST /api/partners/{partner}/messages", h.handleSendMessage)
 	mux.HandleFunc("GET /api/stream", h.handleStream)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -69,7 +83,7 @@ func New(cfg Config) *Handler {
 	// 配布物の、ディレクトリの中の、ファイルの一覧は、返さない(noListing)。
 	mux.Handle("/", http.FileServer(noListing{files: http.Dir(cfg.StaticDir)}))
 
-	// 送信元の確認(WS-25)。すべての要求を、Host、別のオリジンの順で確かめる。
+	// 送信元の確認(WS-25、RL-30)。すべての要求を、Host、別のオリジンの順で確かめる。
 	// 別のオリジンからの利用を許可する応答(CORS の許可)は、どの応答にも、付けない。
 	cop := http.NewCrossOriginProtection()
 	cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

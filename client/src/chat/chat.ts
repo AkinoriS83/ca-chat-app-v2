@@ -1,13 +1,28 @@
-// 状態と手順。1つの端末の状態を持ち、利用者の操作と、通信の結果に応じて、状態を進める。
+// 状態と手順。1つのタブの状態を持ち、利用者の操作と、通信の結果に応じて、状態を進める。
 // Svelte と、ブラウザの通信の機能に依らない。ui/ と api/ を、import しない(ADR-0004)。
 
-import type { ChatState, Message, Outgoing, RejectReason, Result, Transport, User } from './types';
+import type {
+  ChatState,
+  FormError,
+  Message,
+  Outgoing,
+  Profile,
+  RejectReason,
+  Result,
+  Transport,
+} from './types';
 
 // 本文の長さの上限(符号位置の数)。端末が持つ、検証の写しは、これだけである。正は、サーバーである。
 export const MAX_BODY_LENGTH = 4000;
 
-// 送信の完了と、履歴の取得を待つ時間(仕様「値」)。
+// 操作の完了を待つ時間(仕様「値」)。
 export const WAIT_MS = 10_000;
+
+// 案内の行き先の、場所の断片の、先頭。続く部分が、確認のための資格である。
+export const REGISTER_FRAGMENT = '#register=';
+
+// ログイン状態がない、または、無効な操作の拒否の符号。
+const SESSION_INVALID = 'session_invalid';
 
 const KNOWN_REASONS: readonly RejectReason[] = [
   'body_empty',
@@ -25,24 +40,41 @@ export type ChatDeps = {
 
 type Listener = (state: ChatState) => void;
 
-const initialState: ChatState = {
-  users: 'loading',
-  me: null,
+// 会話についての状態の、空の値。
+const noConversation = {
   partner: null,
   history: 'none',
   messages: [],
   outgoing: [],
   inputError: null,
+} satisfies Partial<ChatState>;
+
+const initialState: ChatState = {
+  screen: 'starting',
+  startFailed: false,
+  me: null,
+  pending: false,
+  formError: null,
+  invalidFields: [],
+  requestAccepted: false,
+  registration: 'input',
+  ...noConversation,
 };
 
 export class Chat {
   private state: ChatState = initialState;
   private readonly listeners = new Set<Listener>();
 
-  // 利用者、または、相手を替えるたびに、進める。替える前の要求の結果を、捨てるためである。
+  // 起動のときに受け取った、場所の断片。起動を、やり直すときに使う。
+  private fragment = '';
+  // 場所の断片から読んだ、確認のための資格。状態には、含めない(画面に示さないため)。
+  private credential = '';
+  // 画面の操作を始めるたびと、画面を替えるたびに、進める。前の操作の結果を、捨てるためである。
+  private op = 0;
+  // 相手を替えるたびと、ログイン状態を失うたびに、進める。替える前の要求の結果を、捨てるためである。
   private epoch = 0;
   private closeStream: (() => void) | null = null;
-  // 開いている配信の接続の、目印。閉じた接続から届いたメッセージを、見分ける。
+  // 開いている配信の接続の、目印。閉じた接続から届いたものを、見分ける。
   private streamToken: object | null = null;
   // 送信の識別子ごとの、送信を求めた回数。送り直す前の要求の、失敗の結果を、捨てるためである。
   private readonly attempts = new Map<string, number>();
@@ -61,41 +93,220 @@ export class Chat {
     };
   }
 
-  // 起動: 固定ユーザーの一覧を取得する。
-  async start(): Promise<void> {
-    const result = await this.deps.transport.listUsers();
-    this.update({ users: result.kind === 'ok' ? result.value : 'failed' });
+  // 起動。fragment は、開いた場所の断片である。省くと、前に受け取った断片で、やり直す。
+  //
+  // 断片が、案内の行き先のものである場合は、資格を確かめ、登録の入力の画面を示す。ログイン状態は、確かめない。
+  // そのほかの場合は、現在のログイン状態を取得し、あればチャットを、なければログインの画面を示す。
+  start(fragment: string = this.fragment): void {
+    this.fragment = fragment;
+    this.update({ screen: 'starting', startFailed: false });
+
+    if (fragment.startsWith(REGISTER_FRAGMENT)) {
+      this.credential = fragment.slice(REGISTER_FRAGMENT.length);
+      this.run(
+        (signal) => this.deps.transport.checkRegistration(this.credential, signal),
+        (result) => {
+          if (result.kind === 'ok') return { screen: 'registration-form', registration: 'input' };
+          if (result.kind === 'rejected') return { screen: 'registration-form', registration: 'invalid' };
+          return { startFailed: true };
+        },
+      );
+      return;
+    }
+
+    this.run(
+      (signal) => this.deps.transport.currentSession(signal),
+      (result) => {
+        if (result.kind !== 'ok') return { startFailed: true };
+        if (result.value === null) return { screen: 'login' };
+        this.enterChat(result.value);
+        return null;
+      },
+    );
   }
 
-  // 利用者を選ぶ、選び直す(WS-T2)。
-  selectUser(userId: string): void {
-    const user = this.findUser(userId);
-    if (!user) return;
+  // ログインの画面から、登録の申し込みの画面へ進む。
+  showRegistrationRequest(): void {
+    if (this.state.screen !== 'login') return;
+    this.switchScreen('registration-request');
+  }
 
-    // 開いている配信の接続を閉じる。サーバーは、前の利用者としての登録を解除する。
-    // 前の利用者に宛てたメッセージは、この時点から、示さない(WS-31)。
+  // 登録の申し込みの画面から、ログインの画面へ戻る。
+  showLogin(): void {
+    if (this.state.screen !== 'registration-request') return;
+    this.switchScreen('login');
+  }
+
+  // 登録を申し込む。応答は、連絡先が登録済みかどうかに依らない。
+  requestRegistration(contact: string): void {
+    if (this.state.screen !== 'registration-request' || this.state.pending) return;
+    this.update({ requestAccepted: false });
+    this.run(
+      (signal) => this.deps.transport.requestRegistration(contact, signal),
+      (result) =>
+        result.kind === 'ok'
+          ? { requestAccepted: true }
+          : { formError: toFormError(result, ['contact_invalid', 'rate_limited']) },
+    );
+  }
+
+  // 登録を完了する。ログイン状態は、与えられない。訪問者は、続けて、ログインする。
+  completeRegistration(handle: string, displayName: string, secret: string): void {
+    const { screen, registration, pending } = this.state;
+    if (screen !== 'registration-form' || registration !== 'input' || pending) return;
+    this.run(
+      (signal) =>
+        this.deps.transport.completeRegistration(this.credential, handle, displayName, secret, signal),
+      (result) => {
+        if (result.kind === 'ok') return { registration: 'completed' };
+        // 資格が無効な場合は、入力を、求め直さない。
+        if (result.kind === 'rejected' && result.reason === 'registration_invalid') {
+          return { registration: 'invalid' };
+        }
+        const formError = toFormError(result, ['input_invalid', 'handle_taken', 'rate_limited']);
+        const invalidFields =
+          formError === 'input_invalid' && result.kind === 'rejected' ? (result.fields ?? []) : [];
+        return { formError, invalidFields };
+      },
+    );
+  }
+
+  // ログインする。成功すると、チャットの画面に替え、配信の接続を開く。会話は、開いていない。
+  login(contact: string, secret: string): void {
+    if (this.state.screen !== 'login' || this.state.pending) return;
+    this.run(
+      (signal) => this.deps.transport.login(contact, secret, signal),
+      (result) => {
+        if (result.kind !== 'ok') return { formError: toFormError(result, ['login_failed', 'rate_limited']) };
+        this.enterChat(result.value);
+        return null;
+      },
+    );
+  }
+
+  // ログアウトする。
+  logout(): void {
+    if (this.state.screen !== 'chat' || this.state.pending) return;
+    this.run(
+      (signal) => this.deps.transport.logout(signal),
+      (result) => {
+        // ログイン状態が、既に無効であった場合も、ログアウトした場合と、同じ扱いにする。
+        if (result.kind === 'ok' || isSessionInvalid(result)) {
+          this.sessionLost();
+          return null;
+        }
+        return { formError: 'unavailable' };
+      },
+    );
+  }
+
+  // 相手を特定して、会話を開く。同じ相手を特定し直すと、会話を開き直す。
+  findPartner(handle: string): void {
+    if (this.state.screen !== 'chat' || this.state.pending) return;
+    this.run(
+      (signal) => this.deps.transport.findPartner(handle, signal),
+      (result) => {
+        if (result.kind === 'ok') {
+          this.update({ pending: false });
+          this.openConversation(result.value);
+          return null;
+        }
+        if (isSessionInvalid(result)) {
+          this.sessionLost();
+          return null;
+        }
+        return { formError: toFormError(result, ['partner_not_found', 'partner_is_self', 'rate_limited']) };
+      },
+    );
+  }
+
+  // 画面の操作を、1つ行う。10秒のうちに、結果が届かない場合は、応答を得られなかったものとして扱い、要求を取り消す。
+  // done は、結果から、状態に加える変更を返す。状態を、自分で進めた場合は、null を返す。
+  // 後の操作を始めた後と、画面を替えた後に届いた結果は、捨てる。
+  private run<T>(
+    call: (signal: AbortSignal) => Promise<Result<T>>,
+    done: (result: Result<T>) => Partial<ChatState> | null,
+  ): void {
+    this.op++;
+    const op = this.op;
+    this.update({ pending: true, formError: null, invalidFields: [] });
+
+    const controller = new AbortController();
+    const finish = (result: Result<T>) => {
+      clearTimeout(timer);
+      if (this.op !== op) return;
+      // 同じ操作の、後から届いた結果(待ちが尽きた後の応答)を、捨てる。
+      this.op++;
+      const patch = done(result);
+      if (patch !== null) this.update({ pending: false, ...patch });
+    };
+    const timer = setTimeout(() => {
+      finish({ kind: 'unreachable' });
+      controller.abort();
+    }, WAIT_MS);
+    void call(controller.signal).then(finish);
+  }
+
+  private switchScreen(screen: 'login' | 'registration-request'): void {
+    this.op++;
+    this.update({ screen, pending: false, formError: null, invalidFields: [], requestAccepted: false });
+  }
+
+  // チャットの画面に替え、配信の接続を開く。
+  private enterChat(me: Profile): void {
     this.closeStream?.();
-    this.closeStream = null;
-
     this.epoch++;
     this.attempts.clear();
-    this.update({ me: user, partner: null, history: 'none', messages: [], outgoing: [], inputError: null });
+    this.update({
+      screen: 'chat',
+      me,
+      pending: false,
+      formError: null,
+      invalidFields: [],
+      ...noConversation,
+    });
 
     const token = {};
     this.streamToken = token;
-    this.closeStream = this.deps.transport.openStream(user.id, (message) => {
-      // 閉じた接続から届いたメッセージは、捨てる。
-      if (this.streamToken !== token) return;
-      this.merge(message);
+    this.closeStream = this.deps.transport.openStream(
+      (message) => {
+        // 閉じた接続から届いたメッセージは、捨てる。
+        if (this.streamToken !== token) return;
+        this.merge(message);
+      },
+      () => {
+        if (this.streamToken !== token) return;
+        this.sessionLost();
+      },
+    );
+  }
+
+  // ログイン状態を失ったとき(ログアウト、操作の拒否、配信の知らせ。RL-18、RL-38)。
+  //
+  // 配信の接続を閉じ、見分ける値と、会話についての状態を、すべて消して、ログインの画面に替える。
+  // この後に届いた、前の要求の結果は、捨てる。
+  private sessionLost(): void {
+    this.closeStream?.();
+    this.closeStream = null;
+    this.streamToken = null;
+    this.deps.transport.forgetSession();
+
+    this.op++;
+    this.epoch++;
+    this.attempts.clear();
+    this.update({
+      screen: 'login',
+      me: null,
+      pending: false,
+      formError: null,
+      invalidFields: [],
+      requestAccepted: false,
+      ...noConversation,
     });
   }
 
-  // 相手を選んで、会話を開く。同じ相手を選び直すと、会話を開き直す(WS-T3)。
-  selectPartner(partnerId: string): void {
-    const me = this.state.me;
-    const partner = this.findUser(partnerId);
-    if (!me || !partner || partner.id === me.id) return;
-
+  // 会話を開く。履歴を取得する。
+  private openConversation(partner: Profile): void {
     this.epoch++;
     const epoch = this.epoch;
     this.attempts.clear();
@@ -109,10 +320,16 @@ export class Chat {
       controller.abort();
     }, WAIT_MS);
 
-    void this.deps.transport.readHistory(me.id, partner.id, controller.signal).then((result) => {
+    void this.deps.transport.readHistory(partner.id, controller.signal).then((result) => {
       clearTimeout(timer);
-      // 替える前の要求の結果と、待ちが尽きた後の結果は、捨てる。
-      if (this.epoch !== epoch || this.state.history !== 'loading') return;
+      // 替える前の要求の結果は、捨てる。
+      if (this.epoch !== epoch) return;
+      if (isSessionInvalid(result)) {
+        this.sessionLost();
+        return;
+      }
+      // 待ちが尽きた後の結果は、捨てる。
+      if (this.state.history !== 'loading') return;
       if (result.kind !== 'ok') {
         this.update({ history: 'failed' });
         return;
@@ -175,10 +392,14 @@ export class Chat {
       if (isCurrentAttempt()) this.markFailed(sendId);
     }, WAIT_MS);
 
-    void this.deps.transport.sendMessage(me.id, partner.id, sendId, body).then((result) => {
+    void this.deps.transport.sendMessage(partner.id, sendId, body).then((result) => {
       clearTimeout(timer);
-      // 利用者、または、相手を替えた後に届いた結果は、捨てる。
+      // 相手を替えた後と、ログイン状態を失った後に届いた結果は、捨てる。
       if (this.epoch !== epoch) return;
+      if (isSessionInvalid(result)) {
+        this.sessionLost();
+        return;
+      }
       this.applySendResult(sendId, result, isCurrentAttempt());
     });
   }
@@ -256,15 +477,23 @@ export class Chat {
     return this.state.outgoing.find((o) => o.sendId === sendId)?.body ?? '';
   }
 
-  private findUser(userId: string): User | undefined {
-    const users = this.state.users;
-    return Array.isArray(users) ? users.find((u) => u.id === userId) : undefined;
-  }
-
   private update(patch: Partial<ChatState>): void {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener(this.state);
   }
+}
+
+function isSessionInvalid(result: Result<unknown>): boolean {
+  return result.kind === 'rejected' && result.reason === SESSION_INVALID;
+}
+
+// 完了しなかった操作の結果を、画面が示す理由に直す。
+// その操作が示す理由(known)のほかの拒否と、処理の失敗、応答を得られなかった場合は、操作できなかったこととする。
+function toFormError(result: Result<unknown>, known: readonly FormError[]): FormError {
+  if (result.kind === 'rejected' && (known as readonly string[]).includes(result.reason)) {
+    return result.reason as FormError;
+  }
+  return 'unavailable';
 }
 
 function toRejectReason(code: string): RejectReason {

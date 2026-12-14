@@ -1,14 +1,24 @@
 // E2Eテストの、共通の部品。
 //
-// テストごとに、サーバーのプロセスを、空いているポートの番号と、インメモリデータベースで起動する(WS-37)。
-// 「別々のブラウザ」は、別のブラウザコンテキストで、「同じブラウザの2つの端末」は、1つのコンテキストの、
+// テストごとに、サーバーのプロセスを、空いているポートの番号、インメモリデータベース、一時的な案内の場所で起動する(WS-37)。
+// 「別々のブラウザ」は、別のブラウザコンテキストで、「同じブラウザの2つのタブ」は、1つのコンテキストの、
 // 2つのページで表す(ADR-0008)。
+//
+// 利用者は、登録とログインで用意する。登録は、画面を確かめるテストのほかでは、操作の要求を、直接送って行う
+// (案内は、サーバーが書き出したファイルから読む。ADR-0014)。ログインは、画面から行う。
 
 import { spawn } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
 
 const SERVER_BIN = process.env.SERVER_BIN ?? '/app/server';
 const STATIC_DIR = process.env.STATIC_DIR ?? '/app/dist';
+
+// 案内の行き先に含める、アプリの場所。サーバーは、起動するまで、ポートの番号が決まらないため、決まった値を渡し、
+// テストは、行き先から、場所の断片(「#」より後)だけを読んで、実際のサーバーの場所と合わせて開く。
+const PUBLIC_URL = 'http://app.invalid';
 
 // サーバーが、ログに書いた、待ち受けのアドレスを読み取る。ポートの番号は、サーバーが、空いているものを選ぶ
 // (-addr に、番号 0 を指定する)。テストの側で、先に番号を選ぶと、並行するテストと、重なることがあるためである。
@@ -28,7 +38,7 @@ async function waitUntilReady(url: string, isRunning: () => boolean, logs: () =>
   while (Date.now() < deadline) {
     if (!isRunning()) throw new Error(`サーバーが、止まった:\n${logs()}`);
     try {
-      const response = await fetch(`${url}/api/users`);
+      const response = await fetch(`${url}/api/session`);
       if (response.ok) return;
     } catch {
       // まだ、待ち受けていない。
@@ -38,17 +48,29 @@ async function waitUntilReady(url: string, isRunning: () => boolean, logs: () =>
   throw new Error(`サーバーが、時間のうちに、応答しなかった:\n${logs()}`);
 }
 
+// このテストのための、サーバー。
+export type App = {
+  url: string; // サーバーの場所
+  guidanceDir: string; // 案内が書き出される場所
+  logs: () => string; // サーバーが、それまでに書いたログ
+};
+
 type Fixtures = {
-  // このテストのための、サーバーの場所。
-  appURL: string;
+  app: App;
 };
 
 export const test = base.extend<Fixtures>({
   // eslint-disable-next-line no-empty-pattern
-  appURL: async ({}, use) => {
-    const proc = spawn(SERVER_BIN, ['-addr', '127.0.0.1:0', '-db', ':memory:', '-static', STATIC_DIR], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+  app: async ({}, use) => {
+    const guidanceDir = await mkdtemp(join(tmpdir(), 'guidance-'));
+    const proc = spawn(
+      SERVER_BIN,
+      [
+        ...['-addr', '127.0.0.1:0', '-db', ':memory:', '-static', STATIC_DIR],
+        ...['-guidance-dir', guidanceDir, '-public-url', PUBLIC_URL],
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    );
     let output = '';
     proc.stdout.on('data', (chunk) => (output += chunk));
     proc.stderr.on('data', (chunk) => (output += chunk));
@@ -65,16 +87,77 @@ export const test = base.extend<Fixtures>({
     try {
       const url = `http://${await waitForAddress(isRunning, logs)}`;
       await waitUntilReady(url, isRunning, logs);
-      await use(url);
+      await use({ url, guidanceDir, logs });
     } finally {
       // テストごとの、使い捨てのサーバーであり、保管データも、メモリの中だけにある。後始末を待たずに、止める。
       proc.kill('SIGKILL');
       await exited;
+      await rm(guidanceDir, { recursive: true, force: true });
     }
   },
 });
 
 export { expect };
+
+// --- 利用者と、登録
+
+// 秘密は、テストのための値であり、実際の資格情報では、ない。
+export type User = { contact: string; handle: string; displayName: string; secret: string };
+
+export const ALICE: User = {
+  contact: 'alice@example.com',
+  handle: 'alice_01',
+  displayName: 'アリス',
+  secret: 'alice no aikotoba',
+};
+export const BOB: User = { contact: 'bob@example.com', handle: 'bob_02', displayName: 'ボブ', secret: 'bob no aikotoba' };
+export const CAROL: User = {
+  contact: 'carol@example.com',
+  handle: 'carol_03',
+  displayName: 'キャロル',
+  secret: 'carol no aikotoba',
+};
+
+// 最新の案内の、内容を返す。ファイルの名前は、書いた時刻で始まるため、名前の順の、最後のものが、最新である。
+export async function latestGuidance(app: App): Promise<string> {
+  const names = (await readdir(app.guidanceDir)).sort();
+  const latest = names.at(-1);
+  if (latest === undefined) throw new Error('案内が、書き出されていない');
+  return readFile(join(app.guidanceDir, latest), 'utf8');
+}
+
+// 案内の行き先から、場所の断片(「#register=<資格>」)を取り出す。
+export function registrationFragment(guidance: string): string {
+  const match = /#register=\S+/.exec(guidance);
+  if (!match) throw new Error(`案内に、行き先がない:\n${guidance}`);
+  return match[0];
+}
+
+async function postJSON(app: App, path: string, body: unknown): Promise<void> {
+  const response = await fetch(`${app.url}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`${path} が、失敗した: ${response.status} ${await response.text()}`);
+}
+
+// 利用者を、登録する。画面を通さずに、操作の要求を送る。順に行う(最新の案内を、取り違えないため)。
+export async function registerUsers(app: App, ...users: User[]): Promise<void> {
+  for (const user of users) {
+    await postJSON(app, '/api/registrations', { contact: user.contact });
+    const guidance = await latestGuidance(app);
+    if (!guidance.includes(`宛先: ${user.contact}\n`)) throw new Error(`最新の案内が、この連絡先のものでない:\n${guidance}`);
+    await postJSON(app, '/api/registrations/complete', {
+      credential: registrationFragment(guidance).slice('#register='.length),
+      handle: user.handle,
+      displayName: user.displayName,
+      secret: user.secret,
+    });
+  }
+}
+
+// --- 画面の操作
 
 // 配信の接続が、受け付けられるまで待つための約束を返す。操作の前に、呼ぶ。
 // サーバーは、配信の宛先として登録した後に、接続を受け付けるため、受け付けられた時点で、配信が届く状態になっている。
@@ -90,49 +173,75 @@ async function streamAccepted(page: Page): Promise<() => Promise<void>> {
   };
 }
 
-// アプリを開く。
-export async function openApp(context: BrowserContext, appURL: string): Promise<Page> {
+export function loginHeading(page: Page): Locator {
+  return page.getByRole('heading', { name: 'ログイン', exact: true });
+}
+
+// ログインした利用者の、表示の部分。
+export function meSection(page: Page): Locator {
+  return page.getByRole('region', { name: 'ログインした利用者' });
+}
+
+// アプリを開く。ログイン状態がないブラウザでは、ログインの画面が示される。
+export async function openLoginScreen(context: BrowserContext, app: App): Promise<Page> {
   const page = await context.newPage();
-  await page.goto(appURL);
-  await expect(userButtons(page)).toHaveCount(3);
+  await page.goto(app.url);
+  await expect(loginHeading(page)).toBeVisible();
   return page;
 }
 
-export function userButtons(page: Page): Locator {
-  return page.getByRole('region', { name: '利用者の選択' }).getByRole('button');
+// ログインの画面で、入力して、ログインを求める。結果は、待たない。
+export async function submitLogin(page: Page, contact: string, secret: string): Promise<void> {
+  await page.getByLabel('メールアドレス').fill(contact);
+  await page.getByLabel('パスワード').fill(secret);
+  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
 }
 
-export function partnerButtons(page: Page): Locator {
-  return page.getByRole('region', { name: '相手の候補' }).getByRole('button');
-}
-
-// 利用者を選ぶ(選び直す)。配信の接続が、受け付けられるまで待つ。
-export async function selectUser(page: Page, name: string): Promise<void> {
+// ログインの画面から、ログインする。配信の接続が、受け付けられるまで待つ。
+export async function loginOn(page: Page, user: User): Promise<void> {
   const wait = await streamAccepted(page);
-  await userButtons(page).filter({ hasText: name }).click();
+  await submitLogin(page, user.contact, user.secret);
   await wait();
+  await expect(meSection(page)).toContainText(user.handle);
 }
 
-// 相手を選んで、会話を開く(開き直す)。履歴の応答が、届くまで待つ。
-export async function selectPartner(page: Page, name: string): Promise<void> {
+// アプリを開いて、ログインする。
+export async function login(context: BrowserContext, app: App, user: User): Promise<Page> {
+  const page = await openLoginScreen(context, app);
+  await loginOn(page, user);
+  return page;
+}
+
+// ログイン済みのブラウザで、新しいタブに、アプリを開く。ログインは、求められない。配信の接続が、受け付けられるまで待つ。
+export async function openLoggedInTab(context: BrowserContext, app: App, user: User): Promise<Page> {
+  const page = await context.newPage();
+  const wait = await streamAccepted(page);
+  await page.goto(app.url);
+  await wait();
+  await expect(meSection(page)).toContainText(user.handle);
+  return page;
+}
+
+// 相手の識別名を入力して、会話を開くことを求める。結果は、待たない。
+export async function submitPartner(page: Page, handle: string): Promise<void> {
+  await page.getByLabel('相手の識別名').fill(handle);
+  await page.getByRole('button', { name: '会話を開く' }).click();
+}
+
+// 相手を特定して、会話を開く(開き直す)。履歴の応答が、届くまで待つ。
+export async function openPartner(page: Page, partner: User): Promise<void> {
   const history = page.waitForResponse(
     (response) => response.request().method() === 'GET' && /\/api\/partners\/[^/]+\/messages$/.test(response.url()),
   );
-  await partnerButtons(page).filter({ hasText: name }).click();
+  await submitPartner(page, partner.handle);
   await history;
-  await expect(page.getByRole('heading', { name: `${name} との会話` })).toBeVisible();
+  await expect(page.getByRole('heading', { name: `${partner.displayName} との会話` })).toBeVisible();
 }
 
-// アプリを開き、利用者と、相手を選ぶ。
-export async function openConversation(
-  context: BrowserContext,
-  appURL: string,
-  user: string,
-  partner: string,
-): Promise<Page> {
-  const page = await openApp(context, appURL);
-  await selectUser(page, user);
-  await selectPartner(page, partner);
+// アプリを開き、ログインして、相手との会話を開く。
+export async function openConversation(context: BrowserContext, app: App, user: User, partner: User): Promise<Page> {
+  const page = await login(context, app, user);
+  await openPartner(page, partner);
   return page;
 }
 
@@ -170,4 +279,15 @@ export async function bodies(page: Page): Promise<string[]> {
 // 完了したメッセージの本文が、expected の通りに(順序を含めて)示されるまで待つ。
 export async function expectBodies(page: Page, expected: string[]): Promise<void> {
   await expect.poll(() => bodies(page)).toEqual(expected);
+}
+
+// 端末に届いた、配信のデータを、すべて記録する。画面に示されたかどうかに、依らない。
+export function recordStreamFrames(page: Page): string[] {
+  const frames: string[] = [];
+  page.on('websocket', (socket) => {
+    socket.on('framereceived', (frame) => {
+      frames.push(typeof frame.payload === 'string' ? frame.payload : frame.payload.toString('utf8'));
+    });
+  });
+  return frames;
 }

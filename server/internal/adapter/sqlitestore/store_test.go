@@ -73,11 +73,26 @@ func mustSave(t *testing.T, s *Store, d domain.Draft) domain.Message {
 	return msg
 }
 
+// count は、表の行の数を返す。文は、口に、定数として渡す。
 func count(t *testing.T, s *Store, table string) int {
 	t.Helper()
 	var n int
-	// 表の名前は、テストの中の定数である。
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n); err != nil {
+	var err error
+	switch table {
+	case "conversations":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM conversations`).Scan(&n)
+	case "messages":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM messages`).Scan(&n)
+	case "users":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	case "applications":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM applications`).Scan(&n)
+	case "sessions":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&n)
+	default:
+		t.Fatalf("知らない表: %s", table)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -278,7 +293,7 @@ func TestSave_ValuesAreNotInterpretedAsSQL(t *testing.T) {
 func TestSave_FailureLeavesNoConversation(t *testing.T) {
 	s := openMemory(t)
 	// メッセージを入れる手順を、失敗させる。
-	if _, err := s.db.ExecContext(ctx,
+	if _, err := s.db.Exec(ctx,
 		`CREATE TRIGGER fail_insert BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +310,7 @@ func TestSave_FailureLeavesNoConversation(t *testing.T) {
 	}
 
 	// 失敗の後も、保管先は、使える。
-	if _, err := s.db.ExecContext(ctx, `DROP TRIGGER fail_insert`); err != nil {
+	if _, err := s.db.Exec(ctx, `DROP TRIGGER fail_insert`); err != nil {
 		t.Fatal(err)
 	}
 	mustSave(t, s, draft(t, "alice", "bob", 1, "やり直し"))
@@ -358,33 +373,6 @@ func TestFile_SurvivesReopen(t *testing.T) {
 	// 開き直した後の保管は、位置が続く。
 	if next := mustSave(t, reopened, draft(t, "bob", "alice", 2, "再起動の後")); next.Position != 2 {
 		t.Errorf("位置が続いていない: %d", next.Position)
-	}
-}
-
-// 接続の指定が、接続のたびに効いている(ファイル)。
-func TestFile_ConnectionSettings(t *testing.T) {
-	s, _ := openFile(t)
-	// 複数の接続を、同時に取り出して、それぞれで確かめる。
-	conns := make([]interface{ Close() error }, 0, 3)
-	for i := 0; i < 3; i++ {
-		conn, err := s.db.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		conns = append(conns, conn)
-		var timeout, fk int
-		if err := conn.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&timeout); err != nil {
-			t.Fatal(err)
-		}
-		if err := conn.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&fk); err != nil {
-			t.Fatal(err)
-		}
-		if timeout != 5000 || fk != 1 {
-			t.Errorf("接続 %d の指定が違う: busy_timeout=%d foreign_keys=%d", i, timeout, fk)
-		}
-	}
-	for _, c := range conns {
-		_ = c.Close()
 	}
 }
 
