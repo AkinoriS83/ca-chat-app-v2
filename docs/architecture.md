@@ -409,6 +409,7 @@ CREATE TABLE IF NOT EXISTS messages (
 | 検証を通らない値から、`Body` と `SendID` を作る経路を、保管からの再現に限る | `RestoreBody`、`RestoreSendID` を呼ぶのは、`sqlitestore` の `messageRow.restore` と、テストだけである | 本書「ドメイン」 |
 | 組み立てに、処理を書かない。組み立ての本体が、外部の依存物を `import` しない | `main.go` は、外部の依存物を `import` していない | [ADR-0003](adr/0003-layer-composition.md)「組み立て」、本書「検査とテスト」 |
 | 出力ポートの操作の約束(コメント)を、アダプターが満たす | 位置の約束は、`sqlitestore` のテストが確かめる | 本書「境界要素」 |
+| 出力側のアダプターは、出力ポートごとに、実装する型を、1つ置く。1つの型が、複数の出力ポートを実装しない(出力ポートが、同じ名前の操作を持つと、実装できなくなるため。開発者の判断、2026-12-15) | 保管のアダプターは、5つの出力ポートを、5つの型(`Users`、`Accounts`、`Applications`、`Sessions`、`Messages`)が、1つずつ実装する。`Store` は、開いた保管先を表し、出力ポートを、実装しない | [観察記録](observations.md) O-11 |
 | エラーの文面と、ログに、メッセージの本文を含めない | ドメイン、ユースケース、アダプターのエラーの文面は、入力の内容を含まない。通しのテストが、ログを確かめる | 仕様 WS-33 |
 | クライアントの依存の向き(`chat` が、`ui` と `api` を `import` しない) | 守られている | [ADR-0001](adr/0001-layering-scope.md)「帰結」、[ADR-0004](adr/0004-client.md) |
 | `compose.yaml` のポートの指定(`127.0.0.1:8080:8080`)を、変えない | 指定の通りである | [ADR-0009](adr/0009-dev-environment.md)「帰結」、仕様 WS-D9 |

@@ -43,7 +43,7 @@ func register(t *testing.T, s *Store, a domain.Account) {
 	t.Helper()
 	credential := "credential-of-" + string(a.User.ID)
 	apply(t, s, a.Contact.String(), credential)
-	if err := s.Register(ctx, digest(credential), a); err != nil {
+	if err := s.Accounts().Register(ctx, digest(credential), a); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -56,7 +56,7 @@ func TestNewStoreHasNoUsers(t *testing.T) {
 			t.Errorf("新しい保管先の %s に、行がある: %d", table, n)
 		}
 	}
-	if _, found, err := s.FindByContact(ctx, domain.RestoreContact("admin@example.com")); err != nil || found {
+	if _, found, err := s.Accounts().FindByContact(ctx, domain.RestoreContact("admin@example.com")); err != nil || found {
 		t.Errorf("あらかじめ用意したアカウントがある: %v %v", found, err)
 	}
 }
@@ -67,31 +67,31 @@ func TestRegister_CreatesUserAndConsumesApplication(t *testing.T) {
 	alice := account("id-alice", "alice@example.com", "alice_01", "アリス")
 	apply(t, s, "alice@example.com", "cred-a")
 
-	if err := s.Register(ctx, digest("cred-a"), alice); err != nil {
+	if err := s.Accounts().Register(ctx, digest("cred-a"), alice); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(t, s, "applications"); n != 0 {
 		t.Errorf("完了した申し込みが、残っている: %d", n)
 	}
-	got, found, err := s.FindByContact(ctx, alice.Contact)
+	got, found, err := s.Accounts().FindByContact(ctx, alice.Contact)
 	if err != nil || !found || got != alice {
 		t.Errorf("再現したアカウントが違う: %+v %v %v", got, found, err)
 	}
-	user, found, err := s.Find(ctx, "id-alice")
+	user, found, err := s.Users().Find(ctx, "id-alice")
 	if err != nil || !found || user != alice.User {
 		t.Errorf("再現した利用者が違う: %+v %v %v", user, found, err)
 	}
-	if _, found, _ := s.Find(ctx, "alice_01"); found {
+	if _, found, _ := s.Users().Find(ctx, "alice_01"); found {
 		t.Error("識別名で、IDとして引けた")
 	}
 
 	// 使用済みの資格では、もう、完了できない(RL-08)。
 	again := account("id-alice2", "alice@example.com", "alice_02", "アリス2")
-	if err := s.Register(ctx, digest("cred-a"), again); !errors.Is(err, outport.ErrApplicationNotFound) {
+	if err := s.Accounts().Register(ctx, digest("cred-a"), again); !errors.Is(err, outport.ErrApplicationNotFound) {
 		t.Errorf("使用済みの申し込みで、完了できた: %v", err)
 	}
 	// 申し込みがない資格。
-	if err := s.Register(ctx, digest("never-issued"), again); !errors.Is(err, outport.ErrApplicationNotFound) {
+	if err := s.Accounts().Register(ctx, digest("never-issued"), again); !errors.Is(err, outport.ErrApplicationNotFound) {
 		t.Errorf("申し込みがないのに、完了できた: %v", err)
 	}
 	if n := count(t, s, "users"); n != 1 {
@@ -106,7 +106,7 @@ func TestRegister_HandleTakenKeepsApplication(t *testing.T) {
 	apply(t, s, "bob@example.com", "cred-b")
 
 	bob := account("id-bob", "bob@example.com", "alice_01", "ボブ")
-	if err := s.Register(ctx, digest("cred-b"), bob); !errors.Is(err, outport.ErrHandleTaken) {
+	if err := s.Accounts().Register(ctx, digest("cred-b"), bob); !errors.Is(err, outport.ErrHandleTaken) {
 		t.Fatalf("識別名の重複が、ErrHandleTaken にならない: %v", err)
 	}
 	if _, found, _ := s.Applications().Find(ctx, digest("cred-b")); !found {
@@ -116,7 +116,7 @@ func TestRegister_HandleTakenKeepsApplication(t *testing.T) {
 		t.Errorf("利用者の数が違う: %d", n)
 	}
 	bob.User.Handle = domain.RestoreHandle("bob_02")
-	if err := s.Register(ctx, digest("cred-b"), bob); err != nil {
+	if err := s.Accounts().Register(ctx, digest("cred-b"), bob); err != nil {
 		t.Errorf("同じ申し込みのまま、完了できない: %v", err)
 	}
 }
@@ -128,7 +128,7 @@ func TestRegister_ContactAlreadyRegistered(t *testing.T) {
 	// 申し込みの判定と保管の間の、同時の要求で、登録済みの連絡先の申し込みが残った場合。
 	apply(t, s, "alice@example.com", "cred-late")
 	late := account("id-late", "alice@example.com", "late_99", "後から")
-	if err := s.Register(ctx, digest("cred-late"), late); !errors.Is(err, outport.ErrApplicationNotFound) {
+	if err := s.Accounts().Register(ctx, digest("cred-late"), late); !errors.Is(err, outport.ErrApplicationNotFound) {
 		t.Errorf("登録済みの連絡先が、ErrApplicationNotFound にならない: %v", err)
 	}
 	if n := count(t, s, "users"); n != 1 {
@@ -142,7 +142,7 @@ func TestRegister_FailureKeepsApplication(t *testing.T) {
 	apply(t, s, "alice@example.com", "cred-a")
 	failInserts(t, s, "users")
 	alice := account("id-alice", "alice@example.com", "alice_01", "アリス")
-	err := s.Register(ctx, digest("cred-a"), alice)
+	err := s.Accounts().Register(ctx, digest("cred-a"), alice)
 	if err == nil || errors.Is(err, outport.ErrApplicationNotFound) || errors.Is(err, outport.ErrHandleTaken) {
 		t.Fatalf("処理の失敗が返らない: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestRegister_FailureKeepsApplication(t *testing.T) {
 		t.Error("失敗したのに、申し込みが消えた(資格が、使用済みになった)")
 	}
 	allowInserts(t, s)
-	if err := s.Register(ctx, digest("cred-a"), alice); err != nil {
+	if err := s.Accounts().Register(ctx, digest("cred-a"), alice); err != nil {
 		t.Errorf("失敗の後に、やり直せない: %v", err)
 	}
 }
@@ -168,12 +168,12 @@ func TestFindByHandle_ExactMatchOnly(t *testing.T) {
 	register(t, s, alice)
 	register(t, s, account("id-alice2", "alice2@example.com", "alice_012", "アリス2"))
 
-	got, found, err := s.FindByHandle(ctx, domain.RestoreHandle("alice_01"))
+	got, found, err := s.Users().FindByHandle(ctx, domain.RestoreHandle("alice_01"))
 	if err != nil || !found || got != alice.User {
 		t.Errorf("完全に一致する識別名で、引けない: %+v %v %v", got, found, err)
 	}
 	for _, partial := range []string{"alice", "alice_0", "lice_01", "alice_01%", "%", "_____01", "ALICE_01", ""} {
-		if _, found, err := s.FindByHandle(ctx, domain.RestoreHandle(partial)); err != nil || found {
+		if _, found, err := s.Users().FindByHandle(ctx, domain.RestoreHandle(partial)); err != nil || found {
 			t.Errorf("識別名 %q で、引けた: %v %v", partial, found, err)
 		}
 	}
@@ -207,10 +207,10 @@ func TestApplications_ReplaceAndFind(t *testing.T) {
 	}
 	// 以前の資格では、完了できず、後の資格では、完了できる。
 	a := account("id-alice", "alice@example.com", "alice_01", "アリス")
-	if err := s.Register(ctx, digest("first"), a); !errors.Is(err, outport.ErrApplicationNotFound) {
+	if err := s.Accounts().Register(ctx, digest("first"), a); !errors.Is(err, outport.ErrApplicationNotFound) {
 		t.Errorf("以前の資格で、完了できた: %v", err)
 	}
-	if err := s.Register(ctx, digest("second"), a); err != nil {
+	if err := s.Accounts().Register(ctx, digest("second"), a); err != nil {
 		t.Errorf("後の資格で、完了できない: %v", err)
 	}
 }
@@ -335,21 +335,21 @@ func TestAccountValuesAreNotInterpretedAsSQL(t *testing.T) {
 	// ドメインの検証を通らない値でも、保管のアダプターは、値として扱う。
 	mallory := account(evil, evil2+"@example.com", evil, evil+evil2)
 	register(t, s, mallory)
-	got, found, err := s.FindByContact(ctx, mallory.Contact)
+	got, found, err := s.Accounts().FindByContact(ctx, mallory.Contact)
 	if err != nil || !found || got != mallory {
 		t.Errorf("保管した値が、そのまま返らない: %+v %v %v", got, found, err)
 	}
-	if got, found, _ := s.FindByHandle(ctx, domain.RestoreHandle(evil)); !found || got.DisplayName.String() != evil+evil2 {
+	if got, found, _ := s.Users().FindByHandle(ctx, domain.RestoreHandle(evil)); !found || got.DisplayName.String() != evil+evil2 {
 		t.Errorf("表示名が、入力された通りに返らない: %+v", got)
 	}
 	for _, probe := range []string{`x' OR '1'='1`, `alice_01' --`, `%`} {
-		if _, found, err := s.FindByHandle(ctx, domain.RestoreHandle(probe)); err != nil || found {
+		if _, found, err := s.Users().FindByHandle(ctx, domain.RestoreHandle(probe)); err != nil || found {
 			t.Errorf("問い合わせとして解釈された: %q %v %v", probe, found, err)
 		}
-		if _, found, err := s.FindByContact(ctx, domain.RestoreContact(probe)); err != nil || found {
+		if _, found, err := s.Accounts().FindByContact(ctx, domain.RestoreContact(probe)); err != nil || found {
 			t.Errorf("問い合わせとして解釈された: %q %v %v", probe, found, err)
 		}
-		if _, found, err := s.Find(ctx, domain.UserID(probe)); err != nil || found {
+		if _, found, err := s.Users().Find(ctx, domain.UserID(probe)); err != nil || found {
 			t.Errorf("問い合わせとして解釈された: %q %v %v", probe, found, err)
 		}
 		if _, found, err := s.Sessions().Find(ctx, domain.RestoreCredentialDigest(probe)); err != nil || found {
@@ -391,7 +391,7 @@ func TestAccountsSurviveReopen(t *testing.T) {
 	}
 
 	reopened := connect(t)
-	if got, found, err := reopened.FindByContact(ctx, alice.Contact); err != nil || !found || got != alice {
+	if got, found, err := reopened.Accounts().FindByContact(ctx, alice.Contact); err != nil || !found || got != alice {
 		t.Errorf("開き直した後に、アカウントが残っていない: %+v %v %v", got, found, err)
 	}
 	if got, found, err := reopened.Sessions().Find(ctx, digest("kept")); err != nil || !found || got.Mark != kept.Mark {
@@ -418,7 +418,7 @@ func TestConcurrentRegisterSameHandle(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				results[i] = s.Register(ctx, digest(fmt.Sprintf("cred-%d", i)),
+				results[i] = s.Accounts().Register(ctx, digest(fmt.Sprintf("cred-%d", i)),
 					account(fmt.Sprintf("id-%d", i), fmt.Sprintf("u%d@example.com", i), "same_handle", "同じ識別名"))
 			}()
 		}
@@ -459,7 +459,7 @@ func TestConcurrentRegisterSameApplication(t *testing.T) {
 				defer wg.Done()
 				<-start
 				// 識別名は、呼び出しごとに違う。重複は、申し込みで、防がれる。
-				results[i] = s.Register(ctx, digest("cred-a"),
+				results[i] = s.Accounts().Register(ctx, digest("cred-a"),
 					account(fmt.Sprintf("id-%d", i), "alice@example.com", fmt.Sprintf("handle_%d", i), "アリス"))
 			}()
 		}

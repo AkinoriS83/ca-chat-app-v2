@@ -199,13 +199,13 @@ func openStores(ctx context.Context, opts options) (stores, error) {
 		if err != nil {
 			return stores{}, err
 		}
-		return stores{users: store, accounts: store, applications: store.Applications(), sessions: store.Sessions(), messages: store, close: store.Close}, nil
+		return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), sessions: store.Sessions(), messages: store.Messages(), close: store.Close}, nil
 	}
 	store, err := sqlitestore.Open(ctx, opts.db)
 	if err != nil {
 		return stores{}, err
 	}
-	return stores{users: store, accounts: store, applications: store.Applications(), sessions: store.Sessions(), messages: store, close: store.Close}, nil
+	return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), sessions: store.Sessions(), messages: store.Messages(), close: store.Close}, nil
 }
 
 // build は、部品を生成してつなぎ、要求を受け付ける口、定期的な処理の口、後始末の関数を返す。

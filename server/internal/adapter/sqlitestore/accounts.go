@@ -13,6 +13,16 @@ import (
 
 // --- 利用者(outport.UserDirectory)
 
+// Users は、outport.UserDirectory の、SQLite による実装。
+type Users struct {
+	db *sqlitedb.DB
+}
+
+var _ outport.UserDirectory = Users{}
+
+// Users は、利用者の保管を返す。
+func (s *Store) Users() Users { return Users{db: s.db} }
+
 // userRow は、保管した利用者の、プロフィールの列の値。
 type userRow struct {
 	id, handle, displayName string
@@ -28,7 +38,7 @@ func (r userRow) restore() domain.User {
 }
 
 // Find は、利用者を引く。
-func (s *Store) Find(ctx context.Context, id domain.UserID) (domain.User, bool, error) {
+func (s Users) Find(ctx context.Context, id domain.UserID) (domain.User, bool, error) {
 	var row userRow
 	found, err := s.db.QueryRow(ctx,
 		`SELECT id, handle, display_name FROM users WHERE id = ?`, string(id)).Scan(&row.id, &row.handle, &row.displayName)
@@ -42,7 +52,7 @@ func (s *Store) Find(ctx context.Context, id domain.UserID) (domain.User, bool, 
 }
 
 // FindByHandle は、識別名が、完全に一致する利用者を引く(RL-20)。
-func (s *Store) FindByHandle(ctx context.Context, handle domain.Handle) (domain.User, bool, error) {
+func (s Users) FindByHandle(ctx context.Context, handle domain.Handle) (domain.User, bool, error) {
 	var row userRow
 	found, err := s.db.QueryRow(ctx,
 		`SELECT id, handle, display_name FROM users WHERE handle = ?`, handle.String()).Scan(&row.id, &row.handle, &row.displayName)
@@ -57,8 +67,18 @@ func (s *Store) FindByHandle(ctx context.Context, handle domain.Handle) (domain.
 
 // --- アカウント(outport.AccountStore)
 
+// Accounts は、outport.AccountStore の、SQLite による実装。
+type Accounts struct {
+	db *sqlitedb.DB
+}
+
+var _ outport.AccountStore = Accounts{}
+
+// Accounts は、アカウントの保管を返す。
+func (s *Store) Accounts() Accounts { return Accounts{db: s.db} }
+
 // FindByContact は、連絡先が一致するアカウントを引く。
-func (s *Store) FindByContact(ctx context.Context, contact domain.Contact) (domain.Account, bool, error) {
+func (s Accounts) FindByContact(ctx context.Context, contact domain.Contact) (domain.Account, bool, error) {
 	var row userRow
 	var storedContact, secretHash string
 	found, err := s.db.QueryRow(ctx,
@@ -84,7 +104,7 @@ var errUserNotInserted = errors.New("sqlitestore: 利用者が、制約に当た
 //
 // 同じ申し込み、同じ識別名での、同時の呼び出しは、書き込みが、1つずつ順に行われるため、1つだけが成功する。
 // 重複は、「制約に当たれば、何もしない」書き方と、入った行の数で見分ける。エラーの中身は、見ない。
-func (s *Store) Register(ctx context.Context, application domain.CredentialDigest, account domain.Account) error {
+func (s Accounts) Register(ctx context.Context, application domain.CredentialDigest, account domain.Account) error {
 	err := s.db.InTx(ctx, func(tx *sqlitedb.Tx) error {
 		// 1. 申し込みを消す(使用済み)。消えた行がなければ、申し込みは、ない。
 		deleted, err := tx.Exec(ctx, `DELETE FROM applications WHERE credential_digest = ?`, application.String())
@@ -125,10 +145,7 @@ ON CONFLICT DO NOTHING`,
 
 // --- 申し込み(outport.ApplicationStore)
 
-// Applications は、Store を、outport.ApplicationStore として見せる。
-//
-// 申し込みと、ログイン状態の出力ポートは、利用者の出力ポートと、同じ名前の操作(Find)を持つため、
-// 1つの型では、実装できない。保管先は、Store と、同じものである。
+// Applications は、outport.ApplicationStore の、SQLite による実装。
 type Applications struct {
 	db *sqlitedb.DB
 }
@@ -179,7 +196,7 @@ func (a Applications) DeleteExpired(ctx context.Context, at time.Time) error {
 
 // --- ログイン状態(outport.SessionStore)
 
-// Sessions は、Store を、outport.SessionStore として見せる。分ける理由は、Applications と同じである。
+// Sessions は、outport.SessionStore の、SQLite による実装。
 type Sessions struct {
 	db *sqlitedb.DB
 }

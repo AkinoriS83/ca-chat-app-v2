@@ -71,19 +71,14 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 `
 
-// Store は、保管の出力ポートの、SQLite による実装。
+// Store は、開いた保管先。出力ポートを、自身では、実装しない。
 //
-// 利用者、アカウント、メッセージの出力ポートを、自身で実装する。
-// 申し込みと、ログイン状態の出力ポートは、Applications と、Sessions が返す型で実装する(accounts.go)。
+// 出力ポートごとに、実装する型を、1つ置く(Users、Accounts、Applications、Sessions、Messages)。
+// 1つの型が、複数の出力ポートを実装する形にしない。出力ポートが、同じ名前の操作を持つと、実装できなくなるためである。
+// どの型も、Store と、同じ保管先を指す。
 type Store struct {
 	db *sqlitedb.DB
 }
-
-var (
-	_ outport.UserDirectory = (*Store)(nil)
-	_ outport.AccountStore  = (*Store)(nil)
-	_ outport.MessageStore  = (*Store)(nil)
-)
 
 // Open は、保管先を開き、表がなければ作る。
 //
@@ -107,8 +102,18 @@ func (s *Store) Close() error {
 
 // --- メッセージと、会話(outport.MessageStore)
 
+// Messages は、outport.MessageStore の、SQLite による実装。
+type Messages struct {
+	db *sqlitedb.DB
+}
+
+var _ outport.MessageStore = Messages{}
+
+// Messages は、メッセージと、会話の保管を返す。
+func (s *Store) Messages() Messages { return Messages{db: s.db} }
+
 // FindBySend は、送信者と、送信の識別子が同じメッセージを、既に保管していれば、返す。
-func (s *Store) FindBySend(ctx context.Context, sender domain.UserID, sendID domain.SendID) (domain.Message, bool, error) {
+func (s Messages) FindBySend(ctx context.Context, sender domain.UserID, sendID domain.SendID) (domain.Message, bool, error) {
 	var row messageRow
 	found, err := s.db.QueryRow(ctx, `
 SELECT c.user_low, c.user_high, m.position, m.sender_id, m.send_id, m.body, m.sent_at_ms
@@ -138,7 +143,7 @@ var errSameSend = errors.New("sqlitestore: 同じ送信を、既に保管して�
 // 重複なく決められるのは、トランザクションを、書き込みとして始めるため、書き込みが、1つずつ順に行われるためである。
 // 主キーの制約が、手順の誤りに対する保証になる。
 // 途中で失敗した場合は、取り消す。会話だけが残ることは、ない(WS-27)。
-func (s *Store) Save(ctx context.Context, draft domain.Draft) (domain.Message, bool, error) {
+func (s Messages) Save(ctx context.Context, draft domain.Draft) (domain.Message, bool, error) {
 	low, high := string(draft.Pair.Low()), string(draft.Pair.High())
 	var position int64
 	var sentAt time.Time
@@ -205,7 +210,7 @@ ON CONFLICT (sender_id, send_id) DO NOTHING`,
 }
 
 // Latest は、会話の、最新のメッセージから遡って、limit 件までを、会話の順序(古いものが先)で返す。
-func (s *Store) Latest(ctx context.Context, pair domain.Pair, limit int) ([]domain.Message, error) {
+func (s Messages) Latest(ctx context.Context, pair domain.Pair, limit int) ([]domain.Message, error) {
 	msgs := []domain.Message{}
 	err := s.db.Query(ctx, func(scan func(dest ...any) error) error {
 		var row messageRow
