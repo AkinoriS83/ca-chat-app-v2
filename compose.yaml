@@ -116,7 +116,7 @@ services:
     image: golang:1.27.5-bookworm
     working_dir: /src
     environment:
-      # PostgreSQL の保管のアダプターのテストが、読む。指定がない場合、そのテストは、飛ばさずに、失敗する。
+      # 保管のアダプターのテストが、PostgreSQL に対して実行するときに、読む。指定がない場合、そのテストは、飛ばさずに、失敗する。
       CHAT_TEST_PG_URL: postgres://chat@postgres-test:5432/chat_test
       CHAT_TEST_PG_PASSWORD_FILE: /run/secrets/pg_password
     secrets:

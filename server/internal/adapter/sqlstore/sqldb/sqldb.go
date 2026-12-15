@@ -1,11 +1,17 @@
-// Package pgdb は、PostgreSQL の保管のアダプター(pgstore)の、問い合わせを発行する口を置く。
+// Package sqldb は、保管のアダプター(sqlstore)の、問い合わせを発行する口を置く。
 //
-// 保管に関わる標準ライブラリ(database/sql)と、ドライバ(pgx)を import できるのは、口のパッケージだけである(ADR-0011)。
+// 保管に関わる標準ライブラリ(database/sql)と、2つのドライバ(pgx、modernc.org/sqlite)を import できるのは、
+// 口のパッケージだけである(ADR-0011、ADR-0016)。
 // 口は、問い合わせの文を、パッケージの外に名前を公開しない、文字列の型(statement)で受け取る。
 // 口の外から渡せる文は、文字列の定数に限られ、値の連結や、書式の指定で作った文は、コンパイルできない。値は、文とは別の引数で渡す。
 //
-// 口は、database/sql への橋渡しだけを行う。文を、生成しない。この中で、文を組み立てない(レビューで確かめる)。
-package pgdb
+// 口は、database/sql への橋渡しだけを行う。文を、生成しない。この中で、文を組み立てない。
+// 保管先に合わせて、文を書き換えることも、しない(レビューで確かめる)。
+//
+// 保管先を開く操作を、保管先ごとに持つ(OpenPostgres、OpenSQLite)。橋渡しは、1つである。
+// 開いた保管先が、どちらであるかは、DB の Backend が示す。保管先によって、文を変える必要がある箇所では、
+// アダプターが、これを見て、保管先ごとの、定数の文を選ぶ(ADR-0016)。
+package sqldb
 
 import (
 	"context"
@@ -13,11 +19,36 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
+	// SQLite のドライバ(名前は "sqlite")を、登録する。
+	_ "modernc.org/sqlite"
 )
+
+// Backend は、保管先の種類。
+type Backend int
+
+const (
+	// PostgreSQL は、動作検証と、通常の起動の保管先(ADR-0011)。
+	PostgreSQL Backend = iota + 1
+	// SQLite は、自動テストと、E2Eテストの保管先(ADR-0011)。
+	SQLite
+)
+
+// InMemory は、SQLite の、インメモリデータベースを表す、保管の場所の指定。
+const InMemory = ":memory:"
+
+// sqliteConnParams は、SQLite の、接続の指定(DSN)に含めて、接続のたびに効かせる指定。
+//
+//   - 書き込みを待つ時間は、5秒とする。端末が、操作の完了を待つ時間(10秒)より短くし、
+//     待ちが尽きた場合に、処理の失敗の応答が、端末の待ちより先に、届くようにするためである。
+//   - 外部キーを、強制する。
+//   - トランザクションは、書き込みとして始める。読み取りで始めて、途中で書き込みに切り替える処理は、
+//     待つ時間を指定しても、失敗することがあるためである(ADR-0006「同時の書き込み」)。
+const sqliteConnParams = "_busy_timeout=5000&_foreign_keys=1&_txlock=immediate"
 
 // statement は、問い合わせの文。名前を公開しないため、口の外からは、文字列の定数だけを渡せる。
 type statement string
@@ -41,8 +72,12 @@ type runner interface {
 
 // DB は、開いた保管先。
 type DB struct {
-	db *sql.DB
+	db      *sql.DB
+	backend Backend
 }
+
+// Backend は、開いた保管先の種類を返す。
+func (d *DB) Backend() Backend { return d.backend }
 
 // Tx は、1つのトランザクション。InTx の関数の中でだけ、使える。
 type Tx struct {
@@ -71,15 +106,15 @@ func (r Row) Scan(dest ...any) (found bool, err error) {
 	return true, nil
 }
 
-// Open は、保管先を開き、接続できることを確かめる。
+// OpenPostgres は、PostgreSQL を開き、接続できることを確かめる。
 //
 // url は、接続の指定(postgres://<利用者>@<名前>:<ポート>/<データベース>)であり、パスワードを、含めない。
 // パスワードと、ロックを待つ時間は、接続の設定に入れる。エラーの文面に、接続の指定と、パスワードを含めない。
-func Open(ctx context.Context, url, password string, lockTimeout time.Duration) (*DB, error) {
+func OpenPostgres(ctx context.Context, url, password string, lockTimeout time.Duration) (*DB, error) {
 	cfg, err := pgx.ParseConfig(url)
 	if err != nil {
 		// pgx のエラーは、接続の指定の内容を含みうるため、包まない。
-		return nil, errors.New("pgdb: 接続の指定を、読めなかった")
+		return nil, errors.New("sqldb: 接続の指定を、読めなかった")
 	}
 	cfg.Password = password
 	// ロックを待つ時間は、接続のたびに効かせる。単位を省いた値は、ミリ秒である。
@@ -87,9 +122,38 @@ func Open(ctx context.Context, url, password string, lockTimeout time.Duration) 
 	db := stdlib.OpenDB(*cfg)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("pgdb: 保管先に、接続できなかった: %w", err)
+		return nil, fmt.Errorf("sqldb: 保管先に、接続できなかった: %w", err)
 	}
-	return &DB{db: db}, nil
+	return &DB{db: db, backend: PostgreSQL}, nil
+}
+
+// OpenSQLite は、SQLite を開く。
+//
+// location は、ファイルの場所、または、InMemory である。ファイルの場所に、「?」を含めることは、できない。
+func OpenSQLite(ctx context.Context, location string) (*DB, error) {
+	if location == "" {
+		return nil, errors.New("sqldb: 保管の場所が、指定されていない")
+	}
+	if strings.Contains(location, "?") {
+		return nil, errors.New("sqldb: 保管の場所に、「?」を含めることは、できない")
+	}
+	db, err := sql.Open("sqlite", location+"?"+sqliteConnParams)
+	if err != nil {
+		return nil, fmt.Errorf("sqldb: 保管先を開けなかった: %w", err)
+	}
+	if location == InMemory {
+		// インメモリデータベースは、接続ごとに、別のデータベースになる。接続を、1つにし、閉じさせない
+		// (閉じると、保管データが消えるため)。自動テストと、E2Eテストだけに関わる指定である(ADR-0006)。
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+		db.SetConnMaxLifetime(0)
+		db.SetConnMaxIdleTime(0)
+	}
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("sqldb: 保管先に、接続できなかった: %w", err)
+	}
+	return &DB{db: db, backend: SQLite}, nil
 }
 
 // Close は、保管先を閉じる。
@@ -116,7 +180,7 @@ func (d *DB) Query(ctx context.Context, each func(scan func(dest ...any) error) 
 func (d *DB) InTx(ctx context.Context, fn func(tx *Tx) error) error {
 	tx, err := d.db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("pgdb: トランザクションを始められなかった: %w", err)
+		return fmt.Errorf("sqldb: トランザクションを始められなかった: %w", err)
 	}
 	// コミットの後では、何もしない。fn の中の異常(パニック)でも、取り消す。
 	defer func() { _ = tx.Rollback() }()
@@ -124,7 +188,7 @@ func (d *DB) InTx(ctx context.Context, fn func(tx *Tx) error) error {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("pgdb: コミットできなかった: %w", err)
+		return fmt.Errorf("sqldb: コミットできなかった: %w", err)
 	}
 	return nil
 }
@@ -152,7 +216,8 @@ func execOn(ctx context.Context, r runner, query statement, args []any) (int64, 
 	return res.RowsAffected()
 }
 
-// queryOn は、行を読み終えて、閉じてから、戻る。
+// queryOn は、行を読み終えて、閉じてから、戻る。行を読んでいる途中で、別の問い合わせを行わせない
+// (接続が1つのときに、止まるため)。
 func queryOn(ctx context.Context, r runner, each func(scan func(dest ...any) error) error, query statement, args []any) (err error) {
 	rows, err := r.QueryContext(ctx, string(query), args...)
 	if err != nil {

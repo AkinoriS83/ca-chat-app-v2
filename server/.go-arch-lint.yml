@@ -14,12 +14,10 @@ components:
   usecase:      { in: internal/usecase }
   httpapi:      { in: internal/adapter/httpapi/** }
   interval:     { in: internal/adapter/interval/** }
-  # 保管のアダプターと、問い合わせを発行する口は、別の部品として割り当てる(ADR-0011)。
-  # アダプターの範囲は、下位のパッケージを含まない。ドライバを使えるのは、口だけである。
-  sqlitestore:  { in: internal/adapter/sqlitestore }
-  sqlitedb:     { in: internal/adapter/sqlitestore/sqlitedb/** }
-  pgstore:      { in: internal/adapter/pgstore }
-  pgdb:         { in: internal/adapter/pgstore/pgdb/** }
+  # 保管のアダプターと、問い合わせを発行する口は、別の部品として割り当てる(ADR-0011、ADR-0016)。
+  # アダプターの範囲は、下位のパッケージを含まない。2つのドライバを使えるのは、口だけである。
+  sqlstore:     { in: internal/adapter/sqlstore }
+  sqldb:        { in: internal/adapter/sqlstore/sqldb/** }
   argon2hasher: { in: internal/adapter/argon2hasher/** }
   fileguidance: { in: internal/adapter/fileguidance/** }
   memratelimit: { in: internal/adapter/memratelimit/** }
@@ -37,10 +35,8 @@ deps:
   usecase:      { mayDependOn: [domain, inport, outport] }
   httpapi:      { mayDependOn: [inport], canUse: [websocket] }
   interval:     { mayDependOn: [inport] }
-  sqlitestore:  { mayDependOn: [outport, domain, sqlitedb] }
-  sqlitedb:     { canUse: [sqlite] }
-  pgstore:      { mayDependOn: [outport, domain, pgdb] }
-  pgdb:         { canUse: [pgx] }
+  sqlstore:     { mayDependOn: [outport, domain, sqldb] }
+  sqldb:        { canUse: [sqlite, pgx] }
   argon2hasher: { mayDependOn: [outport, domain], canUse: [xcrypto] }
   fileguidance: { mayDependOn: [outport, domain] }
   memratelimit: { mayDependOn: [outport, domain] }
@@ -48,5 +44,5 @@ deps:
   memdelivery:  { mayDependOn: [outport, domain] }
   # 組み立ては、すべての層を import できる。websocket は、ハンドラーから保管までを通すテストが、
   # 配信の接続を開くために使う(テストのファイルだけを、分けて許す書き方は、ない)。
-  # 問い合わせを発行する口(sqlitedb、pgdb)も、検査の上では import できるが、書かない(レビューで確かめる)。
+  # 問い合わせを発行する口(sqldb)も、検査の上では import できるが、書かない(レビューで確かめる)。
   main:         { anyProjectDeps: true, canUse: [websocket] }
