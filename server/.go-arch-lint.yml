@@ -8,26 +8,45 @@ workdir: .
 allow:
   depOnAnyVendor: false
 components:
-  domain:      { in: internal/domain/** }
-  inport:      { in: internal/usecase/inport/** }
-  outport:     { in: internal/usecase/outport/** }
-  usecase:     { in: internal/usecase }
-  httpapi:     { in: internal/adapter/httpapi/** }
-  sqlitestore: { in: internal/adapter/sqlitestore/** }
-  memdelivery: { in: internal/adapter/memdelivery/** }
-  fixeduser:   { in: internal/adapter/fixeduser/** }
-  main:        { in: cmd/server/** }
+  domain:       { in: internal/domain/** }
+  inport:       { in: internal/usecase/inport/** }
+  outport:      { in: internal/usecase/outport/** }
+  usecase:      { in: internal/usecase }
+  httpapi:      { in: internal/adapter/httpapi/** }
+  interval:     { in: internal/adapter/interval/** }
+  # 保管のアダプターと、問い合わせを発行する口は、別の部品として割り当てる(ADR-0011)。
+  # アダプターの範囲は、下位のパッケージを含まない。ドライバを使えるのは、口だけである。
+  sqlitestore:  { in: internal/adapter/sqlitestore }
+  sqlitedb:     { in: internal/adapter/sqlitestore/sqlitedb/** }
+  pgstore:      { in: internal/adapter/pgstore }
+  pgdb:         { in: internal/adapter/pgstore/pgdb/** }
+  argon2hasher: { in: internal/adapter/argon2hasher/** }
+  fileguidance: { in: internal/adapter/fileguidance/** }
+  memratelimit: { in: internal/adapter/memratelimit/** }
+  slogevents:   { in: internal/adapter/slogevents/** }
+  memdelivery:  { in: internal/adapter/memdelivery/** }
+  main:         { in: cmd/server/** }
 # 外部の依存物。「/**」は、根のパッケージに当たらないため、根と、その下を、並べて書く。
 vendors:
   websocket: { in: [github.com/coder/websocket, github.com/coder/websocket/**] }
   sqlite:    { in: [modernc.org/sqlite, modernc.org/sqlite/**] }
+  pgx:       { in: [github.com/jackc/pgx/v5, github.com/jackc/pgx/v5/**] }
+  xcrypto:   { in: [golang.org/x/crypto, golang.org/x/crypto/**] }
 deps:
-  outport:     { mayDependOn: [domain] }
-  usecase:     { mayDependOn: [domain, inport, outport] }
-  httpapi:     { mayDependOn: [inport], canUse: [websocket] }
-  sqlitestore: { mayDependOn: [outport, domain], canUse: [sqlite] }
-  memdelivery: { mayDependOn: [outport, domain] }
-  fixeduser:   { mayDependOn: [outport, domain] }
+  outport:      { mayDependOn: [domain] }
+  usecase:      { mayDependOn: [domain, inport, outport] }
+  httpapi:      { mayDependOn: [inport], canUse: [websocket] }
+  interval:     { mayDependOn: [inport] }
+  sqlitestore:  { mayDependOn: [outport, domain, sqlitedb] }
+  sqlitedb:     { canUse: [sqlite] }
+  pgstore:      { mayDependOn: [outport, domain, pgdb] }
+  pgdb:         { canUse: [pgx] }
+  argon2hasher: { mayDependOn: [outport, domain], canUse: [xcrypto] }
+  fileguidance: { mayDependOn: [outport, domain] }
+  memratelimit: { mayDependOn: [outport, domain] }
+  slogevents:   { mayDependOn: [outport, domain] }
+  memdelivery:  { mayDependOn: [outport, domain] }
   # 組み立ては、すべての層を import できる。websocket は、ハンドラーから保管までを通すテストが、
   # 配信の接続を開くために使う(テストのファイルだけを、分けて許す書き方は、ない)。
-  main:        { anyProjectDeps: true, canUse: [websocket] }
+  # 問い合わせを発行する口(sqlitedb、pgdb)も、検査の上では import できるが、書かない(レビューで確かめる)。
+  main:         { anyProjectDeps: true, canUse: [websocket] }

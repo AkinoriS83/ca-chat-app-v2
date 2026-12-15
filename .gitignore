@@ -7,3 +7,5 @@ e2e/playwright-report/
 # 保管データ。リポジトリの作業の場所には、置かない(ADR-0009)。
 *.db
 *.db-journal
+# 環境ファイル。パスワードのファイルの場所を書く。見本(.env.sample)を、リポジトリに含める(ADR-0011)。
+.env

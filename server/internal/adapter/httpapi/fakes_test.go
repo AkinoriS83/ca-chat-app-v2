@@ -19,12 +19,79 @@ import (
 
 // 入力ポートの、偽の実装。ハンドラーだけで決まる振る舞いを、ユースケースなしで確かめる。
 
-type fakeListUsers struct {
-	out []inport.UserOutput
-	err error
+// fakeOp は、結果を持たない口(登録の申し込み、資格の確認、登録の完了、ログアウト)に、共通の部分。
+type fakeOp[In any] struct {
+	calls []In
+	err   error
 }
 
-func (f *fakeListUsers) Execute(context.Context) ([]inport.UserOutput, error) { return f.out, f.err }
+type fakeRequestRegistration struct {
+	fakeOp[inport.RequestRegistrationInput]
+}
+
+func (f *fakeRequestRegistration) Execute(_ context.Context, in inport.RequestRegistrationInput) error {
+	f.calls = append(f.calls, in)
+	return f.err
+}
+
+type fakeCheckRegistration struct {
+	fakeOp[inport.CheckRegistrationInput]
+}
+
+func (f *fakeCheckRegistration) Execute(_ context.Context, in inport.CheckRegistrationInput) error {
+	f.calls = append(f.calls, in)
+	return f.err
+}
+
+type fakeCompleteRegistration struct {
+	fakeOp[inport.CompleteRegistrationInput]
+}
+
+func (f *fakeCompleteRegistration) Execute(_ context.Context, in inport.CompleteRegistrationInput) error {
+	f.calls = append(f.calls, in)
+	return f.err
+}
+
+type fakeLogout struct{ fakeOp[inport.LogoutInput] }
+
+func (f *fakeLogout) Execute(_ context.Context, in inport.LogoutInput) error {
+	f.calls = append(f.calls, in)
+	return f.err
+}
+
+type fakeLogin struct {
+	calls []inport.LoginInput
+	out   inport.LoginOutput
+	err   error
+}
+
+func (f *fakeLogin) Execute(_ context.Context, in inport.LoginInput) (inport.LoginOutput, error) {
+	f.calls = append(f.calls, in)
+	return f.out, f.err
+}
+
+type fakeCurrentSession struct {
+	calls    []inport.CurrentSessionInput
+	out      inport.SessionOutput
+	loggedIn bool
+	err      error
+}
+
+func (f *fakeCurrentSession) Execute(_ context.Context, in inport.CurrentSessionInput) (inport.SessionOutput, bool, error) {
+	f.calls = append(f.calls, in)
+	return f.out, f.loggedIn, f.err
+}
+
+type fakeFindPartner struct {
+	calls []inport.FindPartnerInput
+	out   inport.ProfileOutput
+	err   error
+}
+
+func (f *fakeFindPartner) Execute(_ context.Context, in inport.FindPartnerInput) (inport.ProfileOutput, error) {
+	f.calls = append(f.calls, in)
+	return f.out, f.err
+}
 
 type fakeSendMessage struct {
 	mu    sync.Mutex
@@ -108,7 +175,13 @@ func (f *fakeSubscribe) waitCancelled(t *testing.T) {
 }
 
 type fixture struct {
-	list      *fakeListUsers
+	request   *fakeRequestRegistration
+	check     *fakeCheckRegistration
+	complete  *fakeCompleteRegistration
+	login     *fakeLogin
+	logout    *fakeLogout
+	current   *fakeCurrentSession
+	find      *fakeFindPartner
 	send      *fakeSendMessage
 	history   *fakeReadHistory
 	subscribe *fakeSubscribe
@@ -140,7 +213,13 @@ const indexHTML = "<!doctype html><title>テストの配布物</title>"
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	fx := &fixture{
-		list:      &fakeListUsers{},
+		request:   &fakeRequestRegistration{},
+		check:     &fakeCheckRegistration{},
+		complete:  &fakeCompleteRegistration{},
+		login:     &fakeLogin{},
+		logout:    &fakeLogout{},
+		current:   &fakeCurrentSession{},
+		find:      &fakeFindPartner{},
 		send:      &fakeSendMessage{},
 		history:   &fakeReadHistory{},
 		subscribe: &fakeSubscribe{cancelled: make(chan struct{}, 16)},
@@ -151,13 +230,19 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	fx.handler = New(Config{
-		ListUsers:    fx.list,
-		SendMessage:  fx.send,
-		ReadHistory:  fx.history,
-		Subscribe:    fx.subscribe,
-		StaticDir:    fx.staticDir,
-		AllowedHosts: []string{"localhost", "127.0.0.1"},
-		Logger:       slog.New(slog.NewTextHandler(fx.logs, nil)),
+		RequestRegistration:  fx.request,
+		CheckRegistration:    fx.check,
+		CompleteRegistration: fx.complete,
+		Login:                fx.login,
+		Logout:               fx.logout,
+		CurrentSession:       fx.current,
+		FindPartner:          fx.find,
+		SendMessage:          fx.send,
+		ReadHistory:          fx.history,
+		Subscribe:            fx.subscribe,
+		StaticDir:            fx.staticDir,
+		AllowedHosts:         []string{"localhost", "127.0.0.1"},
+		Logger:               slog.New(slog.NewTextHandler(fx.logs, nil)),
 	})
 	return fx
 }
@@ -183,10 +268,21 @@ func newRequest(method, path, body string) *http.Request {
 
 const validSendID = "11111111-1111-4111-8111-111111111111"
 
-func sendRequest(body string) *http.Request {
-	req := newRequest(http.MethodPost, "/api/partners/bob/messages", body)
-	req.Header.Set("X-Provisional-User", "alice")
+// testSource は、httptest.NewRequest が作る要求の、接続の相手のアドレス(192.0.2.1:1234)から、ポートの番号を除いたもの。
+const testSource = "192.0.2.1"
+
+// aliceCaller は、asAlice を通した要求から、ハンドラーが取り出すはずの、呼び出した側。
+var aliceCaller = inport.Caller{Source: testSource, Credential: "cred-alice", SessionMark: "mark-alice"}
+
+// asAlice は、要求に、Cookie の資格と、ログイン状態を見分ける値を付ける。値が正しいかは、ユースケースが確かめる。
+func asAlice(req *http.Request) *http.Request {
+	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "cred-alice"})
+	req.Header.Set("X-Session-Mark", "mark-alice")
 	return req
+}
+
+func sendRequest(body string) *http.Request {
+	return asAlice(newRequest(http.MethodPost, "/api/partners/bob/messages", body))
 }
 
 func validSendBody() string {

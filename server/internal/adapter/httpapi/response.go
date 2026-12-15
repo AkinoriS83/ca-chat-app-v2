@@ -10,25 +10,43 @@ import (
 
 // 拒否と、処理の失敗の応答の、符号。応答の本体は、この符号だけである(WS-26)。
 const (
-	codeInvalidRequest  = "invalid_request"
-	codeIdentityInvalid = "identity_invalid"
-	codeForbidden       = "forbidden"
-	codePartnerNotFound = "partner_not_found"
-	codeNotFound        = "not_found"
-	codeRequestTooLarge = "request_too_large"
-	codePartnerIsSelf   = "partner_is_self"
-	codeBodyInvalidChar = "body_invalid_char"
-	codeBodyEmpty       = "body_empty"
-	codeBodyTooLong     = "body_too_long"
-	codeInternal        = "internal"
+	codeInvalidRequest      = "invalid_request"
+	codeSessionInvalid      = "session_invalid"
+	codeLoginFailed         = "login_failed"
+	codeForbidden           = "forbidden"
+	codePartnerNotFound     = "partner_not_found"
+	codeNotFound            = "not_found"
+	codeHandleTaken         = "handle_taken"
+	codeRequestTooLarge     = "request_too_large"
+	codePartnerIsSelf       = "partner_is_self"
+	codeBodyInvalidChar     = "body_invalid_char"
+	codeBodyEmpty           = "body_empty"
+	codeBodyTooLong         = "body_too_long"
+	codeContactInvalid      = "contact_invalid"
+	codeRegistrationInvalid = "registration_invalid"
+	codeInputInvalid        = "input_invalid"
+	codeRateLimited         = "rate_limited"
+	codeInternal            = "internal"
 )
 
 // rejection は、拒否の理由を、状態コードと、符号に対応させる。対応は、この関数だけに置く。
 // 送信と、履歴の取得は、同じ理由を、同じ応答で返す(WS-17)。
 func rejection(reason inport.Reason) (status int, code string) {
 	switch reason {
-	case inport.ReasonIdentity:
-		return http.StatusUnauthorized, codeIdentityInvalid
+	case inport.ReasonSessionInvalid:
+		return http.StatusUnauthorized, codeSessionInvalid
+	case inport.ReasonLoginFailed:
+		return http.StatusUnauthorized, codeLoginFailed
+	case inport.ReasonHandleTaken:
+		return http.StatusConflict, codeHandleTaken
+	case inport.ReasonContactInvalid:
+		return http.StatusUnprocessableEntity, codeContactInvalid
+	case inport.ReasonRegistrationInvalid:
+		return http.StatusUnprocessableEntity, codeRegistrationInvalid
+	case inport.ReasonInputInvalid:
+		return http.StatusUnprocessableEntity, codeInputInvalid
+	case inport.ReasonRateLimited:
+		return http.StatusTooManyRequests, codeRateLimited
 	case inport.ReasonSendID:
 		return http.StatusBadRequest, codeInvalidRequest
 	case inport.ReasonPartnerIsSelf:
@@ -49,10 +67,30 @@ func rejection(reason inport.Reason) (status int, code string) {
 
 // 端末へ渡す、データの形。
 
-type userJSON struct {
+// profileJSON は、プロフィール。連絡先を、含めない(RL-28)。id は、相手を指定する値でもある。
+type profileJSON struct {
 	ID          string `json:"id"`
+	Handle      string `json:"handle"`
 	DisplayName string `json:"displayName"`
 }
+
+// sessionJSON は、ログイン状態。資格を、含めない。資格は、Cookie としてだけ、受け渡す。
+type sessionJSON struct {
+	Mark string      `json:"mark"`
+	Me   profileJSON `json:"me"`
+}
+
+// sessionResponse は、ログインと、現在のログイン状態の応答。ログイン状態がない場合は、session が null になる。
+type sessionResponse struct {
+	Session *sessionJSON `json:"session"`
+}
+
+type partnerResponse struct {
+	Partner profileJSON `json:"partner"`
+}
+
+// emptyResponse は、申し込み、資格の確認、登録の完了、ログアウトの、成功の応答({})。
+type emptyResponse struct{}
 
 type messageJSON struct {
 	PartnerID string `json:"partnerId"`
@@ -61,10 +99,6 @@ type messageJSON struct {
 	Body      string `json:"body"`
 	SentAt    string `json:"sentAt"`
 	SendID    string `json:"sendId,omitempty"`
-}
-
-type usersResponse struct {
-	Users []userJSON `json:"users"`
 }
 
 type historyResponse struct {
@@ -80,8 +114,37 @@ type streamFrame struct {
 	Message messageJSON `json:"message"`
 }
 
+// noticeFrame は、配信の知らせ。
+type noticeFrame struct {
+	Type string `json:"type"`
+}
+
+// errorResponse は、拒否と、処理の失敗の応答。fields は、入力の検証の拒否の場合にだけ入り、正しくない項目の名前だけを含む。
 type errorResponse struct {
-	Error string `json:"error"`
+	Error  string   `json:"error"`
+	Fields []string `json:"fields,omitempty"`
+}
+
+func toProfileJSON(out inport.ProfileOutput) profileJSON {
+	return profileJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
+}
+
+func toSessionJSON(out inport.SessionOutput) *sessionJSON {
+	return &sessionJSON{Mark: out.SessionMark, Me: toProfileJSON(out.Me)}
+}
+
+// fieldName は、正しくない項目を、応答に書く名前に直す。知らない項目は、空を返す。
+func fieldName(f inport.Field) string {
+	switch f {
+	case inport.FieldHandle:
+		return "handle"
+	case inport.FieldDisplayName:
+		return "displayName"
+	case inport.FieldSecret:
+		return "secret"
+	default:
+		return ""
+	}
 }
 
 // sentAtLayout は、協定世界時の、RFC 3339 の形(ミリ秒まで)。
@@ -113,15 +176,24 @@ func writeError(w http.ResponseWriter, status int, code string) {
 
 // writeUseCaseError は、ユースケースが返したエラーを、応答に直す。
 //
-// 拒否は、理由に応じた応答にする。そのほかは、すべて、処理の失敗であり、エラーの文面を、ログにだけ書く。
-// 応答の本体には、符号のほかを、含めない(WS-26)。
-func (h *Handler) writeUseCaseError(w http.ResponseWriter, route string, err error) {
+// 拒否は、理由に応じた応答にする。そのほかは、すべて、処理の失敗であり、エラーの文面を、送信元とともに、ログにだけ書く。
+// 応答の本体には、符号(と、正しくない項目の名前)のほかを、含めない(WS-26)。
+// ログイン状態が無効な操作の拒否では、Cookie を破棄させない。ブラウザの資格は、後の利用者のものでありうるためである(RL-38)。
+func (h *Handler) writeUseCaseError(w http.ResponseWriter, r *http.Request, route string, err error) {
 	var rej *inport.RejectedError
 	if errors.As(err, &rej) {
 		status, code := rejection(rej.Reason)
-		writeError(w, status, code)
+		resp := errorResponse{Error: code}
+		if rej.Reason == inport.ReasonInputInvalid {
+			for _, f := range rej.Fields {
+				if name := fieldName(f); name != "" {
+					resp.Fields = append(resp.Fields, name)
+				}
+			}
+		}
+		writeJSON(w, status, resp)
 		return
 	}
-	h.cfg.Logger.Error("処理に失敗した", "route", route, "error", err.Error())
+	h.cfg.Logger.Error("処理に失敗した", "route", route, "source", source(r), "error", err.Error())
 	writeError(w, http.StatusInternalServerError, codeInternal)
 }

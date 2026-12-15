@@ -4,48 +4,240 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
 )
 
-// identityHeader は、操作の要求で、仮の身元(選んだ固定ユーザーのID)を入れるヘッダー。
-//
-// 仮実装(WS-T2)である。フェーズ1で、認証に置き換えるときに、変えるのは、要求から、身元を示す値を取り出す箇所
-// (provisionalIdentity と、配信の接続の streamIdentity)である。
-// 値が、固定ユーザーのものであるかは、ユースケースが確かめる(WS-D7)。
-const identityHeader = "X-Provisional-User"
+// 呼び出した側の取り出し。ハンドラーは、値を取り出して、そのまま、入力に入れる。判定は、行わない(ADR-0013「判定を置く層」)。
+const (
+	// sessionCookieName は、ログイン状態を示す資格を入れる、Cookie の名前。
+	sessionCookieName = "chat_session"
+	// sessionMarkHeader は、操作の要求で、ログイン状態を見分ける値を入れるヘッダー。
+	sessionMarkHeader = "X-Session-Mark"
+)
 
-func provisionalIdentity(r *http.Request) string {
-	return r.Header.Get(identityHeader)
+// source は、送信元を返す。接続の相手のアドレスから、ポートの番号を除いたものである。
+// 要求のヘッダーが伝える、中継の前のアドレス(X-Forwarded-For など)は、使わない(ADR-0015「送信元」)。
+func source(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
-// maxSendBodyBytes は、送信の要求の本体として読む、大きさの上限。
-// 4,000 文字の本文は、JSON の、どの表記でも、これに収まる。
-const maxSendBodyBytes = 65536
-
-// handleListUsers は、固定ユーザーの一覧を返す。仮実装(WS-T2、WS-T3)であり、仮の身元を、求めない。
-func (h *Handler) handleListUsers(w http.ResponseWriter, r *http.Request) {
-	outs, err := h.cfg.ListUsers.Execute(r.Context())
+// credential は、Cookie の資格を返す。なければ、空を返す。
+func credential(r *http.Request) string {
+	c, err := r.Cookie(sessionCookieName)
 	if err != nil {
-		h.writeUseCaseError(w, "list_users", err)
+		return ""
+	}
+	return c.Value
+}
+
+// caller は、操作の要求から、呼び出した側を取り出す。
+func caller(r *http.Request) inport.Caller {
+	return inport.Caller{Source: source(r), Credential: credential(r), SessionMark: r.Header.Get(sessionMarkHeader)}
+}
+
+// 要求の本体として読む、大きさの上限。
+const (
+	// maxSendBodyBytes は、送信の要求の上限。4,000 文字の本文は、JSON の、どの表記でも、これに収まる。
+	maxSendBodyBytes = 65536
+	// maxFormBodyBytes は、登録、ログイン、相手の特定の要求の上限。
+	// 最も大きい、登録の完了の入力が、JSON の、どの表記でも収まる値である。
+	maxFormBodyBytes = 8192
+)
+
+// readJSON は、要求の本体を、limit バイトまで読んで、v に入れる。読めなかった場合は、応答を書いて、false を返す。
+//
+// 文字列として正しくない並びは、ここでは調べない。JSON の変換が、U+FFFD に置き換え、
+// ドメインの検証が、使えない文字を含むものとして、拒否する(WS-D4)。
+func readJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeError(w, http.StatusRequestEntityTooLarge, codeRequestTooLarge)
+			return false
+		}
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return false
+	}
+	if err := json.Unmarshal(raw, v); err != nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return false
+	}
+	return true
+}
+
+// handleRequestRegistration は、登録の申し込みを受け付ける。
+// 成功の応答は、連絡先が登録済みかどうかと、案内の送信の成否に依らず、同じである(RL-03、RL-11)。
+func (h *Handler) handleRequestRegistration(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Contact *string `json:"contact"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
 		return
 	}
-	users := make([]userJSON, 0, len(outs))
-	for _, out := range outs {
-		users = append(users, userJSON{ID: out.ID, DisplayName: out.DisplayName})
+	if req.Contact == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
 	}
-	writeJSON(w, http.StatusOK, usersResponse{Users: users})
+	if err := h.cfg.RequestRegistration.Execute(r.Context(), inport.RequestRegistrationInput{Source: source(r), Contact: *req.Contact}); err != nil {
+		h.writeUseCaseError(w, r, "request_registration", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emptyResponse{})
 }
 
-// handleReadHistory は、会話を開いて、履歴を返す。会話は、経路の中の、相手のIDで指定する(WS-D8)。
+// handleCheckRegistration は、確認のための資格が、有効かを確かめる。資格は、本体で受ける。
+func (h *Handler) handleCheckRegistration(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Credential *string `json:"credential"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.Credential == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	if err := h.cfg.CheckRegistration.Execute(r.Context(), inport.CheckRegistrationInput{Credential: *req.Credential}); err != nil {
+		h.writeUseCaseError(w, r, "check_registration", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleCompleteRegistration は、登録を完了する。ログイン状態は、与えない。Cookie を、置かない(RL-02)。
+func (h *Handler) handleCompleteRegistration(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Credential  *string `json:"credential"`
+		Handle      *string `json:"handle"`
+		DisplayName *string `json:"displayName"`
+		Secret      *string `json:"secret"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.Credential == nil || req.Handle == nil || req.DisplayName == nil || req.Secret == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	err := h.cfg.CompleteRegistration.Execute(r.Context(), inport.CompleteRegistrationInput{
+		Source:      source(r),
+		Credential:  *req.Credential,
+		Handle:      *req.Handle,
+		DisplayName: *req.DisplayName,
+		Secret:      *req.Secret,
+	})
+	if err != nil {
+		h.writeUseCaseError(w, r, "complete_registration", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleLogin は、ログインする。新しい資格は、Cookie にだけ入れ、応答の本体には、含めない(RL-26)。
+func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Contact *string `json:"contact"`
+		Secret  *string `json:"secret"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.Contact == nil || req.Secret == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	out, err := h.cfg.Login.Execute(r.Context(), inport.LoginInput{
+		Source:  source(r),
+		Contact: *req.Contact,
+		Secret:  *req.Secret,
+		// 要求に付いていた資格。同じブラウザの、前のログイン状態を、無効にするために渡す。
+		PriorCredential: credential(r),
+	})
+	if err != nil {
+		h.writeUseCaseError(w, r, "login", err)
+		return
+	}
+	// Cookie の属性(ADR-0013「Cookie の属性」)。HttpOnly と SameSite=Strict を付け、Domain を付けない。
+	// 期限を、ログイン状態の有効期限に合わせる。Secure と、名前の接頭辞は、設置環境を扱うスライスで加える(SEC-2)。
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    out.Credential,
+		Path:     "/",
+		Expires:  out.ExpiresAt.UTC(),
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	writeJSON(w, http.StatusOK, sessionResponse{Session: toSessionJSON(out.Session)})
+}
+
+// handleLogout は、ログアウトする。成功の応答で、Cookie を破棄させる(RL-19)。
+func (h *Handler) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if err := h.cfg.Logout.Execute(r.Context(), inport.LogoutInput{Caller: caller(r)}); err != nil {
+		h.writeUseCaseError(w, r, "logout", err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+	})
+	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleCurrentSession は、現在のログイン状態を返す。ログイン状態がない場合も、拒否とせず、ないことを返す。
+// 見分ける値を、求めない。タブは、この応答で、見分ける値を得る。
+func (h *Handler) handleCurrentSession(w http.ResponseWriter, r *http.Request) {
+	out, loggedIn, err := h.cfg.CurrentSession.Execute(r.Context(), inport.CurrentSessionInput{Credential: credential(r)})
+	if err != nil {
+		h.writeUseCaseError(w, r, "current_session", err)
+		return
+	}
+	if !loggedIn {
+		writeJSON(w, http.StatusOK, sessionResponse{})
+		return
+	}
+	writeJSON(w, http.StatusOK, sessionResponse{Session: toSessionJSON(out)})
+}
+
+// handleFindPartner は、識別名から、相手を特定する。
+func (h *Handler) handleFindPartner(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Handle *string `json:"handle"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.Handle == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	out, err := h.cfg.FindPartner.Execute(r.Context(), inport.FindPartnerInput{Caller: caller(r), Handle: *req.Handle})
+	if err != nil {
+		h.writeUseCaseError(w, r, "find_partner", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, partnerResponse{Partner: toProfileJSON(out)})
+}
+
+// handleReadHistory は、会話を開いて、履歴を返す。会話は、経路の中の、相手を指定する値で指定する(WS-D8、RL-D6)。
 func (h *Handler) handleReadHistory(w http.ResponseWriter, r *http.Request) {
 	outs, err := h.cfg.ReadHistory.Execute(r.Context(), inport.ReadHistoryInput{
-		Identity:  provisionalIdentity(r),
+		Caller:    caller(r),
 		PartnerID: r.PathValue("partner"),
 	})
 	if err != nil {
-		h.writeUseCaseError(w, "read_history", err)
+		h.writeUseCaseError(w, r, "read_history", err)
 		return
 	}
 	messages := make([]messageJSON, 0, len(outs))
@@ -57,36 +249,27 @@ func (h *Handler) handleReadHistory(w http.ResponseWriter, r *http.Request) {
 
 // handleSendMessage は、メッセージを送る。成功の応答は、保管を終えた後の、送信の完了を表す(WS-01)。
 func (h *Handler) handleSendMessage(w http.ResponseWriter, r *http.Request) {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSendBodyBytes))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeError(w, http.StatusRequestEntityTooLarge, codeRequestTooLarge)
-			return
-		}
-		writeError(w, http.StatusBadRequest, codeInvalidRequest)
-		return
-	}
 	// sendId と body が、文字列であることを確かめる。項目がない場合と、文字列でない場合は、要求の形が正しくない。
-	// 文字列として正しくない並びは、ここでは調べない。JSON の変換が、U+FFFD に置き換え、
-	// ドメインの検証が、使えない文字を含むものとして、拒否する(WS-D4)。
 	var req struct {
 		SendID *string `json:"sendId"`
 		Body   *string `json:"body"`
 	}
-	if err := json.Unmarshal(raw, &req); err != nil || req.SendID == nil || req.Body == nil {
+	if !readJSON(w, r, maxSendBodyBytes, &req) {
+		return
+	}
+	if req.SendID == nil || req.Body == nil {
 		writeError(w, http.StatusBadRequest, codeInvalidRequest)
 		return
 	}
 
 	out, err := h.cfg.SendMessage.Execute(r.Context(), inport.SendMessageInput{
-		Identity:  provisionalIdentity(r),
+		Caller:    caller(r),
 		PartnerID: r.PathValue("partner"),
 		SendID:    *req.SendID,
 		Body:      *req.Body,
 	})
 	if err != nil {
-		h.writeUseCaseError(w, "send_message", err)
+		h.writeUseCaseError(w, r, "send_message", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, sentResponse{Message: toMessageJSON(out)})

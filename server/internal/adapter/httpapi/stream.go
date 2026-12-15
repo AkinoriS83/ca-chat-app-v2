@@ -12,12 +12,14 @@ import (
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
 )
 
-// streamIdentityParam は、配信の接続の要求で、仮の身元を入れる、問い合わせの引数。
-// ブラウザは、WebSocket の接続の要求に、ヘッダーを加えられないためである。仮実装(WS-T2)である。
-const streamIdentityParam = "user"
+// streamMarkParam は、配信の接続の要求で、ログイン状態を見分ける値を入れる、問い合わせの引数。
+// ブラウザは、WebSocket の接続の要求に、ヘッダーを加えられないとされるためである。
+// 見分ける値は、資格ではないため、要求の場所に含めてよい。資格は、Cookie で届く。
+const streamMarkParam = "mark"
 
-func streamIdentity(r *http.Request) string {
-	return r.URL.Query().Get(streamIdentityParam)
+// streamCaller は、配信の接続の要求から、呼び出した側を取り出す。
+func streamCaller(r *http.Request) inport.Caller {
+	return inport.Caller{Source: source(r), Credential: credential(r), SessionMark: r.URL.Query().Get(streamMarkParam)}
 }
 
 // streamQueueSize は、端末へ届ける口が持つ、待ち行列の大きさ。
@@ -28,17 +30,20 @@ const streamQueueSize = 64
 
 // streamSink は、配信の接続ごとの、端末へ届ける口(inport.DeliverySink の実装)。
 type streamSink struct {
-	queue    chan inport.MessageOutput
-	overflow chan struct{} // 待ち行列が、あふれたときに閉じる
-	once     sync.Once
+	queue           chan inport.MessageOutput
+	overflow        chan struct{} // 待ち行列が、あふれたときに閉じる
+	once            sync.Once
+	invalidated     chan struct{} // ログイン状態が無効になった知らせを、受けたときに閉じる
+	invalidatedOnce sync.Once
 }
 
 var _ inport.DeliverySink = (*streamSink)(nil)
 
 func newStreamSink() *streamSink {
 	return &streamSink{
-		queue:    make(chan inport.MessageOutput, streamQueueSize),
-		overflow: make(chan struct{}),
+		queue:       make(chan inport.MessageOutput, streamQueueSize),
+		overflow:    make(chan struct{}),
+		invalidated: make(chan struct{}),
 	}
 }
 
@@ -51,6 +56,9 @@ func (s *streamSink) Deliver(out inport.MessageOutput) {
 	select {
 	case <-s.overflow:
 		return
+	case <-s.invalidated:
+		// 知らせの後に届いたメッセージは、渡さない(RL-18)。
+		return
 	default:
 	}
 	select {
@@ -58,6 +66,16 @@ func (s *streamSink) Deliver(out inport.MessageOutput) {
 	default:
 		s.once.Do(func() { close(s.overflow) })
 	}
+}
+
+// Notify は、知らせを受ける。待たない。知らせは、ログイン状態が無効になったことだけである。
+//
+// 接続への書き込みは、handleStream が行う。待ち行列に残るメッセージは、書かない。
+func (s *streamSink) Notify(n inport.Notice) {
+	if n != inport.NoticeSessionInvalidated {
+		return
+	}
+	s.invalidatedOnce.Do(func() { close(s.invalidated) })
 }
 
 // writeTimeout は、配信の、1件の書き込みを待つ時間。超えた場合は、失敗として扱う。
@@ -68,10 +86,10 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 	// 1. 端末へ届ける口を作る。
 	sink := newStreamSink()
 
-	// 2. 配信の宛先として登録する。拒否された場合は、接続を受け付けない(WS-21)。
-	cancel, err := h.cfg.Subscribe.Execute(r.Context(), inport.SubscribeInput{Identity: streamIdentity(r)}, sink)
+	// 2. 配信の宛先として登録する。拒否された場合は、接続を受け付けない(RL-25)。
+	cancel, err := h.cfg.Subscribe.Execute(r.Context(), inport.SubscribeInput{Caller: streamCaller(r)}, sink)
 	if err != nil {
-		h.writeUseCaseError(w, "stream", err)
+		h.writeUseCaseError(w, r, "stream", err)
 		return
 	}
 	// 6. 終わるときに、登録を解除する。解除は、ユースケースが返した関数を通して行う(ADR-0007「登録の経路」)。
@@ -108,12 +126,23 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 		stop()
 	}()
 
-	// 5. 待ち行列から取り出して、接続へ書き込む。接続が閉じるか、書き込みに失敗するか、待ち行列があふれるまで、繰り返す。
+	// 5. 待ち行列から取り出して、接続へ書き込む。接続が閉じるか、書き込みに失敗するか、待ち行列があふれるか、
+	//    知らせを受けるまで、繰り返す。
 	for {
+		// 知らせを、待ち行列より先に確かめる。知らせを受けた後は、待ち行列に残るメッセージを、書かない(RL-18)。
+		select {
+		case <-sink.invalidated:
+			writeNotice(ctx, conn)
+			return
+		default:
+		}
 		select {
 		case <-ctx.Done():
 			// 接続は、終わるときに、相手の応答を待たずに閉じる(上の defer)。
 			// 閉じる合図への応答を待つと、応答しない端末が、サーバーの停止を、遅らせるためである。
+			return
+		case <-sink.invalidated:
+			writeNotice(ctx, conn)
 			return
 		case out := <-sink.queue:
 			if err := writeFrame(ctx, conn, out); err != nil {
@@ -132,4 +161,16 @@ func writeFrame(ctx context.Context, conn *websocket.Conn, out inport.MessageOut
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
 	return conn.Write(ctx, websocket.MessageText, data)
+}
+
+// writeNotice は、ログイン状態が無効になった知らせを、接続へ書き込む。呼び出した側は、続けて、接続を閉じ、登録を解除する。
+func writeNotice(ctx context.Context, conn *websocket.Conn) {
+	data, err := json.Marshal(noticeFrame{Type: "session_invalidated"})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	// 書き込みの失敗(端末が、接続を切った)は、端末に知らせる手段がないため、扱わない。
+	_ = conn.Write(ctx, websocket.MessageText, data)
 }

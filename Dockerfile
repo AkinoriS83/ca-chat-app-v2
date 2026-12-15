@@ -19,14 +19,14 @@ COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
 RUN CGO_ENABLED=0 go build -trimpath -o /out/server ./cmd/server \
- && mkdir /out/data
+ && mkdir /out/guidance
 
 # --- 実行用。実行ファイルと、配布物だけを置く。追加の実行環境は、要らない。
 FROM scratch AS runtime
 COPY --from=server-build /out/server /server
 COPY --from=client-build /app/dist /dist
-# 保管データの置き場所。管理者でない利用者が、書き込めるようにする。
-COPY --from=server-build --chown=65532:65532 /out/data /data
+# 案内の置き場所。管理者でない利用者が、書き込めるようにする(ADR-0014)。
+COPY --from=server-build --chown=65532:65532 /out/guidance /guidance
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/server"]

@@ -2,43 +2,55 @@
 
 本書は、今、コードが、どうなっているかを示します。1枚だけ持ち、実装と一致させ続けます([CLAUDE.md](../CLAUDE.md)「開発の流れ」)。
 
-- 本書が示すのは、ウォーキングスケルトンの完了時点(2026-12-12)の姿である。機能スライスの完了の処理で、実装に合わせて直す。
-- 振る舞いと受け入れ基準は、[仕様](specs/walking-skeleton.md)に、構造と技術要素の判断と、その理由は、ADR([一覧](adr/index.md))にある。本書では、繰り返さず、IDと、節の名前で参照する。
-- 起動、検査とテストの手順は、[README](../README.md)「手順」にある。
+- 本書が示すのは、登録とログインの完了時点(2026-12-15)の姿である。機能スライスの完了の処理で、実装に合わせて直す。
+- 振る舞いと受け入れ基準は、仕様([ウォーキングスケルトン](specs/walking-skeleton.md)の WS、[登録とログイン](specs/registration-login.md)の RL)に、構造と技術要素の判断と、その理由は、ADR([一覧](adr/index.md))にある。本書では、繰り返さず、IDと、節の名前で参照する。
+- 起動、検査とテストの手順は、[README](../README.md)「手順」に、取得する個人データの一覧は、[docs/personal-data.md](personal-data.md) にある。
 - 本書と、コードが食い違う場合は、コードが、今の姿である。食い違いを見つけた場合は、本書を直す。
 
 ## 実行時の構成
 
 - サーバーは、1つのプロセスである。クライアントの配布物、操作の要求(HTTP)、配信の接続(WebSocket)を、1つのポートで受け付ける([ADR-0005](adr/0005-communication.md)、[ADR-0009](adr/0009-dev-environment.md))。
-- メッセージと会話は、SQLite のファイルに保管する([ADR-0006](adr/0006-message-store.md))。接続中の端末(配信の宛先)は、プロセスのメモリに保持し、再起動で消える([ADR-0007](adr/0007-delivery-registry.md))。
-- 認証と、通信経路の暗号化は、ない。ローカルの開発環境の中だけで動かす(仕様 WS-D9)。
+- 利用者、申し込み、ログイン状態、会話、メッセージは、保管先に置く。通常の起動と、動作検証の保管先は、PostgreSQL であり、自動テストと、E2Eテストの保管先は、SQLite である([ADR-0011](adr/0011-runtime-store.md))。
+- 接続中のタブ(配信の宛先)と、頻度の上限を数える値は、プロセスのメモリに保持し、再起動で消える([ADR-0007](adr/0007-delivery-registry.md)、[ADR-0015](adr/0015-rate-limit.md))。
+- 認証は、連絡先と秘密の照合と、Cookie の資格による([ADR-0012](adr/0012-secret-hashing.md)、[ADR-0013](adr/0013-login-state.md))。連絡先への案内は、メールとしては送らず、ファイルに書き出す([ADR-0014](adr/0014-guidance-delivery.md))。
+- 定期的な処理(期限を過ぎたものを消す)を、サーバーのプロセスの中で、1分ごとに行う。
+- 通信経路の暗号化は、ない。ローカルの開発環境の中だけで動かす(WS-D9、SEC-2)。
 
 ## 配置
 
 ```
-compose.yaml                 アプリと、検査のための、コンテナの定義
+compose.yaml                 アプリ、PostgreSQL、検査と道具のための、コンテナの定義
 Dockerfile                   クライアントの依存物、クライアントのビルド、サーバーのビルド、実行用、E2Eテスト用の、各段
-Makefile                     検査とテストの、1つの手順(make check)と、確認の手段ごとのターゲット
+Makefile                     検査とテストの、1つの手順(make check)と、確認の手段ごとのターゲット。最新の案内を示すターゲット
+.env.sample                  環境ファイルの見本(PostgreSQL のパスワードのファイルの場所)
 scripts/
   check-external-refs.sh     配布物が、外部のオリジンを指していないことの確認(WS-28)
+  new-pg-password.sh         PostgreSQL のパスワードのファイルを作る
 .github/workflows/
   check.yml                  プルリクエストに対して、make check を実行する定義(GitHub Actions)
 server/                      サーバー(Go のモジュールの根)
   go.mod、go.sum
   .go-arch-lint.yml          構造の検査の設定
-  .golangci.yml              静的な検査の設定(標準ライブラリの制限を含む)
+  .golangci.yml              静的な検査の設定(import の制限を含む)
   cmd/server/                組み立て
   internal/domain/           ドメイン
   internal/usecase/          ユースケース
   internal/usecase/inport/   入力ポート
   internal/usecase/outport/  出力ポート
-  internal/adapter/httpapi/      アダプター(入力側): ハンドラー
-  internal/adapter/sqlitestore/  アダプター(出力側): 保管
-  internal/adapter/memdelivery/  アダプター(出力側): 配信の宛先の保持
-  internal/adapter/fixeduser/    アダプター(出力側): 固定ユーザー(仮実装、WS-T1)
+  internal/adapter/httpapi/        アダプター(入力側): ハンドラー
+  internal/adapter/interval/       アダプター(入力側): 定期的な処理の入口
+  internal/adapter/sqlitestore/    アダプター(出力側): 保管(SQLite)
+    sqlitedb/                      問い合わせを発行する口
+  internal/adapter/pgstore/        アダプター(出力側): 保管(PostgreSQL)
+    pgdb/                          問い合わせを発行する口
+  internal/adapter/argon2hasher/   アダプター(出力側): 秘密の変換と照合
+  internal/adapter/fileguidance/   アダプター(出力側): 案内を、ファイルに書き出す
+  internal/adapter/memratelimit/   アダプター(出力側): 上限を数える値の保持
+  internal/adapter/slogevents/     アダプター(出力側): 記録
+  internal/adapter/memdelivery/    アダプター(出力側): 配信の宛先の保持
 client/                      クライアント(Svelte、TypeScript、Vite)
   src/main.ts                起動。3つの責務を、つなぐ
-  src/ui/                    表示(App.svelte、MessageList.svelte、Composer.svelte)
+  src/ui/                    表示(App、LoginForm、RegistrationRequest、RegistrationForm、PartnerFinder、MessageList、Composer、texts.ts)
   src/chat/                  状態と手順(chat.ts、types.ts)
   src/api/                   通信(transport.ts)
 e2e/                         E2Eテスト(Playwright)
@@ -57,161 +69,241 @@ e2e/                         E2Eテスト(Playwright)
 | `internal/usecase/outport` | 出力ポート | `domain` | なし |
 | `internal/usecase` | ユースケース | `domain`、`inport`、`outport` | なし |
 | `internal/adapter/httpapi` | アダプター(入力側) | `inport` | `github.com/coder/websocket` |
-| `internal/adapter/sqlitestore` | アダプター(出力側) | `outport`、`domain` | `modernc.org/sqlite` |
-| `internal/adapter/memdelivery` | アダプター(出力側) | `outport`、`domain` | なし |
-| `internal/adapter/fixeduser` | アダプター(出力側) | `outport`、`domain` | なし |
-| `cmd/server` | 組み立て | `usecase`、`outport`、4つのアダプター | なし。テストのファイルだけが、`github.com/coder/websocket` を使う |
+| `internal/adapter/interval` | アダプター(入力側) | `inport` | なし |
+| `internal/adapter/sqlitestore`、`internal/adapter/pgstore` | アダプター(出力側) | `outport`、`domain`、自分の口 | なし |
+| `sqlitestore/sqlitedb` | アダプター(出力側)の一部 | なし | `modernc.org/sqlite` |
+| `pgstore/pgdb` | アダプター(出力側)の一部 | なし | `github.com/jackc/pgx/v5` |
+| `internal/adapter/argon2hasher` | アダプター(出力側) | `outport`、`domain` | `golang.org/x/crypto` |
+| `internal/adapter/fileguidance`、`memratelimit`、`slogevents`、`memdelivery` | アダプター(出力側) | `outport`、`domain` | なし |
+| `cmd/server` | 組み立て | `usecase`、`inport`、`outport`、9つのアダプター | なし。テストのファイルだけが、`github.com/coder/websocket` を使う |
 
 - 表は、テストのファイルを含む。テストのファイルも、同じ規則に従う([ADR-0008](adr/0008-check-and-test-tools.md)「テストの割り当て」)。
 - パッケージを加えるときは、`server/.go-arch-lint.yml` で、層を割り当てる。
+- 定期的な処理の入口(`interval`)は、端末からの要求ではなく、時間の経過で、入力ポートの口を呼ぶ。サーバーから見て、ブラウザも、定期的な処理を呼ぶスレッドも、要求を出してくる側であり、入力側のアダプターとして置く。[ADR-0003](adr/0003-layer-composition.md) の判断は、変えていない(開発者の判断、2026-12-14。[観察記録](observations.md) O-9)。
 
 ## 境界要素
 
-層の境界のインターフェイスと、境界を越えるためのデータ構造は、次の通りです。数は、[スライスの完了時の記録](completion-records.md)にあります。
+層の境界のインターフェイスと、境界を越えるためのデータ構造は、次の通りです。数は、[スライスの完了時の記録](completion-records.md)にあります。操作の引数と戻り値の形、約束の全体は、コード(`inport.go`、`outport.go`)のコメントにあります。
 
 ### 入力ポート(`internal/usecase/inport`)
 
-ハンドラーと、ユースケースの間の境界です。
+ハンドラー、定期的な処理の入口と、ユースケースの間の境界です。呼ぶ口は、どれも、メソッド `Execute` を1つ持ちます。
+
+| 呼ぶ口 | 入力 | 結果 | 内容 |
+|---|---|---|---|
+| `RequestRegistration` | `RequestRegistrationInput`(`Source`、`Contact`) | なし | 登録を申し込む(UC-01) |
+| `CheckRegistration` | `CheckRegistrationInput`(`Credential`) | なし | 確認のための資格が、有効かを確かめる |
+| `CompleteRegistration` | `CompleteRegistrationInput`(`Source`、`Credential`、`Handle`、`DisplayName`、`Secret`) | なし | 登録を完了する(UC-01) |
+| `Login` | `LoginInput`(`Source`、`Contact`、`Secret`、`PriorCredential`) | `LoginOutput`(`Credential`、`ExpiresAt`、`Session`) | ログインする(UC-02)。`PriorCredential` は、要求に付いていた資格である |
+| `Logout` | `LogoutInput`(`Caller`) | なし | ログアウトする(UC-03) |
+| `CurrentSession` | `CurrentSessionInput`(`Credential`) | `SessionOutput`、`loggedIn` | 現在のログイン状態を返す。ない、または、無効な場合は、拒否とせず、`loggedIn` を false にする |
+| `FindPartner` | `FindPartnerInput`(`Caller`、`Handle`) | `ProfileOutput` | 相手を特定する(UC-08) |
+| `SendMessage` | `SendMessageInput`(`Caller`、`PartnerID`、`SendID`、`Body`) | `MessageOutput` | メッセージを送る(UC-09) |
+| `ReadHistory` | `ReadHistoryInput`(`Caller`、`PartnerID`) | `[]MessageOutput` | 会話を開いて、履歴を読む(UC-11) |
+| `Subscribe` | `SubscribeInput`(`Caller`)、`DeliverySink` | 登録を解除する関数 | 口を、操作している利用者と、ログイン状態の、配信の宛先として登録する。解除の関数は、何度呼んでもよい |
+| `Sweep` | `SweepInput`(項目を持たない) | なし | 定期的な処理。期限を過ぎたものを消す |
 
 | 種類 | 名前 | 内容 |
 |---|---|---|
-| 呼ぶ口 | `ListUsers` | `Execute(ctx) ([]UserOutput, error)`。固定ユーザーの一覧を返す(仮実装) |
-| 呼ぶ口 | `SendMessage` | `Execute(ctx, SendMessageInput) (MessageOutput, error)`。メッセージを送る(UC-09) |
-| 呼ぶ口 | `ReadHistory` | `Execute(ctx, ReadHistoryInput) ([]MessageOutput, error)`。会話を開いて、履歴を読む(UC-11) |
-| 呼ぶ口 | `Subscribe` | `Execute(ctx, SubscribeInput, DeliverySink) (cancel func(), err error)`。口を、操作している利用者の、配信の宛先として登録する。戻り値の関数は、登録を解除する。何度呼んでもよい |
-| 端末へ届ける口 | `DeliverySink` | `Deliver(MessageOutput)`。ハンドラーが、配信の接続ごとに実装する。呼び出した側を、待たせない |
-| 入力 | `SendMessageInput` | `Identity`、`PartnerID`、`SendID`、`Body`(すべて、文字列) |
-| 入力 | `ReadHistoryInput` | `Identity`、`PartnerID` |
-| 入力 | `SubscribeInput` | `Identity` |
-| 結果 | `UserOutput` | `ID`、`DisplayName`(仮実装) |
+| 呼び出した側 | `Caller` | `Source`(送信元)、`Credential`(Cookie の資格)、`SessionMark`(タブが示した、見分ける値)。ハンドラーが、要求から取り出して、そのまま入れる。判定は、ユースケースが行う |
+| 結果 | `ProfileOutput` | `ID`、`Handle`、`DisplayName`。`ID` は、相手を指定する値でもある(RL-D6)。連絡先を、含まない(RL-28) |
+| 結果 | `SessionOutput` | `SessionMark`、`Me`(`ProfileOutput`) |
 | 結果 | `MessageOutput` | `PartnerID`、`Position`、`SenderID`、`Body`、`SentAt`、`SendID`。受け取る利用者から見た形である |
-| 拒否 | `RejectedError`、`Reason` | 拒否を表すエラーの型と、理由の値 |
+| 端末へ届ける口 | `DeliverySink` | `Deliver(MessageOutput)`、`Notify(Notice)`。ハンドラーが、配信の接続ごとに実装する。どちらも、呼び出した側を、待たせない |
+| 知らせ | `Notice` | 値は、`NoticeSessionInvalidated`(ログイン状態が、無効になった)だけである |
+| 拒否 | `RejectedError`、`Reason`、`Field` | 拒否を表すエラーの型、理由の値、正しくない項目(`FieldHandle`、`FieldDisplayName`、`FieldSecret`) |
 
-- `Identity` は、端末が示した、仮の身元である(WS-D7)。
-- `MessageOutput` は、送信の完了の応答、履歴、配信の、3つで使う。`PartnerID` は、受け取る利用者から見た、会話の相手である。`SendID` は、受け取る利用者が、送信者である場合にだけ入り、そのほかは、空である。送信者の表示名は、含まない。
-- ユースケースが返すエラーのうち、`RejectedError` でないものは、すべて、処理の失敗である。`RejectedError` の文面は、入力の内容を含まない(WS-33)。
-- 理由の値は、次の7つである。
+- `SweepInput` は、口のメソッドに、入力ポートの型を含める規則([ADR-0003](adr/0003-layer-composition.md))を満たすために置いている。
+- `LoginOutput` の `Credential` は、ハンドラーが、Cookie にだけ入れる(「レビューで確かめる事項」)。
+- `MessageOutput` は、送信の完了の応答、履歴、配信の、3つで使う。`SendID` は、受け取る利用者が、送信者である場合にだけ入る。送信者の表示名は、含まない。端末は、本人と、相手のプロフィールから引く。
+- ユースケースが返すエラーのうち、`RejectedError` でないものは、すべて、処理の失敗である。`RejectedError` の文面は、入力の内容を含まない(WS-33、RL-26)。
+- 理由の値は、次の13である。
 
 | 理由(`Reason`) | 当たる場合 | 基準 |
 |---|---|---|
-| `ReasonIdentity` | 仮の身元がない。固定ユーザーでない | WS-21 |
+| `ReasonSessionInvalid` | ログイン状態がない、無効である、見分ける値が合わない | RL-25、RL-38 |
 | `ReasonSendID` | 送信の識別子の形式が、正しくない | WS-D2 |
-| `ReasonPartnerIsSelf` | 自分自身を、相手に指定した | WS-07、WS-17 |
-| `ReasonPartnerNotFound` | 相手が、存在しない | WS-09、WS-17 |
-| `ReasonBodyInvalidChar` | 本文が、使えない文字を含む | WS-08 |
-| `ReasonBodyEmpty` | 本文が、空である | WS-08 |
-| `ReasonBodyTooLong` | 本文が、長さの上限を超える | WS-08 |
+| `ReasonPartnerIsSelf` | 自分自身を、相手に指定した。自分の識別名を指定した | WS-07、WS-17、RL-22 |
+| `ReasonPartnerNotFound` | 相手が、存在しない。一致する利用者が居ない。識別名の形式が、正しくない | WS-09、WS-17、RL-22、RL-24 |
+| `ReasonBodyInvalidChar`、`ReasonBodyEmpty`、`ReasonBodyTooLong` | 本文が、使えない文字を含む、空である、長さの上限を超える | WS-08 |
+| `ReasonContactInvalid` | 申し込みの連絡先が、正しくない | RL-05 |
+| `ReasonRegistrationInvalid` | 確認のための資格が、無効である(理由を、区別しない) | RL-08 |
+| `ReasonInputInvalid` | 識別名、表示名、秘密が、正しくない(`Fields` に、すべて挙げる) | RL-05 |
+| `ReasonHandleTaken` | 識別名が、使われている | RL-07 |
+| `ReasonLoginFailed` | 照合の失敗(理由を、区別しない) | RL-15 |
+| `ReasonRateLimited` | 上限を超えた。ログインの、連続した失敗を含む | RL-09、RL-16、RL-23 |
 
 ### 出力ポート(`internal/usecase/outport`)
 
-ユースケースと、出力側のアダプターの間の境界です。ドメインの型を、そのまま使い、データ構造は、置いていません。
+ユースケースと、出力側のアダプターの間の境界です。ドメインの型を、そのまま使います。
 
 | インターフェイス | 操作 | 約束 |
 |---|---|---|
-| `UserDirectory` | `Find(ctx, UserID) (User, found, err)` | 見つからない場合は、`found` が false になる |
-| | `List(ctx) ([]User, error)` | すべての利用者を返す(仮実装) |
-| `MessageStore` | `FindBySend(ctx, sender, SendID) (Message, found, err)` | 送信者と、送信の識別子が同じメッセージを、既に保管していれば、返す(WS-D2) |
-| | `Save(ctx, Draft) (Message, created, err)` | 会話がなければ成立させ、メッセージを保管する。1つのトランザクションで行う。`Position` は、会話ごとの、1から始まる連番とし、保管した順に、1ずつ増え、同時の保管でも、重複しない。同じ送信を、既に保管していた場合は、新たに保管せず、最初に保管したメッセージを返し、`created` は false になる |
-| | `Latest(ctx, Pair, limit) ([]Message, error)` | 最新のメッセージから遡って、`limit` 件までを、会話の順序(古いものが先)で返す。会話が成立していない場合は、空を返す |
-| `MessageSink` | `Deliver(Message)` | 出力ポートが定義する、端末へ届ける口。ユースケースが実装する。呼び出した側を、待たせない |
-| `DeliveryRegistry` | `Register(UserID, MessageSink) (unregister func())` | 口を、利用者に結び付けて、登録する。戻り値の関数は、登録を解除する。何度呼んでもよい |
-| | `Deliver(recipients []UserID, Message)` | 宛先の利用者に結び付いた、すべての口へ、メッセージを渡す。失敗を返さない |
+| `UserDirectory` | `Find`、`FindByHandle` | 利用者(プロフィール)を、IDと、識別名の完全一致で引く。連絡先と、秘密を、扱わない |
+| `AccountStore` | `FindByContact` | 連絡先が一致するアカウントを引く |
+| | `Register(application, account)` | 1つのトランザクションで、申し込みを消し(使用済み)、利用者を作る。申し込みがない場合と、連絡先が登録済みの場合は、`ErrApplicationNotFound` を、識別名が使われている場合は、申し込みを残して、`ErrHandleTaken` を返す。同じ申し込み、または、同じ識別名での、同時の呼び出しは、1つだけが成功する。途中で失敗した場合は、利用者を作らず、申し込みを残す(RL-07、RL-08、RL-31) |
+| `ApplicationStore` | `Replace`、`Find`、`DeleteExpired(at)` | `Replace` は、同じ連絡先の申し込みがあれば、置き換える(RL-04)。`Find` は、有効期限を、判定しない |
+| `SessionStore` | `Create`、`Find`、`Delete`、`DeleteExpired(at)` | `Find` は、有効期限を、判定しない。`Delete` は、消したものを返す。`DeleteExpired` は、消したものの、見分ける値を返す |
+| `MessageStore` | `FindBySend`、`Save`、`Latest` | ウォーキングスケルトンから、変えていない。`Save` は、会話がなければ成立させ、1つのトランザクションで保管する。`Position` は、会話ごとの、1から始まる連番とし、同時の保管でも、重複しない。同じ送信を、既に保管していた場合は、最初のメッセージを返し、`created` は false になる |
+| `SecretHasher` | `Acquire(ctx)` | 計算の枠(`HashSlot`)を、1つ得る。空きがなければ、空くか、`ctx` が終わるまで待つ |
+| `HashSlot` | `Hash`、`Verify`、`Spend`、`Release` | 変換と照合は、得た枠の操作である。`Spend` は、アカウントがない場合のために、1回の計算を行い、結果を捨てる。`Release` は、何度呼んでもよい |
+| `GuidanceSender` | `SendRegistration(to, credential, expiresAt)`、`SendAlreadyRegistered(to)` | 案内の種類ごとに、操作を1つ持つ。行き先は、アダプターが、資格から作る |
+| `RateLimiter` | `Take`、`Check`、`Add`、`Reset`、`Purge` | 数えるのは、`at` から遡って、`Window` の間に加えた時刻である。`Take` は、すべての単位が、上限に達していない場合にだけ、すべてに加える。1つの操作として行う([ADR-0015](adr/0015-rate-limit.md)「同時の要求」) |
+| `EventRecorder` | `Record(ctx, Event)` | 出来事を、発生時刻とともに記録する。失敗を返さない |
+| `MessageSink` | `Deliver(Message)`、`SessionInvalidated()` | 出力ポートが定義する、端末へ届ける口。ユースケースが実装する。呼び出した側を、待たせない |
+| `DeliveryRegistry` | `Register(UserID, SessionMark, MessageSink)`、`Deliver(recipients, Message)`、`Invalidate(sessions)` | 口を、利用者と、ログイン状態に結び付けて、登録する。`Invalidate` は、結び付いた、すべての口へ、無効になったことを届け、登録を解除する。失敗を返さない |
 
-- 保管した順の位置の規則は、`Save` の約束として、出力ポートが定める。約束は、コメントであり、コードとしては、強制されない。保管のアダプターのテストが、確かめる。
-- 端末へ届ける口は、2つの境界に、1つずつある(`inport.DeliverySink`、`outport.MessageSink`)。2つをつなぐ変換は、ユースケースの `viewerSink`(公開しない型)である([ADR-0007](adr/0007-delivery-registry.md))。
+- 出力ポートが持つ、ドメインの型でないものは、記録の出来事(`Event`、`EventKind`)と、登録の完了の結果を表すエラーの値(`ErrApplicationNotFound`、`ErrHandleTaken`)である(開発者の判断、2026-12-14。[観察記録](observations.md) O-10)。
+- `Event` は、種類、送信元、利用者のID、上限の名前、エラーを持つ。入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。種類は、ログインの成功、照合の失敗、ログアウト、登録の完了、ログイン状態がない・無効な操作の拒否、上限の超過、案内の送信の失敗の、7つである。
+- 約束は、コメントであり、コードとしては、強制されない。保管、上限のアダプターのテストが、確かめる。
+- 端末へ届ける口は、2つの境界に、1つずつある(`inport.DeliverySink`、`outport.MessageSink`)。2つをつなぐ変換は、ユースケースの `sessionSink`(公開しない型)である([ADR-0007](adr/0007-delivery-registry.md)、[ADR-0013](adr/0013-login-state.md))。
 
 ## ドメイン(`internal/domain`)
 
 | 型 | 内容 |
 |---|---|
-| `UserID` | 利用者のID。文字列。固定ユーザーの識別名を、そのまま使っている(仮実装) |
-| `User` | 利用者。`ID` と `DisplayName` を持つ |
-| `Pair` | 1on1会話の2人。順序を持たない。`NewPair(a, b)` は、2つのIDを、決まった順に並べ直すため、同じ2人からは、同じ値になる(WS-06、WS-D8)。同じIDの場合は、`ErrSelfPair` を返す(WS-07)。`Low()`、`High()`、`Other(u)` を持つ |
-| `SendID` | 送信の識別子。`NewSendID(raw)` が、形式を検証し、正しくない場合は、`ErrSendIDInvalid` を返す |
-| `Body` | 検証を通った本文。`NewBody(raw)` が、改行を揃えて、検証する(WS-D4)。`MaxBodyLength` は、4,000 である |
-| `Draft` | 保管する前のメッセージ。`Pair`、`Sender`、`Body`、`SendID` |
-| `Message` | 保管したメッセージ。`Draft` の項目と、保管した順の位置(`Position`)、送信の日時(`SentAt`) |
+| `UserID` | 利用者のID。登録の完了で作る、128ビットの乱数(16進の小文字、32文字)。識別名とは、別の値である。相手を指定する値(RL-D6)としても使う |
+| `User` | プロフィール。`ID`、`Handle`、`DisplayName`。連絡先と、秘密を、持たない |
+| `Account` | `User`、`Contact`、`SecretHash`。登録の完了と、ログインの照合だけが、扱う |
+| `Contact`、`Handle`、`DisplayName`、`Secret` | 検証を通った値。`NewContact` などが、RL-D3 の通りに、揃えて、検証する。エラーは、項目ごとに1つである。`Secret` は、文字列に直す操作を、`String` とせず、`Reveal` とする(ログに、誤って渡した場合に、中身が現れないため) |
+| `SecretHash` | 変換した秘密。中身を読むのは、秘密のアダプターだけである |
+| `Credential`、`CredentialDigest` | 資格(256ビットの乱数を、URL に使える Base64 で表した、43文字)と、変換した値(SHA-256、16進の64文字)。ログイン状態を示す資格と、確認のための資格は、同じ形である。保管の出力ポートは、変換した値だけを受け取る |
+| `Application` | 申し込み。`Contact`、`Digest`、`ExpiresAt` |
+| `SessionMark`、`Session` | ログイン状態を見分ける値(128ビットの乱数、16進の32文字)と、ログイン状態(`Mark`、`User`、`ExpiresAt`) |
+| `RateLimit`、`RateKey` | 上限(`Name`、`Max`、`Window`)と、数える単位(`Limit`、`Unit`)。値は、仕様「値」の6つである |
+| `Pair`、`SendID`、`Body`、`Draft`、`Message` | ウォーキングスケルトンから、変えていない。`Pair` は、1on1会話の2人であり、`NewPair` が、2つのIDを、決まった順に並べ直す(WS-06、WS-D8) |
 
-- **送信の識別子の形式**: UUID の文字列の形(16進の小文字と、ハイフンからなる、36文字)である。版と、変種の桁は、確かめない。大文字は、受け付けない。
-- **本文の検証の順序**: 改行を揃える、使えない文字(`ErrBodyInvalidChar`)、空(`ErrBodyEmpty`)、長さ(`ErrBodyTooLong`)の順である。複数の理由に当たる本文は、最初に当たった理由で拒否する。
-- **メッセージの見分け方**: 会話の2人と、位置の組で見分ける。メッセージに、これとは別のIDは、ない。
-- **保管からの再現**: `RestoreBody` と `RestoreSendID` は、検証を、やり直さずに、保管した値から、型を作る。規則を改めた後も、保管済みのメッセージを、読めるようにするためである。使うのは、保管のアダプターの、保管からの再現に限る(「レビューで確かめる事項」)。
+- **有効期限**: `ApplicationTTL` は24時間、`SessionTTL` は14日である。`ValidAt(t)` は、`t` が、期限より前の場合に、真を返す。期限の時刻ちょうどは、無効である(RL-08、RL-17)。
+- **表示名の検証**: 使えない文字の判定は、本文の検証と、同じ関数を使う。表示名では、改行とタブも、使えない。
+- **送信の識別子の形式**、**本文の検証の順序**、**メッセージの見分け方**は、ウォーキングスケルトンから、変えていない(`sendid.go`、`body.go` のコメント)。
+- **保管からの再現**: `RestoreContact`、`RestoreHandle`、`RestoreDisplayName`、`RestoreCredentialDigest`、`NewSecretHash`、`RestoreBody`、`RestoreSendID` は、検証を、やり直さずに、保管した値から、型を作る。使うのは、保管のアダプターの、保管からの再現に限る(「レビューで確かめる事項」)。
 - 送信の日時と、位置は、ドメインでは決めない。保管のアダプターが、保管の時点で決める(WS-D3)。
 
 ## ユースケース(`internal/usecase`)
 
 操作ごとに、型が1つあり、それぞれが、入力ポートの口を1つ実装し、使う出力ポートだけを受け取ります。
 
-| 型 | 実装する口 | 使う出力ポート | フロー |
-|---|---|---|---|
-| `ListUsers` | `inport.ListUsers` | `UserDirectory` | WS-T2、WS-T3(仮実装) |
-| `SendMessage` | `inport.SendMessage` | `UserDirectory`、`MessageStore`、`DeliveryRegistry` | UC-09 |
-| `ReadHistory` | `inport.ReadHistory` | `UserDirectory`、`MessageStore` | UC-11 |
-| `Subscribe` | `inport.Subscribe` | `UserDirectory`、`DeliveryRegistry` | UC-09 基本フロー 3、UC-11 A1 |
+| 型 | 使う出力ポート | フロー |
+|---|---|---|
+| `RequestRegistration` | `AccountStore`、`ApplicationStore`、`RateLimiter`、`GuidanceSender`、`EventRecorder` | UC-01 |
+| `CheckRegistration` | `ApplicationStore` | UC-01 |
+| `CompleteRegistration` | `ApplicationStore`、`AccountStore`、`RateLimiter`、`SecretHasher`、`EventRecorder` | UC-01 |
+| `Login` | `AccountStore`、`SessionStore`、`RateLimiter`、`SecretHasher`、`DeliveryRegistry`、`EventRecorder` | UC-02 |
+| `Logout` | `SessionStore`、`DeliveryRegistry`、`EventRecorder` | UC-03 |
+| `CurrentSession` | `SessionStore` | UC-02 |
+| `FindPartner` | `SessionStore`、`UserDirectory`、`RateLimiter`、`EventRecorder` | UC-08 |
+| `SendMessage` | `SessionStore`、`EventRecorder`、`UserDirectory`、`MessageStore`、`DeliveryRegistry` | UC-09 |
+| `ReadHistory` | `SessionStore`、`EventRecorder`、`UserDirectory`、`MessageStore` | UC-11 |
+| `Subscribe` | `SessionStore`、`EventRecorder`、`DeliveryRegistry` | UC-09 基本フロー 3、UC-11 A1 |
+| `Sweep` | `SessionStore`、`ApplicationStore`、`RateLimiter`、`DeliveryRegistry` | UC-01 E5、RL-10、RL-18 |
 
-操作に共通の手順は、公開しない関数(`common.go`)にあります。
+どの操作も、出力ポートが失敗を返した場合は、処理の失敗として返し、その先を行いません(RL-31)。
 
-- **`resolveActor`**(操作している利用者の決定、WS-D7): `Identity` を、利用者のIDとして、`UserDirectory.Find` で引く。空の場合と、見つからない場合は、`ReasonIdentity` で拒否する。引けなかった場合は、処理の失敗とする(WS-27)。仮実装である。
-- **`resolveConversation`**(会話の決定、WS-D8): 操作している利用者と、`PartnerID` から、`domain.NewPair` で、2人を決める。自分自身の場合は、`ReasonPartnerIsSelf` で拒否する。続けて、相手を引き、見つからない場合は、`ReasonPartnerNotFound` で拒否する。送信と、履歴の取得は、この同じ関数を通る(WS-17)。
+### 時刻の扱い
+
+- 時刻を使うユースケースは、現在の時刻を返す関数(`now func() time.Time`)を、組み立てから受け取る。操作の初めに、1度、時刻を取り、その操作の判定に使う。
+- 出力ポートの操作には、時刻を、引数で渡す(`DeleteExpired(at)`、`RateLimiter` の操作)。
+- アダプターは、判定に使う時刻を、取得しない。例外は、メッセージの送信の日時(保管のアダプターが、保管の時点で決める。WS-D3)と、案内のファイルの名前(並びのためのものであり、判定に使わない)である。
+- ハンドラーから保管までを通すテストは、組み立ての関数に、進められる関数を渡して、時間の経過に依る基準を確かめる。
+
+### 記録
+
+- 出来事(仕様「記録」)は、ユースケースが、`EventRecorder` へ渡す。ハンドラーが書く形にしないのは、照合の失敗の記録が、アカウントがある場合の、利用者のIDを含むためである(RL-D7)。ハンドラーが書くには、アカウントの有無を、ハンドラーに渡すことになり、応答に表さないこと(RL-15)が、ハンドラーの記述に依る。
+- このため、ログイン状態が要る操作と、上限を数える操作の入力は、送信元(`Source`)を含む。
+- 処理の失敗は、ハンドラーが、送信元とともに、ログに書く。
+
+### 定期的な処理
+
+- 「期限、期間から1時間のうちに消す」(RL-10)と、有効期限の到来の知らせ(RL-18)は、ビジネスルールであり、ユースケース(`Sweep`)に置く。組み立てには、処理を書けず([ADR-0003](adr/0003-layer-composition.md)「組み立て」)、保管のアダプターが、自分で消す形は、規則を、2つのアダプターに書くことになるためである。
+- 入口は、入力側のアダプター(`interval`)であり、1分ごとに、`Sweep` を呼ぶ。
+- `Sweep` は、`SessionStore.DeleteExpired`、`DeliveryRegistry.Invalidate`、`ApplicationStore.DeleteExpired`、`RateLimiter.Purge` の順に呼ぶ。1つが失敗しても、残りを行い、最初の失敗を返す。
+
+### 操作に共通の手順(`common.go`)
+
+- **`resolveSession`**(操作している利用者の決定。WS-D7、RL-25): 資格を変換して、ログイン状態を引く。資格が空の場合、引けない場合、有効期限を過ぎている場合、見分ける値が合わない場合は、拒否の出来事を記録して、`ReasonSessionInvalid` で拒否する。4つの場合を、区別しない。見分ける値が合わない場合に、ログイン状態を消さない(RL-38)。
+- **`resolveConversation`**(会話の決定。WS-D8): 操作している利用者と、`PartnerID` から、2人を決める。自分自身の場合は、`ReasonPartnerIsSelf` で、相手を引けない場合は、`ReasonPartnerNotFound` で拒否する。相手を指定する値でない値は、利用者を引けず、同じ理由になる(RL-24)。送信と、履歴の取得は、この同じ関数を通る(WS-17)。
+- **`findValidApplication`**: 確認のための資格から、有効な申し込みを引く。ない場合と、期限を過ぎている場合を、`ReasonRegistrationInvalid` で拒否する(RL-08)。
 - **`toMessageOutput`**: メッセージを、ある利用者から見た `MessageOutput` に変換する。その利用者が、会話の2人のどちらでもない場合は、変換しない(AC-6)。
+- **乱数の取得**: 資格、見分ける値、利用者のIDは、公開しない関数が、標準ライブラリの `crypto/rand` から作る。
 
-**`SendMessage`** は、次の順で行います(WS-D2)。
+### 操作ごとの順
 
-1. 操作している利用者を決める。
-2. 送信の識別子の形式を検証する。
-3. 同じ送信を、既に保管していれば(`FindBySend`)、そのメッセージを返して、終わる。相手と本文は、検証しない。配信も、行わない。
-4. 会話を決める。
-5. 本文を検証する。
-6. 保管する(`Save`)。失敗した場合は、処理の失敗として返し、配信を行わない(WS-27)。
-7. `created` が true の場合に、会話の2人を宛先として、配信する(`DeliveryRegistry.Deliver`)。送信者を含む(WS-D5)。ほかの利用者を、含めない(WS-31)。
-8. 送信者から見た `MessageOutput` を返す。
+判定の順序は、仕様「機能仕様」と、[ADR-0015](adr/0015-rate-limit.md) が定めています。手順の全体は、コード(`registration.go`、`session.go`、`find_partner.go`、`send_message.go`)の、番号を付けたコメントにあります。仕様とADRから、そのままでは読めない点は、次の通りです。
 
-**`ReadHistory`** は、操作している利用者と、会話を決め、`Latest` を、件数50(定数 `historyLimit`)で呼び、操作している利用者から見た形で返します。会話は、成立させません(WS-05)。
+- **`RequestRegistration`**: 連絡先の検証、`Take`(送信元ごと、宛先ごと)、登録済みかの確認の順である。登録済みの場合は、申し込みを保管せず、登録済みの案内を送る。案内は、申し込みの保管の後、結果を返す前に送る。送信の失敗は、記録して、結果には、表さない(RL-11)。
+- **`CompleteRegistration`**: 資格、`Take`、入力の検証、秘密の変換、`AccountStore.Register` の順である。登録の後に、連絡先が、既に登録されていた場合(同時の要求)は、資格が無効な場合と、同じ結果にする(開発者の判断、2026-12-14)。
+- **`Login`**: 形式が正しくない連絡先と、129文字以上の秘密は、枠を得ず、送信元ごとにだけ数える。そのほかは、枠を得る、`Check`(連絡先ごと、送信元ごと)、照合、の順である。失敗した場合は、`Add` の後に、枠を返す。成功した場合は、枠を返し、`Reset`(連絡先ごと)、前のログイン状態の `Delete` と `Invalidate`、新しいログイン状態の `Create` の順に行う。前のログイン状態を、先に消すのは、途中で失敗した場合に、ログイン状態が、減る側に倒すためである。
+- **`FindPartner`**: 操作している利用者の決定、`Take`、識別名の検証、の順である。形式が正しくない識別名と、自分の識別名も、数える。
+- **`SendMessage`**: 操作している利用者の決定の後は、WS-D2 の順(送信の識別子、同じ送信の判定、会話、本文、保管、配信)のままである。
+- **`Subscribe`**: 口を、`sessionSink` に包んで登録した後に、もう一度、ログイン状態を引き、なくなっていれば、登録を解除して、拒否する。決定と、登録の間に、無効にされた場合に、口が残らないようにするためである。
+- **`sessionSink`**: 登録した利用者と、有効期限を覚える。`Deliver` は、有効期限を過ぎていれば、メッセージを渡さず、知らせを渡す。会話の2人に、その利用者が含まれない場合は、渡さない(R-4)。知らせは、1度だけ渡す。
 
-**`ListUsers`** は、`UserDirectory.List` の結果を、`UserOutput` に詰め替えて返します。仮の身元を、求めません。相手の候補から、自分を除くのは、クライアントです。
-
-**`Subscribe`** は、操作している利用者を決め、ハンドラーの口を、`viewerSink` に包んで、`DeliveryRegistry.Register` で登録し、解除の関数を返します。`viewerSink` は、登録した利用者を覚えておき、届いたメッセージを、その利用者から見た形に変換して、ハンドラーの口へ渡します。会話の2人に、その利用者が含まれない場合は、渡しません(R-4)。
+有効期限の到来は、3つで検出します。操作のたびの判定(`resolveSession`)、届ける時点の判定(`sessionSink`)、定期的な処理(`Sweep`)です。メッセージが届かないタブへの知らせは、定期的な処理を待つため、最大で、1分遅れます(RL の仕様「後続に送る事項」)。
 
 ## アダプター
 
 ### ハンドラー(`internal/adapter/httpapi`)
 
-入力ポートの4つの口を、組み立てから受け取り(`Config`)、口を通して、ユースケースを呼びます。このパッケージには、呼ぶ口としてのインターフェイスを、定義していません。
+入力ポートの10の口を、組み立てから受け取り(`Config`)、口を通して、ユースケースを呼びます。このパッケージには、呼ぶ口としてのインターフェイスを、定義していません。
 
 **経路**
 
-| 要求 | 内容 | 仮の身元 | 呼ぶ入力ポート |
+| 要求 | 内容 | ログイン状態 | 呼ぶ入力ポート |
 |---|---|---|---|
-| `GET /api/users` | 固定ユーザーの一覧(仮実装) | 要らない | `ListUsers` |
-| `GET /api/partners/{partner}/messages` | 会話を開いて、履歴を取得する | 要る | `ReadHistory` |
-| `POST /api/partners/{partner}/messages` | メッセージを送る | 要る | `SendMessage` |
-| `GET /api/stream` | 配信の接続(WebSocket)を開く | 要る | `Subscribe` |
+| `POST /api/registrations` | 登録の申し込み | 求めない | `RequestRegistration` |
+| `POST /api/registrations/check` | 確認のための資格が、有効かを確かめる | 求めない | `CheckRegistration` |
+| `POST /api/registrations/complete` | 登録の完了 | 求めない | `CompleteRegistration` |
+| `GET /api/session` | 現在のログイン状態を返す | 求めない(見分ける値も、求めない) | `CurrentSession` |
+| `POST /api/session/login` | ログイン | 求めない | `Login` |
+| `POST /api/session/logout` | ログアウト | 求める | `Logout` |
+| `POST /api/partner-lookup` | 相手の特定 | 求める | `FindPartner` |
+| `GET /api/partners/{partner}/messages` | 会話を開いて、履歴を取得する | 求める | `ReadHistory` |
+| `POST /api/partners/{partner}/messages` | メッセージを送る | 求める | `SendMessage` |
+| `GET /api/stream?mark=…` | 配信の接続(WebSocket)を開く | 求める | `Subscribe` |
 | `/api/` で始まる、上のどれにも当たらない要求 | 404(`not_found`)で拒否する | — | — |
-| そのほか | クライアントの配布物を返す。`index.html` のないディレクトリを指す要求には、ファイルの一覧を返さず、404 を返す | 要らない | なし |
+| そのほか | クライアントの配布物を返す。ファイルの一覧は、返さない | 求めない | なし |
 
-- 会話は、経路の中の、相手のID(`{partner}`)で指定する(WS-D8)。
+- `{partner}` は、相手を指定する値(利用者のID)である(WS-D8、RL-D6)。
+- 資格を含む要求は、すべて、POST の本体で受ける。資格が、要求の場所に現れない(RL-26)。
+- 複数の利用者を返す経路と、識別名の完全一致のほかで、利用者を探せる経路は、ない(RL-24)。
 
-**仮の身元**(仮実装、WS-T2)
+**呼び出した側の取り出し**
 
-- 操作の要求は、ヘッダー `X-Provisional-User` に、配信の接続の要求は、問い合わせの引数 `user` に、選んだ固定ユーザーのIDを入れる。配信の接続で、引数を使うのは、ブラウザが、WebSocket の接続の要求に、ヘッダーを加えられないためである。
-- ハンドラーは、値を取り出して(`provisionalIdentity`、`streamIdentity`)、そのまま、入力の `Identity` に入れる。値が、固定ユーザーのものであるかは、ユースケースが確かめる。
-- Cookie は、使っていない。同じブラウザの、別の端末で、別の固定ユーザーを選べるようにするためである(WS-T2)。
+- 送信元は、接続の相手のアドレスから、ポートの番号を除いたものである。中継の前のアドレスを伝えるヘッダーは、使わない([ADR-0015](adr/0015-rate-limit.md)「送信元」)。
+- 資格は、Cookie `chat_session` から取り出す。
+- 見分ける値は、操作の要求では、ヘッダー `X-Session-Mark` から、配信の接続の要求では、問い合わせの引数 `mark` から取り出す。配信の接続で、引数を使うのは、ブラウザが、WebSocket の接続の要求に、ヘッダーを加えられないためである。見分ける値は、資格ではない。
+- ハンドラーは、値を取り出して、そのまま、`Caller` に入れる。判定は、行わない。
+
+**Cookie**([ADR-0013](adr/0013-login-state.md)「Cookie の属性」)
+
+- ログインの成功の応答で、資格と期限を入れる。`Path` は `/`、`HttpOnly`、`SameSite=Strict` を付け、`Domain` を付けない。`Secure` と、名前の接頭辞は、設置環境を扱うスライスで加える(SEC-2)。
+- ログアウトの成功の応答で、破棄させる。ログイン状態が無効な操作の拒否では、破棄させない。ブラウザの資格は、後の利用者のものでありうるためである(RL-38)。
 
 **データの形**(JSON)
 
 | 対象 | 形 |
 |---|---|
-| 送信の要求の本体 | `{"sendId": "…", "body": "…"}`。65,536 バイトまで、読む |
-| 利用者 | `{"id": "alice", "displayName": "アリス"}` |
-| メッセージ | `{"partnerId": "bob", "position": 12, "senderId": "alice", "body": "…", "sentAt": "2026-12-10T04:05:06.123Z", "sendId": "…"}`。`sendId` は、空の場合に、項目ごと省く |
-| 一覧の応答 | `{"users": [利用者, …]}` |
+| プロフィール | `{"id": "…", "handle": "alice_01", "displayName": "アリス"}` |
+| ログイン状態 | `{"mark": "…", "me": プロフィール}` |
+| メッセージ | `{"partnerId": "…", "position": 12, "senderId": "…", "body": "…", "sentAt": "2026-12-10T04:05:06.123Z", "sendId": "…"}`。`sendId` は、空の場合に、項目ごと省く |
+| 申し込みの要求 | `{"contact": "…"}` |
+| 資格の確認の要求 | `{"credential": "…"}` |
+| 登録の完了の要求 | `{"credential": "…", "handle": "…", "displayName": "…", "secret": "…"}` |
+| ログインの要求 | `{"contact": "…", "secret": "…"}` |
+| 相手の特定の要求 | `{"handle": "…"}` |
+| 送信の要求 | `{"sendId": "…", "body": "…"}` |
+| 申し込み、資格の確認、登録の完了、ログアウトの、成功の応答 | `{}` |
+| ログインと、現在のログイン状態の応答 | `{"session": ログイン状態}`。ない場合は、`{"session": null}` |
+| 相手の特定の応答 | `{"partner": プロフィール}` |
 | 履歴の応答 | `{"messages": [メッセージ, …]}`。会話の順序(古いものが先) |
 | 送信の完了の応答 | `{"message": メッセージ}` |
-| 配信(WebSocket の、文字のメッセージ1つ) | `{"type": "message", "message": メッセージ}`。種類は、`message` だけである |
-| 拒否と、処理の失敗の応答 | `{"error": "符号"}` |
+| 配信(WebSocket の、文字のメッセージ1つ) | `{"type": "message", "message": メッセージ}`、または、`{"type": "session_invalidated"}` |
+| 拒否と、処理の失敗の応答 | `{"error": "符号"}`。入力の検証の拒否では、`"fields": ["handle", "displayName", "secret"]` のうち、正しくない項目の名前を加える |
 
+- 要求の本体は、送信では、65,536 バイトまで、そのほかでは、8,192 バイトまで読む。項目がない場合と、文字列でない場合は、要求の形が正しくない。
+- 資格は、応答の本体に、含めない。
 - `sentAt` は、協定世界時の、RFC 3339 の形(ミリ秒まで)である。
-- 文字列として正しくない並びを、ハンドラーでは、調べない。標準ライブラリの JSON の変換が、U+FFFD に置き換え、ドメインの検証が、使えない文字を含むものとして、拒否する(WS-D4)。
+- 文字列として正しくない並びを、ハンドラーでは、調べない。JSON の変換が、U+FFFD に置き換え、ドメインの検証が、拒否する(WS-D4)。
 - 応答には、`Cache-Control: no-store` を付ける。
 
 **応答の種類**
@@ -219,113 +311,170 @@ e2e/                         E2Eテスト(Playwright)
 | 場合 | 状態コード | 符号 |
 |---|---|---|
 | 成功 | 200 | — |
-| 要求の形が正しくない(JSON として読めない、`sendId` か `body` が、文字列でない、`ReasonSendID`) | 400 | `invalid_request` |
-| `ReasonIdentity` | 401 | `identity_invalid` |
+| 要求の形が正しくない、`ReasonSendID` | 400 | `invalid_request` |
+| `ReasonSessionInvalid` | 401 | `session_invalid` |
+| `ReasonLoginFailed` | 401 | `login_failed` |
 | 送信元の確認で拒否した(Host、別のオリジン) | 403 | `forbidden` |
 | `ReasonPartnerNotFound` | 404 | `partner_not_found` |
 | `/api/` の下の、経路に当たらない要求 | 404 | `not_found` |
+| `ReasonHandleTaken` | 409 | `handle_taken` |
 | 要求の本体が、大きすぎる | 413 | `request_too_large` |
 | `ReasonPartnerIsSelf` | 422 | `partner_is_self` |
 | `ReasonBodyInvalidChar`、`ReasonBodyEmpty`、`ReasonBodyTooLong` | 422 | `body_invalid_char`、`body_empty`、`body_too_long` |
+| `ReasonContactInvalid`、`ReasonRegistrationInvalid`、`ReasonInputInvalid` | 422 | `contact_invalid`、`registration_invalid`、`input_invalid` |
+| `ReasonRateLimited` | 429 | `rate_limited` |
 | 処理の失敗(拒否でないエラー、処理の途中の異常、知らない理由) | 500 | `internal` |
 | サーバーを停止している間の、配信の接続の要求 | 503 | `internal` |
 
-- 応答の本体は、符号だけである(WS-26)。理由から、状態コードと符号への対応は、1つの関数(`rejection`)にある。
+- 理由から、状態コードと符号への対応は、1つの関数(`rejection`)にある。応答の本体は、符号(と、正しくない項目の名前)だけである(WS-26)。
 - 別のオリジンからの利用を許可する応答(CORS の許可)は、どの応答にも、付けない。
 - 処理の途中の異常(パニック)は、要求ごとに受け止め、500 を返す。サーバーは、止めない(WS-27)。
 
-**送信元の確認**(WS-25、[ADR-0005](adr/0005-communication.md))
+**送信元の確認**(WS-25、RL-30、[ADR-0005](adr/0005-communication.md))
 
-すべての要求を、次の順で確かめます。
+すべての要求を、次の順で確かめます。状態を変える操作は、POST でだけ受け付けます。
 
-1. Host: 要求が宛てた名前(ポートの番号を除き、小文字に揃えたもの)が、受け付ける名前の、どれとも一致しない場合は、拒否する。
+1. Host: 要求が宛てた名前が、受け付ける名前の、どれとも一致しない場合は、拒否する。
 2. 別のオリジン: 標準ライブラリの `CrossOriginProtection` を、すべての経路に掛ける。
-3. 配信の接続: WebSocket のライブラリが、既定の動作で、別のオリジンからの要求を拒否する。オリジンを許す指定は、加えていない。
+3. 配信の接続: WebSocket のライブラリが、既定の動作で、別のオリジンからの要求を拒否する。
 
 **配信の接続**(`stream.go`)
 
 1. 端末へ届ける口(`streamSink`。`inport.DeliverySink` の実装)を作る。口は、大きさ64の待ち行列を持つ。
-2. `Subscribe` を呼ぶ。拒否された場合は、接続を受け付けずに、応答する(WS-21)。
-3. 接続を受け付ける。
-4. 接続が閉じたことを知るために、読み取りを、ライブラリに任せる。端末からサーバーへの向きに、データは、送らない。
-5. 待ち行列から取り出して、接続へ書き込む。1件の書き込みは、10秒までとする。
+2. `Subscribe` を呼ぶ。拒否された場合は、接続を受け付けずに、応答する(RL-25)。この場合、タブは、ログインの画面に替わらず、次の操作の拒否で替わる(RL の仕様「後続に送る事項」)。
+3. 接続を受け付け、読み取りを、ライブラリに任せる。端末からサーバーへの向きに、データは、送らない。
+4. 待ち行列から取り出して、接続へ書き込む。1件の書き込みは、10秒までとする。
+5. 知らせを受けると、待ち行列に残るメッセージを書かずに、知らせを書き込み、接続を閉じる(RL-18)。
 6. 終わるときに、解除の関数を呼び、接続を閉じる。
 
-- 口の `Deliver` は、待ち行列に入れ、待たない。待ち行列が、いっぱいの場合は、その端末への配信を、やめて、接続を閉じる。届かなかったメッセージは、会話を開き直すと、履歴として読める(WS-D6)。
+- 口の `Deliver` は、待ち行列に入れ、待たない。待ち行列が、いっぱいの場合は、そのタブへの配信を、やめて、接続を閉じる(WS-D6)。知らせの後に届いたメッセージは、渡さない。
 - サーバーを停止するときは、開いている配信の接続を閉じる(`Handler.Close`)。
 
 **ログ**
 
-標準ライブラリ(`log/slog`)で、標準出力に書きます。書くのは、ハンドラーと、組み立てです。書く出来事は、起動と停止、処理の失敗(エラーの文面と、経路の名前)、処理の途中の異常(異常の値の型だけ)です。メッセージの本文は、書きません(WS-33)。
+標準ライブラリ(`log/slog`)で、標準出力に書きます。ハンドラーと、組み立て、定期的な処理の入口が、起動と停止、処理の失敗(エラーの文面、操作の名前、送信元)、処理の途中の異常(異常の値の型だけ)を書きます。出来事の記録は、記録のアダプターが、同じ出力に書きます。項目は、[docs/personal-data.md](personal-data.md)「ログに記録する項目」にあります。
 
-### 保管(`internal/adapter/sqlitestore`)
+### 定期的な処理の入口(`internal/adapter/interval`)
 
-`outport.MessageStore` を実装します。SQL と、SQLite に固有の記述は、このパッケージの中だけにあります。値は、すべて、プレースホルダーで渡します(WS-24)。
+`inport.Sweep` を、1分ごと(`Period`)に呼びます。失敗は、処理の失敗として、ログに書き、次の回も呼びます。停止の合図で、終わります。判定を、持ちません。
+
+### 保管(`internal/adapter/sqlitestore`、`internal/adapter/pgstore`)
+
+2つのアダプターが、同じ5つの出力ポートを、同じ約束で実装します。コードとテストを、共通にしません([ADR-0011](adr/0011-runtime-store.md)、[観察記録](observations.md) O-8)。
+
+- 出力ポートごとに、実装する型を、1つ置く(`Users`、`Accounts`、`Applications`、`Sessions`、`Messages`)。`Store` は、開いた保管先を表し、出力ポートを、実装しない。組み立ては、`store.Users()` などで、型を受け取る(「レビューで確かめる事項」)。
+- SQL と、保管先に固有の記述は、それぞれのパッケージの中だけにある。文は、定数として書き、値は、すべて、プレースホルダーで渡す(WS-24、RL-29)。
+
+表の定義は、次の通りです(PostgreSQL のもの)。SQLite では、`BIGINT` が `INTEGER` に、`conversations.id` が `INTEGER PRIMARY KEY` になります。表は、起動時に、なければ作ります。あらかじめ入れる行は、ありません(RL-32)。移行の道具は、ありません。
 
 ```sql
+CREATE TABLE IF NOT EXISTS users (
+  id           TEXT PRIMARY KEY,
+  contact      TEXT NOT NULL UNIQUE,
+  handle       TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  secret_hash  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS applications (
+  contact           TEXT PRIMARY KEY,
+  credential_digest TEXT NOT NULL UNIQUE,
+  expires_at_ms     BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  credential_digest TEXT PRIMARY KEY,
+  mark              TEXT NOT NULL UNIQUE,
+  user_id           TEXT NOT NULL REFERENCES users (id),
+  expires_at_ms     BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS conversations (
-  id        INTEGER PRIMARY KEY,
+  id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_low  TEXT NOT NULL,
   user_high TEXT NOT NULL,
   UNIQUE (user_low, user_high)
 );
 
 CREATE TABLE IF NOT EXISTS messages (
-  conversation_id INTEGER NOT NULL REFERENCES conversations (id),
-  position        INTEGER NOT NULL,
+  conversation_id BIGINT NOT NULL REFERENCES conversations (id),
+  position        BIGINT NOT NULL,
   sender_id       TEXT NOT NULL,
   send_id         TEXT NOT NULL,
   body            TEXT NOT NULL,
-  sent_at_ms      INTEGER NOT NULL,
+  sent_at_ms      BIGINT NOT NULL,
   PRIMARY KEY (conversation_id, position),
   UNIQUE (sender_id, send_id)
 );
 ```
 
-- `user_low`、`user_high` は、`Pair` が並べ直した順の、2人のIDである。2人の組の制約が、同じ2人の間の会話を、1つにする(WS-06)。`id` は、このパッケージの外に出さない。
-- `messages` の主キー(会話と、位置)が、会話の順序を定め、最新から、件数を限って取得するための索引になる(WS-15)。
-- 送信者と、送信の識別子の組の制約が、同じ送信を、1つにする(WS-11)。
-- `sent_at_ms` は、協定世界時の、1970-01-01 00:00:00 からの経過を、ミリ秒の整数で持つ(WS-D3、R-7)。
-- 利用者の表は、ない。表は、起動時に、なければ作る。移行の道具は、ない([ADR-0006](adr/0006-message-store.md))。
+- `users` の、連絡先と、識別名の制約が、重複を防ぐ(RL-07、RL-08)。値は、揃えた形で入る(RL-06)。
+- `applications` の主キー(連絡先)が、同じ連絡先の、有効な申し込みを、1つにする(RL-04)。完了した申し込みは、行を消す(RL-10)。
+- 資格の列には、変換した値だけが入る(RL-26)。
+- 無効にしたログイン状態(ログアウト、後のログイン)は、その場で、行を消す。「無効にしたかどうか」は、行の有無で表す。有効期限を過ぎた行は、定期的な処理が消す。
+- `user_low`、`user_high` は、`Pair` が並べ直した順の、2人のIDである。2人の組の制約が、同じ2人の間の会話を、1つにする(WS-06)。
+- `messages` の主キーが、会話の順序を定める(WS-15)。送信者と、送信の識別子の組の制約が、同じ送信を、1つにする(WS-11)。
+- 時刻(`sent_at_ms`、`expires_at_ms`)は、協定世界時の、1970-01-01 00:00:00 からの経過を、ミリ秒の整数で持つ(WS-D3、R-7)。
 
-接続の指定は、次の通りです。
+**問い合わせを発行する口**(`sqlitedb`、`pgdb`。[ADR-0011](adr/0011-runtime-store.md))
 
-| 保管の場所 | 接続の指定 |
+- 保管に関わる標準ライブラリ(`database/sql`)と、ドライバを `import` できるのは、口だけである。
+- 口が見せる操作は、開く、閉じる、実行(`Exec`)、1行の取得(`QueryRow`)、複数行の取得(`Query`)、トランザクション(`InTx`)である。
+- 文を受け取る引数は、口の、公開しない、文字列の型である。口の外から渡せる文は、文字列の定数に限られる。
+
+**同時の書き込み**
+
+| 操作 | SQLite | PostgreSQL |
+|---|---|---|
+| `Save` の位置 | トランザクションを、書き込みとして始め、書き込みを、1つずつ行う | 会話を入れた後に、会話の行を、ロックして引き、その後で、次の位置を決める |
+| `Register` | 申し込みを消し(消えた行がなければ、`ErrApplicationNotFound`)、利用者を、制約に当たれば、何もしない書き方で入れる。入らなかった場合は、取り消して、連絡先が登録済みなら `ErrApplicationNotFound`、そうでなければ `ErrHandleTaken` を返す | 同じ手順。同じ申し込みの完了は、申し込みの行を消す時点で、先のトランザクションの終わりを待つ |
+| `Replace` | 連絡先の制約に当たれば、資格と期限を書き換える、1つの文 | 同じ |
+| ログイン状態の `Delete` | 消した行を返す、1つの文 | 同じ |
+
+- 重複は、どちらの保管先でも、入った行の数で見分け、エラーの中身は、見ない。保管のアダプターは、ドライバを `import` しない。
+
+**接続の指定**
+
+| 保管先 | 指定 |
 |---|---|
-| ファイルの場所 | `_busy_timeout=5000&_foreign_keys=1&_txlock=immediate`(書き込みを待つ時間は、5秒。外部キーを強制する。トランザクションは、書き込みとして始める)。接続の数は、制限しない |
-| `:memory:` | 上と同じ指定に加えて、接続を、1つにし、閉じさせない。自動テストと、E2Eテストだけが使う |
+| SQLite のファイル | `_busy_timeout=5000&_foreign_keys=1&_txlock=immediate`。接続の数は、制限しない。場所に、「?」を含めることは、できない |
+| SQLite の `:memory:` | 上と同じ指定に加えて、接続を、1つにし、閉じさせない。自動テストと、E2Eテストだけが使う |
+| PostgreSQL | 接続の指定(パスワードを含まない)、ファイルから読んだパスワード、ロックを待つ時間(5秒)を、接続の設定に入れる。経路の暗号化は、指定しない(設置環境を扱うスライスで定める) |
 
-- 書き込みを待つ時間(5秒)は、端末が、送信の完了を待つ時間(10秒)より短い。待ちが尽きた場合に、処理の失敗の応答が、端末の待ちより先に届く。
-- 保管の場所に、「?」を含めることは、できない。
-- 読み取りは、行を読み終えて、閉じてから、次の問い合わせを行う(接続が1つのときに、止まるため)。
+- 待つ時間(5秒)は、端末が、操作の完了を待つ時間(10秒)より短い。待ちが尽きた場合に、処理の失敗の応答が、端末の待ちより先に届く。
 
-`Save` は、1つのトランザクションで、会話を入れ(あれば、何もしない)、その会話の、最も大きい位置に1を足して、次の位置を決め、現在の時刻を、ミリ秒に丸めて、送信の日時とし、メッセージを入れます。同じ送信の制約に当たって、入らなかった場合は、トランザクションを取り消し、最初に保管したメッセージを引いて、`created` を false として返します。途中で失敗した場合は、取り消し、会話だけが残ることは、ありません(WS-27)。
+### そのほかの、出力側のアダプター
 
-### 配信の宛先の保持(`internal/adapter/memdelivery`)
+| パッケージ | 実装する出力ポート | 内容 |
+|---|---|---|
+| `argon2hasher` | `SecretHasher`、`HashSlot` | Argon2id。メモリ 19 MiB、繰り返し 2回、並列 1、ソルト 16バイト、変換した値 32バイト。保管する形は、`$argon2id$v=19$m=19456,t=2,p=1$<ソルト>$<値>` である。同時に行う計算の数は、4である([ADR-0012](adr/0012-secret-hashing.md))。`Verify` は、保管した文字列から、計算の量と、ソルトを読む |
+| `fileguidance` | `GuidanceSender` | 1通を、1つのファイルに書く。行き先は、`<アプリの場所>/#register=<資格>` である。資格を、場所の断片に置くため、ブラウザは、サーバーへの要求に、資格を含めない。ファイルの名前は、書いた時刻と、乱数から作り、宛先を含めない。外部へ、何も送らない(RL-34) |
+| `memratelimit` | `RateLimiter` | 単位ごとに、加えた時刻を、メモリに持ち、1つのロックで守る。時刻は、引数で受け取る |
+| `slogevents` | `EventRecorder` | 処理の失敗のログと同じ出力に、1行に1つ、書く。項目は、`event`、`source`、`user_id`、`limit`、`error` であり、ない項目は、書かない |
+| `memdelivery` | `DeliveryRegistry` | 登録された口を、利用者と、ログイン状態の、両方で引けるように持つ。ロックを持ったまま、口を呼ばない。`Invalidate` は、解除を、先に行う。通信方式を知らない |
 
-`outport.DeliveryRegistry` を実装します。利用者のIDごとに、登録された口の集まりを、プロセスのメモリに持ち、読み取りと書き込みを分けるロックで守ります。`Deliver` は、ロックの中で、宛先の口を集め、ロックを放してから、口を呼びます。通信方式を知らず、メッセージを、通信の形に直しません。状態は、1つのサーバーの中だけにあり、複数サーバー構成では、このパッケージを差し替えます(WS-32)。
-
-### 固定ユーザー(`internal/adapter/fixeduser`)
-
-`outport.UserDirectory` を実装します。パッケージの全体が、仮実装です(WS-T1)。3人の固定ユーザー(仕様「仮実装」)を、コードの中に持ち、保管先には、置きません。`List` は、alice、bob、carol の順で返します。
+- `memratelimit` と `memdelivery` の状態は、1つのサーバーの中だけにある。複数サーバー構成では、これらのパッケージを差し替える(WS-32、RL-36)。
 
 ## 組み立てと、起動時の指定(`cmd/server`)
 
-- 部品を生成してつなぐ処理は、1つの関数(`build`)にある。起動時の指定を受け取り、要求を受け付ける口と、後始末の関数を返す。ハンドラーから保管までを通す自動テストが、この関数を呼ぶ。
-- 生成の順は、固定ユーザーのアダプター、保管のアダプター、配信のアダプター、ユースケース(4つ)、ハンドラーである。
-- 出力側のアダプターは、出力ポートのインターフェイスの型の変数で受けてから、ユースケースに渡す。ユースケースは、入力ポートの口として、ハンドラーに渡す([ADR-0003](adr/0003-layer-composition.md)「組み立て」)。入力ポートの口を実装する型は、組み立てに、ない。
-- 終了の合図(SIGINT、SIGTERM)を受けると、新しい要求の受け付けをやめ、配信の接続を閉じ、保管先を閉じて、終わる。待つ時間は、10秒までである。
-
-起動時の指定は、命令の引数で受け取ります。環境ごとの値を置くファイルは、ありません(SEC-6)。
+- 部品を生成してつなぐ処理は、1つの関数(`build`)にある。起動時の指定を受け取り、要求を受け付ける口、定期的な処理の口、後始末の関数を返す。`main` が、定期的な処理の入口を起動する。ハンドラーから保管までを通す自動テストは、`build` を呼び、定期的な処理の口を、直接呼ぶ。
+- 保管のアダプターは、指定に応じて、どちらか一方だけを生成し、5つの出力ポートの型で受ける。
+- 出力側のアダプターは、出力ポートのインターフェイスの型の変数で受けてから、ユースケースに渡す。ユースケースは、入力ポートの口として、入力側のアダプターに渡す([ADR-0003](adr/0003-layer-composition.md)「組み立て」)。
+- 現在の時刻を返す関数は、引数では、受け取らない。`main` が、標準ライブラリの関数を入れる(「時刻の扱い」)。
+- 終了の合図(SIGINT、SIGTERM)を受けると、新しい要求の受け付けと、定期的な処理をやめ、配信の接続を閉じ、保管先を閉じて、終わる。待つ時間は、10秒までである。
 
 | 引数 | 内容 | 既定 |
 |---|---|---|
 | `-addr` | 待ち受けるアドレスと、ポートの番号 | `127.0.0.1:8080` |
-| `-db` | 保管の場所。ファイルの場所、または、`:memory:` | なし(必ず指定する) |
+| `-db` | SQLite の保管の場所。ファイルの場所、または、`:memory:`。`-pg-url` と、どちらか一方だけを指定する | なし |
+| `-pg-url` | PostgreSQL の接続の指定。パスワードを、含めない | なし |
+| `-pg-password-file` | PostgreSQL のパスワードを置いたファイルの場所。`-pg-url` とともに、必ず指定する | なし |
+| `-guidance-dir` | 案内を書き出す場所 | なし(必ず指定する) |
+| `-public-url` | 案内の行き先に含める、アプリの場所 | なし(必ず指定する) |
 | `-static` | クライアントの配布物の置き場所 | なし(必ず指定する) |
-| `-allowed-hosts` | 受け付ける名前(Host)。コンマで区切る。ポートの番号は、含めない | `localhost,127.0.0.1` |
+| `-allowed-hosts` | 受け付ける名前(Host)。コンマで区切る | `localhost,127.0.0.1` |
 
-コンテナの中では、`-addr 0.0.0.0:8080 -db /data/chat.db -static /dist` で起動し、公開する範囲は、`compose.yaml` のポートの指定(`127.0.0.1:8080:8080`)で絞ります(WS-D9)。`/data` は、Docker が管理するボリュームです(WS-13)。
+指定の誤りは、理由を示して、起動を失敗させます。コンテナの構成(サービス、ボリューム、パスワードのファイル、公開する範囲)は、`compose.yaml` のコメントと、README「手順」にあります。
 
 ## クライアント(`client/`)
 
@@ -333,67 +482,60 @@ CREATE TABLE IF NOT EXISTS messages (
 
 | 責務 | 置き場所 | 内容 |
 |---|---|---|
-| 表示 | `src/ui/` | 画面の部品(Svelte)。本文と表示名は、文字として示す機能だけで示す(WS-23) |
-| 状態と手順 | `src/chat/` | 1つの端末の状態(`ChatState`)と、操作ごとの手順(`Chat`)。Svelte と、ブラウザの通信の機能に依らない TypeScript である。通信に求める操作を、インターフェイス(`Transport`)として定義する |
+| 表示 | `src/ui/` | 画面の部品(Svelte)と、文言(`texts.ts`)。本文と表示名は、文字として示す機能だけで示す(WS-23、RL-29) |
+| 状態と手順 | `src/chat/` | 1つのタブの状態(`ChatState`)と、操作ごとの手順(`Chat`)。Svelte と、ブラウザの通信の機能に依らない TypeScript である。通信に求める操作を、インターフェイス(`Transport`)として定義する |
 | 通信 | `src/api/` | `Transport` の実装。操作の要求(`fetch`)と、配信の受信(`WebSocket`)。同じオリジンの、相対の経路へ送る |
-| 起動 | `src/main.ts` | 3つをつなぐ。送信の識別子を作る関数(`crypto.randomUUID`)を、`Chat` に渡す |
+| 起動 | `src/main.ts` | 3つをつなぐ。場所の断片を読んで、`Chat` に渡す |
 
-- 依存の向きは、`ui` → `chat`、`api` → `chat`(型だけ)、`main.ts` → すべて、である。`chat` は、`ui` と `api` を `import` しない。この向きは、機械的に検査されない(「レビューで確かめる事項」)。
-- **応答の読み方**(`api`): 状態コードが 200 の場合は `ok`、400 番台の場合は `rejected`(符号を、理由とする)、500 番台の場合と、応答の本体を読めなかった場合は `failed`、応答を得られなかった場合(通信の失敗、取り消し)は `unreachable` とする。
-- **完了を待っている送信**: `ChatState.outgoing` に持ち、会話の順序(`messages`)には、含めない(WS-D3)。画面は、`messages` の後に、`outgoing` を示す。
-- **メッセージを合わせる**(完了の応答、履歴、配信に、共通の手順): 開いている会話の相手と違う `partnerId` のメッセージは、捨てる(WS-D5)。同じ `position` のメッセージが、既にあれば、加えない。なければ、`position` の昇順の位置に加える。同じ `sendId` の `outgoing` があれば、取り除く。完了の応答と、同じメッセージの配信は、どちらが先に届いても、1つのメッセージになる(WS-11、WS-12)。
-- **待つ時間**: 送信と、履歴の取得は、10秒(`WAIT_MS`)を待つ。送信は、10秒で、送信できなかったことを示し、要求は、取り消さない。後から届いた完了は、完了として扱う。履歴の取得は、10秒で、要求を取り消す。
-- **「接続が切れていると、端末が分かっている」の判定**: 操作の要求ごとに、応答を得られずに終わった場合(`unreachable`)を、これに当てる。配信の接続の状態は、使わない。配信の接続が切れた場合は、何もしない(WS-D6)。
-- **端末の検証**: 端末が持つ、検証の写しは、長さの上限(`MAX_BODY_LENGTH`)だけである。空と、使えない文字は、サーバーの拒否で示す。
-- **利用者の選び直し**: 開いている配信の接続を閉じ、会話についての状態を、すべて消してから、新しい利用者で、接続を開く。利用者、または、相手を替えた後に届いた、替える前の要求の結果は、捨てる(WS-31)。
-- 送信できなかったメッセージと、拒否されたメッセージの表示は、送信者が消せる。仕様には、ない操作である(開発者の判断、2026-12-10)。
-- 文言は、日本語だけであり、差し替える仕組みは、ない。
+- 依存の向きは、`ui` → `chat`、`api` → `chat`(型だけ)、`main.ts` → すべて、である。この向きは、機械的に検査されない(「レビューで確かめる事項」)。
+- **画面**: 1つのページの中で、状態に応じて、起動中、ログイン、登録の申し込み、登録の入力、チャットを切り替える。道筋を扱うライブラリは、ない。
+- **起動**: 場所の断片が、`#register=` で始まる場合は、資格を確かめ、有効なら、登録の入力を、無効なら、無効であることを示す。そのほかの場合は、現在のログイン状態を取得し、あればチャットを、なければログインの画面を示す。断片を読むのは、起動のときだけである。アプリを開いているタブで、行き先を開いても、画面は、替わらない(開発者の判断、2026-12-15。動作検証で、支障はなかった)。
+- **見分ける値**: 通信が、ログインと、現在のログイン状態の応答から受け取って、ページの中にだけ持ち、以後の要求と、配信の接続に付ける。付ける箇所は、要求を送る関数の、1箇所である。状態と手順は、この値を扱わない。資格(Cookie)は、ブラウザが付け、プログラムは、読めない。
+- **応答の読み方**(`api`): 状態コードが 200 の場合は `ok`、400 番台の場合は `rejected`(符号を、理由とする)、500 番台の場合と、応答の本体を読めなかった場合は `failed`、応答を得られなかった場合は `unreachable` とする。
+- **画面の操作**(ログイン、ログアウト、登録の申し込みと完了、相手の特定): 10秒(`WAIT_MS`)を待ち、応答がない場合は、要求を取り消す。完了しなかった理由は、状態の1つの項目(`formError`)に持つ。後の操作を始めた後と、画面を替えた後に届いた結果は、捨てる。
+- **相手の特定の成功**: 結果のプロフィールを、相手として、会話を開く。送信者の表示名は、本人と、相手のプロフィールから引く。
+- **ログイン状態を失ったとき**(RL-18、RL-38): 操作が、`session_invalid` で拒否された場合と、配信の知らせを受けた場合に、配信の接続を閉じ、見分ける値と、会話についての状態を、すべて消して、ログインの画面に替える。この後に届いた、前の要求の結果は、捨てる。
+- **メッセージを合わせる**、**完了を待っている送信**、**送信と履歴の取得の待つ時間**、**「接続が切れていると、端末が分かっている」の判定**は、ウォーキングスケルトンから、変えていない(`chat.ts` のコメント。WS-D3、WS-D5、WS-D6、WS-11、WS-12)。配信の接続が切れた場合は、何もしない。
+- **端末の検証**: 端末が持つ、検証の写しは、本文の長さの上限だけである。そのほかは、サーバーの拒否で示す。
+- 画面では、連絡先を「メールアドレス」、秘密を「パスワード」と示す。文言は、日本語だけであり、差し替える仕組みは、ない。
 
 ## 仮実装の箇所
 
-仮実装(WS-T1〜WS-T3)は、次の箇所にあります(WS-22)。フェーズ1で、正式実装に置き換えます。
-
-| 仮実装 | 箇所 | フェーズ1での置き換え |
-|---|---|---|
-| WS-T1 固定ユーザー | `server/internal/adapter/fixeduser`(パッケージの全体)。`domain.UserID` に、識別名を、そのまま使っていること | 登録した利用者を保管するアダプターに、替える。識別名を変えられるようにする(UC-05)ときに、IDと、識別名を分ける |
-| WS-T2 利用者の選択(サーバー) | `httpapi` の `provisionalIdentity`(`operations.go`)と `streamIdentity`(`stream.go`)。`usecase` の `resolveActor`(`common.go`)。入力のデータ構造の `Identity` | 認証に替える(AC-1)。認可の判定(`resolveConversation`、`SendMessage` の宛先、`viewerSink`)は、操作している利用者だけに依るため、変えない |
-| WS-T2 利用者の選択(クライアント) | `client/src/ui/App.svelte` の、利用者の選択の部分。`client/src/chat/chat.ts` の `selectUser`。`client/src/api/transport.ts` の、仮の身元を、要求に入れる箇所(`IDENTITY_HEADER`、`STREAM_IDENTITY_PARAM`) | 認証に替える |
-| WS-T2、WS-T3 利用者の一覧 | `outport.UserDirectory` の `List`。`inport.ListUsers` と `inport.UserOutput`。`usecase.ListUsers`。`httpapi` の `handleListUsers`(`GET /api/users`)。クライアントの `Transport.listUsers`、`ChatState.users`、`App.svelte` の、相手の候補の部分 | UC-08 に替えて、取り除く(AC-7) |
-
-- 端末は、送信者の表示名を、利用者の一覧から引いている(`MessageOutput` は、表示名を含まない)。利用者の一覧を取り除くときに、端末が、表示名を得る手段を、定めることになる([観察記録](observations.md) O-2)。
-- 組み立て(`cmd/server/main.go` の `build`)の、仮実装を生成する行には、コメントで、印を付けている。
+仮実装は、ありません。ウォーキングスケルトンの仮実装(WS-T1〜WS-T3)は、登録とログインで、正式実装に置き換えました(RL-33)。
 
 ## 検査とテスト
 
-道具と、テストの割り当ての決まりは、[ADR-0008](adr/0008-check-and-test-tools.md) が、手順とターゲットは、README「検査とテスト」が定めています。
+道具と、テストの割り当ての決まりは、[ADR-0008](adr/0008-check-and-test-tools.md)、[ADR-0011](adr/0011-runtime-store.md) が、手順とターゲットは、README「検査とテスト」が定めています。
 
 ### 構造の検査が、止めるものと、止めないもの
 
 | 検査 | 設定 | 止めるもの |
 |---|---|---|
-| go-arch-lint | `server/.go-arch-lint.yml` | 「サーバーの層と、パッケージ」の表にない、サーバーの中のパッケージの `import`。部品ごとに許していない、外部の依存物の `import`。層を割り当てていないパッケージ。組み立てが、アダプターの値を、そのまま、ユースケースに渡す記述(注入の検査。既定のまま、有効である) |
-| golangci-lint の depguard | `server/.golangci.yml` | ドメインと、ユースケースの層(`internal/domain`、`internal/usecase` の下)が、`net/http` と `database/sql` を `import` すること。go-arch-lint では、標準ライブラリの制限を書けないため、ここに置いている |
+| go-arch-lint | `server/.go-arch-lint.yml` | 「サーバーの層と、パッケージ」の表にない、サーバーの中のパッケージの `import`。部品ごとに許していない、外部の依存物の `import`。層を割り当てていないパッケージ。組み立てが、アダプターの値を、そのまま、ユースケースに渡す記述(注入の検査) |
+| golangci-lint の depguard | `server/.golangci.yml` | ドメインと、ユースケースの層が、`net/http` を `import` すること。口(`sqlitedb`、`pgdb`)のほかが、`database/sql` を `import` すること。`argon2hasher` のほかが、`golang.org/x/crypto` を `import` すること |
 
 - どちらも、テストのファイルを、対象に含む。
-- 組み立てには、`github.com/coder/websocket` を許している。ハンドラーから保管までを通すテスト(`cmd/server/main_test.go`)が、配信の接続を開くために使う。テストのファイルだけに許す書き方が、道具にないため、組み立ての本体(`main.go`)が、このライブラリを `import` しても、検査は、止めない(「レビューで確かめる事項」)。
-- 注入の検査は、関数に渡す値の型が属する部品に、受け取る側の部品が、依存してよいことを求める。このため、組み立てでは、アダプターを、出力ポートの型の変数で受けてから渡す。検査が止めるのは、型を明示しない注入に限られる。インターフェイスの型の変数を経由すれば、検査を通るため、飛ばしの経路([ADR-0003](adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」)は、引き続き、レビューで確かめる。
+- 保管のアダプターと、口は、別の部品として割り当てている。アダプターの範囲は、下位のパッケージを含まない。
+- 組み立てには、`github.com/coder/websocket` を許している。ハンドラーから保管までを通すテストが、配信の接続を開くために使う。テストのファイルだけに許す書き方が、道具にないため、組み立ての本体(`main.go`)が、このライブラリを `import` しても、検査は、止めない。組み立ては、検査の上では、口も `import` できる(「レビューで確かめる事項」)。
+- 注入の検査は、関数に渡す値の型が属する部品に、受け取る側の部品が、依存してよいことを求める。このため、組み立てでは、アダプターを、出力ポートの型の変数で受けてから渡す。インターフェイスの型の変数を経由すれば、検査を通るため、飛ばしの経路([ADR-0003](adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」)は、引き続き、レビューで確かめる。
 - go-arch-lint の設定では、外部の依存物の指定の「`/**`」が、根のパッケージに当たらないため、根と、その下を、並べて書いている。
 
 ### テストの置き場所
 
 | 置き場所 | 対象 | 外側の部品の替え方、保管先 |
 |---|---|---|
-| `server/internal/domain` | 本文の検証、2人の組、送信の識別子 | — |
-| `server/internal/usecase` | 手順、判定の順序、拒否、失敗のときの扱い | 出力ポートを、テストの中に書いた、偽の実装に替える(`fakes_test.go`) |
-| `server/internal/adapter/sqlitestore` | 保管と取得、位置の約束、同時の書き込み、再起動の後も残ること | インメモリ。同時の書き込みと、再起動は、一時的なファイル |
-| `server/internal/adapter/memdelivery` | 登録、解除、宛先への配信 | — |
-| `server/internal/adapter/fixeduser` | 固定ユーザー | — |
-| `server/internal/adapter/httpapi` | ハンドラーだけで決まる振る舞い(要求の読み取り、理由から応答への対応、送信元の確認、配信の接続の待ち行列と解除) | 入力ポートを、テストの中に書いた、偽の実装に替える(`fakes_test.go`)。`import` する、サーバーの中のパッケージは、`inport` だけである |
-| `server/cmd/server` | ハンドラーから保管までを通す。保管、または、配信を要する基準と、部品のつなぎ方 | `build` で、実際の部品を組み立てる。インメモリ。テストごとに、新しく作る(WS-37) |
+| `server/internal/domain` | 入力の、揃え方と、検証の境界。資格の変換。有効期限の境界。本文、2人の組、送信の識別子 | — |
+| `server/internal/usecase` | 判定の順序、拒否、記録する出来事、失敗のときに行わないこと | 出力ポートを、偽の実装に替える(`fakes_test.go`)。`now` に、進められる関数を渡す |
+| `server/internal/adapter/sqlitestore` | 出力ポートの約束(重複、置き換え、消すこと、位置、同時の書き込み、保管と再現) | インメモリ。同時の書き込みと、再起動は、一時的なファイル |
+| `server/internal/adapter/pgstore` | `sqlitestore` と同じ約束を、同じ内容で確かめる | テストのための PostgreSQL(`postgres-test`。保管データは、メモリの上)。テストごとに、最初に、すべての表を空にする。このパッケージのテストは、並行させない。接続の指定がない場合は、飛ばさずに、失敗する |
+| `sqlitedb`、`pgdb` | 橋渡しだけで決まる振る舞い(行がない場合、取り消し) | 同上 |
+| `argon2hasher`、`fileguidance`、`memratelimit`、`slogevents`、`memdelivery`、`interval` | それぞれの、アダプターだけで決まる振る舞い | `fileguidance` は、一時的な場所。`memratelimit` は、時刻を、引数で渡す。`interval` は、入力ポートを、偽の実装に替える |
+| `server/internal/adapter/httpapi` | 経路、要求の読み取り、Cookie、呼び出した側の取り出し、理由から応答への対応、送信元の確認、配信の接続 | 入力ポートを、偽の実装に替える(`fakes_test.go`) |
+| `server/cmd/server` | ハンドラーから保管までを通す。案内を読んで、登録からログインまでを行う補助を持つ(`helpers_test.go`) | `build` で、実際の部品を組み立てる。SQLite のインメモリ。実際の秘密のアダプター。案内は、一時的な場所。`now` は、進められる関数。送信元は、ブラウザに当たるものごとに、替える |
 | `client/src/chat` | 状態と手順。10秒の待ちは、時計を進めて確かめる | `Transport` を、偽の実装に替える |
-| `e2e/tests` | ブラウザを通した、アプリ全体(Chromium) | テストごとに、サーバーのプロセスを、`-db :memory:` で起動する(`fixtures.ts`) |
+| `e2e/tests` | ブラウザを通した、アプリ全体(Chromium) | テストごとに、サーバーのプロセスを、`-db :memory:` と、一時的な案内の場所で起動する(`fixtures.ts`)。案内のファイルから、場所の断片を読む。並行して動かす数は、4までである |
 
-- E2Eテストの名前は、受け入れ基準のIDで始めている。
+- テストの名前と、コメントは、受け入れ基準のIDを引いている。
 - 配布物の検査(`scripts/check-external-refs.sh`)は、読み込みに使われない文字列を、スクリプトの中の、許す一覧に持つ。依存物の版を上げて、一覧にない文字列が現れた場合は、配布物を確かめて、理由を添えて、加える。
 
 ## レビューで確かめる事項
@@ -402,13 +544,17 @@ CREATE TABLE IF NOT EXISTS messages (
 
 | 事項 | 今の姿 | 定めた文書 |
 |---|---|---|
-| `import` の検査が止めない、飛ばしの3つの経路を、書かない | 出力側のアダプターは、自分の実装する出力ポートだけを扱う。ハンドラーのパッケージに、呼ぶ口としてのインターフェイスは、ない。入力ポートの口を実装するのは、ユースケースと、`streamSink`(`DeliverySink`)だけである | [ADR-0003](adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」 |
-| 入力ポートの口のメソッドが、入力ポートが定義する型を、引数か戻り値に含む | 5つの口の、すべてが含む | [ADR-0003](adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」 |
-| ユースケースが、ドメインと出力ポートの型の値を、型に現れない形で、ハンドラーに渡さない | ドメインのエラーは、理由に変換している。入力ポートに、型を定めない項目は、ない | [ADR-0003](adr/0003-layer-composition.md)「内側の型を、外側に見せる範囲」 |
-| 出力側のアダプターが、ドメインの規則による判定を行わない | 保管のアダプターは、`NewPair` を、保管した2人の再現にだけ使う | [ADR-0003](adr/0003-layer-composition.md)「内側の型を、外側に見せる範囲」 |
-| 検証を通らない値から、`Body` と `SendID` を作る経路を、保管からの再現に限る | `RestoreBody`、`RestoreSendID` を呼ぶのは、`sqlitestore` の `messageRow.restore` と、テストだけである | 本書「ドメイン」 |
-| 組み立てに、処理を書かない。組み立ての本体が、外部の依存物を `import` しない | `main.go` は、外部の依存物を `import` していない | [ADR-0003](adr/0003-layer-composition.md)「組み立て」、本書「検査とテスト」 |
-| 出力ポートの操作の約束(コメント)を、アダプターが満たす | 位置の約束は、`sqlitestore` のテストが確かめる | 本書「境界要素」 |
-| エラーの文面と、ログに、メッセージの本文を含めない | ドメイン、ユースケース、アダプターのエラーの文面は、入力の内容を含まない。通しのテストが、ログを確かめる | 仕様 WS-33 |
+| `import` の検査が止めない、飛ばしの3つの経路を、書かない | 出力側のアダプターは、自分の実装する出力ポートだけを扱う。入力側のアダプターのパッケージに、呼ぶ口としてのインターフェイスは、ない。入力ポートの口を実装するのは、ユースケースと、`streamSink`(`DeliverySink`)だけである | [ADR-0003](adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」 |
+| 入力ポートの口のメソッドが、入力ポートが定義する型を、引数か戻り値に含む | 12の口の、すべてが含む | [ADR-0003](adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」 |
+| ユースケースが、ドメインと出力ポートの型の値を、型に現れない形で、ハンドラーに渡さない | ドメインと、出力ポートのエラーは、理由に変換している。入力ポートに、型を定めない項目は、ない | [ADR-0003](adr/0003-layer-composition.md)「内側の型を、外側に見せる範囲」 |
+| 出力側のアダプターが、ドメインの規則による判定(検証、認可、有効期限)を行わない | 保管のアダプターの `Find` は、有効期限を、判定しない。`NewPair` は、保管した2人の再現にだけ使う | [ADR-0003](adr/0003-layer-composition.md)「内側の型を、外側に見せる範囲」 |
+| 検証を通らない値から、ドメインの型を作る経路を、保管からの再現に限る | 「ドメイン」の「保管からの再現」に挙げた関数を呼ぶのは、保管のアダプター、秘密のアダプター(`NewSecretHash`)、テストだけである | 本書「ドメイン」 |
+| 組み立てに、処理を書かない。組み立ての本体が、外部の依存物と、口(`sqlitedb`、`pgdb`)を `import` しない | `main.go` は、どちらも `import` していない | [ADR-0003](adr/0003-layer-composition.md)「組み立て」、[ADR-0011](adr/0011-runtime-store.md)、本書「検査とテスト」 |
+| 出力ポートの操作の約束(コメント)を、アダプターが満たす。2つの保管のアダプターのテストが、同じ約束を確かめている | 保管のアダプターのテストは、同じ内容を、2つのパッケージに書いている | 本書「境界要素」、[ADR-0011](adr/0011-runtime-store.md) |
+| 出力側のアダプターは、出力ポートごとに、実装する型を、1つ置く。1つの型が、複数の出力ポートを実装しない(出力ポートが、同じ名前の操作を持つと、実装できなくなるため。開発者の判断、2026-12-15) | 保管のアダプターは、5つの出力ポートを、5つの型(`Users`、`Accounts`、`Applications`、`Sessions`、`Messages`)が、1つずつ実装する。`Store` は、開いた保管先を表し、出力ポートを、実装しない | [観察記録](observations.md) O-11 |
+| 口の中で、文を組み立てない。定数の文の中に、値を書かない | 口は、受け取った文を、そのまま渡す。保管のアダプターの文は、値を、プレースホルダーで渡している | [ADR-0011](adr/0011-runtime-store.md)「問い合わせを発行する口」 |
+| ログインでは、上限の判定を、計算の枠を得た後に行い、失敗を数に加えた後に、枠を返す | `Login` は、この順である。ユースケースのテストが、呼び出しの順を確かめる | [ADR-0015](adr/0015-rate-limit.md)「ログインでの順」 |
+| ハンドラーが、資格を、Cookie のほかに入れない | 資格を扱うのは、Cookie の読み書きと、入力への受け渡しだけである。通しのテストが、応答とログを確かめる | [ADR-0013](adr/0013-login-state.md)、RL-26 |
+| エラーの文面と、ログ、記録に、メッセージの本文、連絡先、秘密、資格を含めない | エラーの文面は、入力の内容を含まない。記録の出来事に、入力の内容を入れる項目は、ない。通しのテストが、ログを確かめる | WS-33、RL-26、RL-D7 |
 | クライアントの依存の向き(`chat` が、`ui` と `api` を `import` しない) | 守られている | [ADR-0001](adr/0001-layering-scope.md)「帰結」、[ADR-0004](adr/0004-client.md) |
-| `compose.yaml` のポートの指定(`127.0.0.1:8080:8080`)を、変えない | 指定の通りである | [ADR-0009](adr/0009-dev-environment.md)「帰結」、仕様 WS-D9 |
+| `compose.yaml` のポートの指定(`127.0.0.1:8080:8080`)を、変えない。PostgreSQL のポートを、公開しない | 指定の通りである | [ADR-0009](adr/0009-dev-environment.md)「帰結」、[ADR-0011](adr/0011-runtime-store.md)、WS-D9 |

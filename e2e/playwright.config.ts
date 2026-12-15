@@ -5,6 +5,10 @@ import { defineConfig, devices } from '@playwright/test';
 export default defineConfig({
   testDir: './tests',
   fullyParallel: true,
+  // 並行して動かす数を、4までに限る。既定は、端末の、処理装置の数の半分であり、メモリの小さい端末では、
+  // ブラウザと、テストごとのサーバー(秘密の変換の計算を行う)が、メモリを使い切って、テストが、時間のうちに終わらなくなる
+  // (2026-12-14 に、メモリ 4 GB、処理装置 16 の端末で、8 の場合に起きた)。
+  workers: 4,
   forbidOnly: true,
   retries: 0,
   reporter: [['list']],

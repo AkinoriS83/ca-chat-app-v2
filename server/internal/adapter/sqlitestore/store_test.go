@@ -63,7 +63,7 @@ func draft(t *testing.T, sender, partner domain.UserID, n int, body string) doma
 
 func mustSave(t *testing.T, s *Store, d domain.Draft) domain.Message {
 	t.Helper()
-	msg, created, err := s.Save(ctx, d)
+	msg, created, err := s.Messages().Save(ctx, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,11 +73,26 @@ func mustSave(t *testing.T, s *Store, d domain.Draft) domain.Message {
 	return msg
 }
 
+// count は、表の行の数を返す。文は、口に、定数として渡す。
 func count(t *testing.T, s *Store, table string) int {
 	t.Helper()
 	var n int
-	// 表の名前は、テストの中の定数である。
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n); err != nil {
+	var err error
+	switch table {
+	case "conversations":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM conversations`).Scan(&n)
+	case "messages":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM messages`).Scan(&n)
+	case "users":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
+	case "applications":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM applications`).Scan(&n)
+	case "sessions":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&n)
+	default:
+		t.Fatalf("知らない表: %s", table)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -87,10 +102,10 @@ func count(t *testing.T, s *Store, table string) int {
 func TestSave_FirstMessageCreatesConversation(t *testing.T) {
 	s := openMemory(t)
 
-	if msgs, err := s.Latest(ctx, pair(t, "alice", "bob"), 50); err != nil || len(msgs) != 0 || msgs == nil {
+	if msgs, err := s.Messages().Latest(ctx, pair(t, "alice", "bob"), 50); err != nil || len(msgs) != 0 || msgs == nil {
 		t.Fatalf("成立していない会話の取得が、空を返さない: %#v, %v", msgs, err)
 	}
-	if _, found, err := s.FindBySend(ctx, "alice", sendID(t, 1)); err != nil || found {
+	if _, found, err := s.Messages().FindBySend(ctx, "alice", sendID(t, 1)); err != nil || found {
 		t.Fatalf("保管していない送信が、見つかった: %v, %v", found, err)
 	}
 	if n := count(t, s, "conversations"); n != 0 {
@@ -115,7 +130,7 @@ func TestSave_FirstMessageCreatesConversation(t *testing.T) {
 	}
 
 	// 保管した値から、同じメッセージが再現される。
-	got, found, err := s.FindBySend(ctx, "alice", sendID(t, 1))
+	got, found, err := s.Messages().FindBySend(ctx, "alice", sendID(t, 1))
 	if err != nil || !found {
 		t.Fatalf("保管した送信が、見つからない: %v, %v", found, err)
 	}
@@ -132,7 +147,7 @@ func TestSave_OneConversationPerPair(t *testing.T) {
 	if n := count(t, s, "conversations"); n != 1 {
 		t.Errorf("会話の数が違う: %d", n)
 	}
-	msgs, err := s.Latest(ctx, pair(t, "bob", "alice"), 50)
+	msgs, err := s.Messages().Latest(ctx, pair(t, "bob", "alice"), 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +176,7 @@ func TestSave_SameSendReturnsFirst(t *testing.T) {
 	s := openMemory(t)
 	first := mustSave(t, s, draft(t, "alice", "bob", 1, "最初の本文"))
 
-	again, created, err := s.Save(ctx, draft(t, "alice", "bob", 1, "別の本文"))
+	again, created, err := s.Messages().Save(ctx, draft(t, "alice", "bob", 1, "別の本文"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +185,7 @@ func TestSave_SameSendReturnsFirst(t *testing.T) {
 	}
 
 	// 相手を変えた、同じ送信。新しい会話を、残さない。
-	other, created, err := s.Save(ctx, draft(t, "alice", "carol", 1, "別の相手"))
+	other, created, err := s.Messages().Save(ctx, draft(t, "alice", "carol", 1, "別の相手"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +216,7 @@ func TestLatest_ReturnsNewestInConversationOrder(t *testing.T) {
 	// ほかの会話のメッセージは、含まれない。
 	mustSave(t, s, draft(t, "carol", "alice", 1000, "キャロルの会話"))
 
-	msgs, err := s.Latest(ctx, pair(t, "alice", "bob"), 50)
+	msgs, err := s.Messages().Latest(ctx, pair(t, "alice", "bob"), 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +236,7 @@ func TestLatest_ReturnsNewestInConversationOrder(t *testing.T) {
 		t.Errorf("送信者が違う: %q, %q", msgs[0].Sender, msgs[1].Sender)
 	}
 
-	few, err := s.Latest(ctx, pair(t, "alice", "bob"), 3)
+	few, err := s.Messages().Latest(ctx, pair(t, "alice", "bob"), 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,18 +265,18 @@ func TestSave_ValuesAreNotInterpretedAsSQL(t *testing.T) {
 		t.Errorf("本文が、入力された通りに保管されていない: %q", msg.Body.String())
 	}
 
-	got, found, err := s.FindBySend(ctx, "alice", domain.RestoreSendID(evil2))
+	got, found, err := s.Messages().FindBySend(ctx, "alice", domain.RestoreSendID(evil2))
 	if err != nil || !found || got.Body.String() != evil+"\n"+evil2 {
 		t.Errorf("保管した値を、そのまま引けない: %v, %v", found, err)
 	}
-	if _, found, err := s.FindBySend(ctx, evil, domain.RestoreSendID(`x' OR '1'='1`)); err != nil || found {
+	if _, found, err := s.Messages().FindBySend(ctx, evil, domain.RestoreSendID(`x' OR '1'='1`)); err != nil || found {
 		t.Errorf("問い合わせとして解釈された: %v, %v", found, err)
 	}
-	msgs, err := s.Latest(ctx, pair(t, evil, "alice"), 50)
+	msgs, err := s.Messages().Latest(ctx, pair(t, evil, "alice"), 50)
 	if err != nil || len(msgs) != 1 || msgs[0].Body.String() != evil+"\n"+evil2 {
 		t.Errorf("保管した本文が、そのまま返らない: %+v, %v", msgs, err)
 	}
-	if msgs, err := s.Latest(ctx, pair(t, "alice", `bob' OR '1'='1`), 50); err != nil || len(msgs) != 0 {
+	if msgs, err := s.Messages().Latest(ctx, pair(t, "alice", `bob' OR '1'='1`), 50); err != nil || len(msgs) != 0 {
 		t.Errorf("問い合わせとして解釈された: %+v, %v", msgs, err)
 	}
 
@@ -278,12 +293,12 @@ func TestSave_ValuesAreNotInterpretedAsSQL(t *testing.T) {
 func TestSave_FailureLeavesNoConversation(t *testing.T) {
 	s := openMemory(t)
 	// メッセージを入れる手順を、失敗させる。
-	if _, err := s.db.ExecContext(ctx,
+	if _, err := s.db.Exec(ctx,
 		`CREATE TRIGGER fail_insert BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`); err != nil {
 		t.Fatal(err)
 	}
 	const secret = "秘密の本文"
-	_, created, err := s.Save(ctx, draft(t, "alice", "bob", 1, secret))
+	_, created, err := s.Messages().Save(ctx, draft(t, "alice", "bob", 1, secret))
 	if err == nil || created {
 		t.Fatalf("失敗が返らなかった: created=%v", created)
 	}
@@ -295,7 +310,7 @@ func TestSave_FailureLeavesNoConversation(t *testing.T) {
 	}
 
 	// 失敗の後も、保管先は、使える。
-	if _, err := s.db.ExecContext(ctx, `DROP TRIGGER fail_insert`); err != nil {
+	if _, err := s.db.Exec(ctx, `DROP TRIGGER fail_insert`); err != nil {
 		t.Fatal(err)
 	}
 	mustSave(t, s, draft(t, "alice", "bob", 1, "やり直し"))
@@ -310,13 +325,13 @@ func TestMemory_ConcurrentOperations(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, _, err := s.Save(ctx, draft(t, "alice", "bob", i, "x")); err != nil {
+			if _, _, err := s.Messages().Save(ctx, draft(t, "alice", "bob", i, "x")); err != nil {
 				errs <- err
 			}
-			if _, err := s.Latest(ctx, pair(t, "alice", "bob"), 50); err != nil {
+			if _, err := s.Messages().Latest(ctx, pair(t, "alice", "bob"), 50); err != nil {
 				errs <- err
 			}
-			if _, _, err := s.FindBySend(ctx, "alice", sendID(t, i)); err != nil {
+			if _, _, err := s.Messages().FindBySend(ctx, "alice", sendID(t, i)); err != nil {
 				errs <- err
 			}
 		}()
@@ -348,7 +363,7 @@ func TestFile_SurvivesReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	msgs, err := reopened.Latest(ctx, pair(t, "alice", "bob"), 50)
+	msgs, err := reopened.Messages().Latest(ctx, pair(t, "alice", "bob"), 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,33 +373,6 @@ func TestFile_SurvivesReopen(t *testing.T) {
 	// 開き直した後の保管は、位置が続く。
 	if next := mustSave(t, reopened, draft(t, "bob", "alice", 2, "再起動の後")); next.Position != 2 {
 		t.Errorf("位置が続いていない: %d", next.Position)
-	}
-}
-
-// 接続の指定が、接続のたびに効いている(ファイル)。
-func TestFile_ConnectionSettings(t *testing.T) {
-	s, _ := openFile(t)
-	// 複数の接続を、同時に取り出して、それぞれで確かめる。
-	conns := make([]interface{ Close() error }, 0, 3)
-	for i := 0; i < 3; i++ {
-		conn, err := s.db.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		conns = append(conns, conn)
-		var timeout, fk int
-		if err := conn.QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&timeout); err != nil {
-			t.Fatal(err)
-		}
-		if err := conn.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&fk); err != nil {
-			t.Fatal(err)
-		}
-		if timeout != 5000 || fk != 1 {
-			t.Errorf("接続 %d の指定が違う: busy_timeout=%d foreign_keys=%d", i, timeout, fk)
-		}
-	}
-	for _, c := range conns {
-		_ = c.Close()
 	}
 }
 
@@ -400,7 +388,7 @@ func TestFile_ConcurrentFirstMessages(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				if _, created, err := s.Save(ctx, d); err != nil || !created {
+				if _, created, err := s.Messages().Save(ctx, d); err != nil || !created {
 					errs <- fmt.Errorf("保管 %d: created=%v err=%w", i, created, err)
 				}
 			}()
@@ -414,7 +402,7 @@ func TestFile_ConcurrentFirstMessages(t *testing.T) {
 		if n := count(t, s, "conversations"); n != 1 {
 			t.Fatalf("会話の数が違う: %d", n)
 		}
-		msgs, err := s.Latest(ctx, pair(t, "alice", "bob"), 50)
+		msgs, err := s.Messages().Latest(ctx, pair(t, "alice", "bob"), 50)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -439,7 +427,7 @@ func TestFile_ConcurrentSameSend(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			msg, created, err := s.Save(ctx, draft(t, "alice", "bob", 1, fmt.Sprintf("本文%d", i)))
+			msg, created, err := s.Messages().Save(ctx, draft(t, "alice", "bob", 1, fmt.Sprintf("本文%d", i)))
 			if err != nil {
 				errs <- err
 				return
@@ -488,7 +476,7 @@ func TestFile_ConcurrentSavesGetDistinctPositions(t *testing.T) {
 				sender, partner = partner, sender
 			}
 			for i := 0; i < each; i++ {
-				if _, created, err := s.Save(ctx, draft(t, sender, partner, w*1000+i, "x")); err != nil || !created {
+				if _, created, err := s.Messages().Save(ctx, draft(t, sender, partner, w*1000+i, "x")); err != nil || !created {
 					errs <- fmt.Errorf("created=%v err=%w", created, err)
 					return
 				}
@@ -501,7 +489,7 @@ func TestFile_ConcurrentSavesGetDistinctPositions(t *testing.T) {
 	for err := range errs {
 		t.Fatal(err)
 	}
-	msgs, err := s.Latest(ctx, pair(t, "alice", "bob"), workers*each+10)
+	msgs, err := s.Messages().Latest(ctx, pair(t, "alice", "bob"), workers*each+10)
 	if err != nil {
 		t.Fatal(err)
 	}

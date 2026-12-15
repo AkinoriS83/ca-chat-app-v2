@@ -10,16 +10,17 @@ import (
 // WS-25: 別の名前の Host を宛てた要求を、配布物、操作、配信の接続の、すべてで拒否する(DNS rebinding)。
 func TestHostCheck_RejectsOtherHosts(t *testing.T) {
 	requests := map[string]func() *http.Request{
-		"配布物":    func() *http.Request { return newRequest(http.MethodGet, "/", "") },
-		"利用者の一覧": func() *http.Request { return newRequest(http.MethodGet, "/api/users", "") },
+		"配布物":       func() *http.Request { return newRequest(http.MethodGet, "/", "") },
+		"現在のログイン状態": func() *http.Request { return newRequest(http.MethodGet, "/api/session", "") },
+		"ログイン": func() *http.Request {
+			return newRequest(http.MethodPost, "/api/session/login", `{"contact":"a@example.com","secret":"s"}`)
+		},
 		"履歴の取得": func() *http.Request {
-			r := newRequest(http.MethodGet, "/api/partners/bob/messages", "")
-			r.Header.Set("X-Provisional-User", "alice")
-			return r
+			return asAlice(newRequest(http.MethodGet, "/api/partners/bob/messages", ""))
 		},
 		"送信": func() *http.Request { return sendRequest(validSendBody()) },
 		"配信の接続": func() *http.Request {
-			r := newRequest(http.MethodGet, "/api/stream?user=alice", "")
+			r := newRequest(http.MethodGet, "/api/stream?mark=mark-alice", "")
 			r.Header.Set("Connection", "Upgrade")
 			r.Header.Set("Upgrade", "websocket")
 			r.Header.Set("Sec-WebSocket-Version", "13")
@@ -40,7 +41,8 @@ func TestHostCheck_RejectsOtherHosts(t *testing.T) {
 				}
 				rec := fx.do(req)
 				wantError(t, rec, http.StatusForbidden, "forbidden")
-				if fx.send.callCount() != 0 || len(fx.history.calls) != 0 || len(fx.subscribe.calls) != 0 {
+				if fx.send.callCount() != 0 || len(fx.history.calls) != 0 || len(fx.subscribe.calls) != 0 ||
+					len(fx.current.calls) != 0 || len(fx.login.calls) != 0 {
 					t.Error("拒否したのに、ユースケースを呼んだ")
 				}
 			})
@@ -52,7 +54,7 @@ func TestHostCheck_RejectsOtherHosts(t *testing.T) {
 func TestHostCheck_AcceptsAllowedHosts(t *testing.T) {
 	for _, host := range []string{"localhost", "localhost:8080", "LOCALHOST:3000", "127.0.0.1", "127.0.0.1:49152"} {
 		fx := newFixture(t)
-		req := newRequest(http.MethodGet, "/api/users", "")
+		req := newRequest(http.MethodGet, "/api/session", "")
 		req.Host = host
 		if rec := fx.do(req); rec.Code != http.StatusOK {
 			t.Errorf("Host %q が、拒否された: %d", host, rec.Code)
@@ -111,7 +113,10 @@ func TestNoCORSHeaders(t *testing.T) {
 	fx := newFixture(t)
 	build := []func() *http.Request{
 		func() *http.Request { return newRequest(http.MethodGet, "/", "") },
-		func() *http.Request { return newRequest(http.MethodGet, "/api/users", "") },
+		func() *http.Request { return newRequest(http.MethodGet, "/api/session", "") },
+		func() *http.Request {
+			return newRequest(http.MethodPost, "/api/session/login", `{"contact":"a@example.com","secret":"s"}`)
+		},
 		func() *http.Request { return newRequest(http.MethodGet, "/api/partners/bob/messages", "") },
 		func() *http.Request { return sendRequest(validSendBody()) },
 		func() *http.Request { return newRequest(http.MethodOptions, "/api/partners/bob/messages", "") },
@@ -133,9 +138,7 @@ func TestNoCORSHeaders(t *testing.T) {
 // WS-25: 状態を変える操作(送信)を、GET で受け付けない。GET の要求は、本体があっても、履歴の取得である。
 func TestSend_NotAcceptedByGET(t *testing.T) {
 	fx := newFixture(t)
-	req := newRequest(http.MethodGet, "/api/partners/bob/messages", validSendBody())
-	req.Header.Set("X-Provisional-User", "alice")
-	fx.do(req)
+	fx.do(asAlice(newRequest(http.MethodGet, "/api/partners/bob/messages", validSendBody())))
 	if fx.send.callCount() != 0 {
 		t.Error("GET の要求で、送信を呼んだ")
 	}

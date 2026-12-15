@@ -12,14 +12,14 @@ import (
 func TestReadHistory_ReturnsMessagesFromViewersSide(t *testing.T) {
 	fx := newFixture()
 	send := fx.sendMessage()
-	if _, err := send.Execute(ctx, inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "1"}); err != nil {
+	if _, err := send.Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "1"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := send.Execute(ctx, inport.SendMessageInput{Identity: "bob", PartnerID: "alice", SendID: sendID2, Body: "2"}); err != nil {
+	if _, err := send.Execute(ctx, inport.SendMessageInput{Caller: callerOf("bob"), PartnerID: "alice", SendID: sendID2, Body: "2"}); err != nil {
 		t.Fatal(err)
 	}
 
-	outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Identity: "bob", PartnerID: "alice"})
+	outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("bob"), PartnerID: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestReadHistory_ReturnsMessagesFromViewersSide(t *testing.T) {
 // WS-05: 履歴の取得は、保管を呼ばない(会話を、成立させない)。会話が成立していない場合は、空を返す。
 func TestReadHistory_DoesNotSave(t *testing.T) {
 	fx := newFixture()
-	outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Identity: "alice", PartnerID: "bob"})
+	outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "bob"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +60,10 @@ func TestReadHistory_Rejections(t *testing.T) {
 		in   inport.ReadHistoryInput
 		want inport.Reason
 	}{
-		{"仮の身元がない", inport.ReadHistoryInput{Identity: "", PartnerID: "bob"}, inport.ReasonIdentity},
-		{"固定ユーザーでない身元", inport.ReadHistoryInput{Identity: "mallory", PartnerID: "bob"}, inport.ReasonIdentity},
-		{"自分自身が相手", inport.ReadHistoryInput{Identity: "alice", PartnerID: "alice"}, inport.ReasonPartnerIsSelf},
-		{"存在しない相手", inport.ReadHistoryInput{Identity: "alice", PartnerID: "dave"}, inport.ReasonPartnerNotFound},
+		{"ログイン状態がない", inport.ReadHistoryInput{Caller: callerOf(""), PartnerID: "bob"}, inport.ReasonSessionInvalid},
+		{"無効な資格", inport.ReadHistoryInput{Caller: callerOf("mallory"), PartnerID: "bob"}, inport.ReasonSessionInvalid},
+		{"自分自身が相手", inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "alice"}, inport.ReasonPartnerIsSelf},
+		{"存在しない相手", inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "dave"}, inport.ReasonPartnerNotFound},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -80,21 +80,21 @@ func TestReadHistory_Rejections(t *testing.T) {
 	}
 }
 
-// WS-27: 利用者を引けなかった場合と、取得に失敗した場合は、処理の失敗として返す。
+// WS-27、RL-31: ログイン状態を引けなかった場合と、取得に失敗した場合は、処理の失敗として返す。
 func TestReadHistory_Failures(t *testing.T) {
-	t.Run("利用者を引けない", func(t *testing.T) {
+	t.Run("ログイン状態を引けない", func(t *testing.T) {
 		fx := newFixture()
-		fx.users.findErr = errors.New("障害")
-		_, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Identity: "alice", PartnerID: "bob"})
+		fx.sessions.findErr = errors.New("障害")
+		_, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "bob"})
 		wantFailure(t, err)
 		if len(fx.events) != 0 {
-			t.Errorf("利用者を引けなかったのに、保管先を呼んだ: %v", fx.events)
+			t.Errorf("ログイン状態を引けなかったのに、保管先を呼んだ: %v", fx.events)
 		}
 	})
 	t.Run("取得に失敗", func(t *testing.T) {
 		fx := newFixture()
 		fx.store.latestErr = errors.New("障害")
-		_, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Identity: "alice", PartnerID: "bob"})
+		_, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "bob"})
 		wantFailure(t, err)
 	})
 }
@@ -102,11 +102,11 @@ func TestReadHistory_Failures(t *testing.T) {
 // WS-30: 取得に渡す2人の組は、常に、操作している利用者を含む。
 func TestReadHistory_PairAlwaysIncludesActor(t *testing.T) {
 	fx := newFixture()
-	if _, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "アリスとボブの会話"}); err != nil {
+	if _, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "アリスとボブの会話"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, partner := range []string{"alice", "bob"} {
-		outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Identity: "carol", PartnerID: partner})
+		outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("carol"), PartnerID: partner})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,7 @@ func TestReadHistory_RefusesMessagesOfOtherConversation(t *testing.T) {
 	fx := newFixture()
 	other := domain.Message{Pair: mustPair(t, "alice", "bob"), Sender: "alice", Body: domain.RestoreBody("x"), Position: 1}
 	fx.store.byPair[mustPair(t, "carol", "alice")] = []domain.Message{other}
-	outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Identity: "carol", PartnerID: "alice"})
+	outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("carol"), PartnerID: "alice"})
 	wantFailure(t, err)
 	if outs != nil {
 		t.Error("ほかの会話のメッセージを返した")

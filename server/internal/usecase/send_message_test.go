@@ -17,7 +17,7 @@ var ctx = context.Background()
 func TestSendMessage_SavesThenDelivers(t *testing.T) {
 	fx := newFixture()
 	out, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{
-		Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "こんにちは\r\nボブ",
+		Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "こんにちは\r\nボブ",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +40,7 @@ func TestSendMessage_SavesThenDelivers(t *testing.T) {
 func TestSendMessage_RecipientsAreThePairOnly(t *testing.T) {
 	fx := newFixture()
 	if _, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{
-		Identity: "bob", PartnerID: "alice", SendID: sendID1, Body: "a",
+		Caller: callerOf("bob"), PartnerID: "alice", SendID: sendID1, Body: "a",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestSendMessage_SaveFailure(t *testing.T) {
 	fx := newFixture()
 	fx.store.saveErr = errors.New("保管先の障害")
 	_, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{
-		Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "a",
+		Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a",
 	})
 	wantFailure(t, err)
 	if len(fx.delivery.delivered) != 0 {
@@ -72,7 +72,7 @@ func TestSendMessage_FindFailure(t *testing.T) {
 	fx := newFixture()
 	fx.store.findErr = errors.New("保管先の障害")
 	_, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{
-		Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "a",
+		Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a",
 	})
 	wantFailure(t, err)
 	if len(fx.store.savedDrafts) != 0 || len(fx.delivery.delivered) != 0 {
@@ -83,27 +83,27 @@ func TestSendMessage_FindFailure(t *testing.T) {
 // WS-27: 利用者を引けなかった(認可を判定できなかった)操作は、行わない。拒否ではなく、処理の失敗として返す。
 func TestSendMessage_UserLookupFailure(t *testing.T) {
 	fx := newFixture()
-	fx.users.findErr = errors.New("利用者の保管先の障害")
+	fx.sessions.findErr = errors.New("ログイン状態の保管先の障害")
 	_, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{
-		Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "a",
+		Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a",
 	})
 	wantFailure(t, err)
 	if len(fx.events) != 0 {
-		t.Errorf("利用者を引けなかったのに、保管先、または、配信を呼んだ: %v", fx.events)
+		t.Errorf("ログイン状態を引けなかったのに、保管先、または、配信を呼んだ: %v", fx.events)
 	}
 }
 
-// 拒否の理由と、拒否のときに、保管と配信を呼ばないこと(WS-07、WS-08、WS-09、WS-21、WS-D2)。
+// 拒否の理由と、拒否のときに、保管と配信を呼ばないこと(WS-07、WS-08、WS-09、RL-25、WS-D2)。
 func TestSendMessage_Rejections(t *testing.T) {
-	valid := inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "a"}
+	valid := inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a"}
 	tests := []struct {
 		name       string
 		mutate     func(*inport.SendMessageInput)
 		want       inport.Reason
 		wantEvents []string // 拒否までに呼んでよいもの
 	}{
-		{"仮の身元がない", func(in *inport.SendMessageInput) { in.Identity = "" }, inport.ReasonIdentity, nil},
-		{"固定ユーザーでない身元", func(in *inport.SendMessageInput) { in.Identity = "mallory" }, inport.ReasonIdentity, nil},
+		{"ログイン状態がない", func(in *inport.SendMessageInput) { in.Caller = callerOf("") }, inport.ReasonSessionInvalid, nil},
+		{"無効な資格", func(in *inport.SendMessageInput) { in.Caller = callerOf("mallory") }, inport.ReasonSessionInvalid, nil},
 		{"送信の識別子の形式が、正しくない", func(in *inport.SendMessageInput) { in.SendID = "x" }, inport.ReasonSendID, nil},
 		{"自分自身が相手", func(in *inport.SendMessageInput) { in.PartnerID = "alice" }, inport.ReasonPartnerIsSelf, []string{"find"}},
 		{"存在しない相手", func(in *inport.SendMessageInput) { in.PartnerID = "dave" }, inport.ReasonPartnerNotFound, []string{"find"}},
@@ -112,7 +112,7 @@ func TestSendMessage_Rejections(t *testing.T) {
 		{"本文が、空", func(in *inport.SendMessageInput) { in.Body = " \n" }, inport.ReasonBodyEmpty, []string{"find"}},
 		{"本文が、上限を超える", func(in *inport.SendMessageInput) { in.Body = strings.Repeat("a", 4001) }, inport.ReasonBodyTooLong, []string{"find"}},
 		// 判定の順序。
-		{"身元は、送信の識別子より先", func(in *inport.SendMessageInput) { in.Identity = ""; in.SendID = "x" }, inport.ReasonIdentity, nil},
+		{"ログイン状態は、送信の識別子より先", func(in *inport.SendMessageInput) { in.Caller = callerOf(""); in.SendID = "x" }, inport.ReasonSessionInvalid, nil},
 		{"送信の識別子は、相手より先", func(in *inport.SendMessageInput) { in.SendID = "x"; in.PartnerID = "dave" }, inport.ReasonSendID, nil},
 		{"相手は、本文より先", func(in *inport.SendMessageInput) { in.PartnerID = "dave"; in.Body = "" }, inport.ReasonPartnerNotFound, []string{"find"}},
 	}
@@ -134,18 +134,18 @@ func TestSendMessage_Rejections(t *testing.T) {
 func TestSendMessage_SameSendReturnsFirstMessage(t *testing.T) {
 	fx := newFixture()
 	uc := fx.sendMessage()
-	first, err := uc.Execute(ctx, inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "最初の本文"})
+	first, err := uc.Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "最初の本文"})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	retries := []inport.SendMessageInput{
-		{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "最初の本文"},
-		{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "別の本文"},
-		{Identity: "alice", PartnerID: "carol", SendID: sendID1, Body: "別の相手"},
-		{Identity: "alice", PartnerID: "dave", SendID: sendID1, Body: "存在しない相手"},
-		{Identity: "alice", PartnerID: "alice", SendID: sendID1, Body: "自分自身"},
-		{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: ""},
+		{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "最初の本文"},
+		{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "別の本文"},
+		{Caller: callerOf("alice"), PartnerID: "carol", SendID: sendID1, Body: "別の相手"},
+		{Caller: callerOf("alice"), PartnerID: "dave", SendID: sendID1, Body: "存在しない相手"},
+		{Caller: callerOf("alice"), PartnerID: "alice", SendID: sendID1, Body: "自分自身"},
+		{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: ""},
 	}
 	for _, in := range retries {
 		fx.events = nil
@@ -169,10 +169,10 @@ func TestSendMessage_SameSendReturnsFirstMessage(t *testing.T) {
 func TestSendMessage_SameSendIDFromOtherSenderIsDifferentSend(t *testing.T) {
 	fx := newFixture()
 	uc := fx.sendMessage()
-	if _, err := uc.Execute(ctx, inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "a"}); err != nil {
+	if _, err := uc.Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := uc.Execute(ctx, inport.SendMessageInput{Identity: "bob", PartnerID: "alice", SendID: sendID1, Body: "b"}); err != nil {
+	if _, err := uc.Execute(ctx, inport.SendMessageInput{Caller: callerOf("bob"), PartnerID: "alice", SendID: sendID1, Body: "b"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(fx.store.savedDrafts) != 2 {
@@ -184,13 +184,13 @@ func TestSendMessage_SameSendIDFromOtherSenderIsDifferentSend(t *testing.T) {
 func TestSendMessage_SameSendIDAfterRejectionIsValidatedAgain(t *testing.T) {
 	fx := newFixture()
 	uc := fx.sendMessage()
-	_, err := uc.Execute(ctx, inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: ""})
+	_, err := uc.Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: ""})
 	wantRejected(t, err, inport.ReasonBodyEmpty)
 
-	_, err = uc.Execute(ctx, inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: strings.Repeat("a", 4001)})
+	_, err = uc.Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: strings.Repeat("a", 4001)})
 	wantRejected(t, err, inport.ReasonBodyTooLong)
 
-	out, err := uc.Execute(ctx, inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "a"})
+	out, err := uc.Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestSendMessage_SaveDetectsSameSend(t *testing.T) {
 		Body: domain.RestoreBody("最初の本文"), SendID: domain.RestoreSendID(sendID1), Position: 7,
 	}
 	fx.store.raceMsg = &first
-	out, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: "後の本文"})
+	out, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "後の本文"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestSendMessage_SaveDetectsSameSend(t *testing.T) {
 func TestSendMessage_PairAlwaysIncludesActor(t *testing.T) {
 	for _, partner := range []string{"alice", "bob"} {
 		fx := newFixture()
-		if _, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{Identity: "carol", PartnerID: partner, SendID: sendID1, Body: "a"}); err != nil {
+		if _, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{Caller: callerOf("carol"), PartnerID: partner, SendID: sendID1, Body: "a"}); err != nil {
 			t.Fatal(err)
 		}
 		d := fx.store.savedDrafts[0]
@@ -248,7 +248,7 @@ func TestSendMessage_ErrorsDoNotContainBody(t *testing.T) {
 	for name, setup := range cases {
 		t.Run(name, func(t *testing.T) {
 			fx := newFixture()
-			in := inport.SendMessageInput{Identity: "alice", PartnerID: "bob", SendID: sendID1, Body: secret}
+			in := inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: secret}
 			setup(fx, &in)
 			_, err := fx.sendMessage().Execute(ctx, in)
 			if err == nil {

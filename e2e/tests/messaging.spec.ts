@@ -1,21 +1,28 @@
 // メッセージを送る(UC-09)。
 
 import {
+  ALICE,
+  BOB,
+  CAROL,
   bodyInput,
   expect,
   expectBodies,
   messages,
-  openApp,
   openConversation,
+  openLoggedInTab,
+  openPartner,
   outgoing,
-  selectPartner,
-  selectUser,
+  registerUsers,
   send,
   test,
 } from './fixtures';
 
-test('WS-01: 送信すると、完了したメッセージとして示される', async ({ browser, appURL }) => {
-  const alice = await openConversation(await browser.newContext(), appURL, 'アリス', 'ボブ');
+test.beforeEach(async ({ app }) => {
+  await registerUsers(app, ALICE, BOB, CAROL);
+});
+
+test('WS-01: 送信すると、完了したメッセージとして示される', async ({ browser, app }) => {
+  const alice = await openConversation(await browser.newContext(), app, ALICE, BOB);
 
   await send(alice, 'こんにちは');
 
@@ -25,10 +32,10 @@ test('WS-01: 送信すると、完了したメッセージとして示される'
   await expect(bodyInput(alice)).toHaveValue('');
 });
 
-test('WS-02: 相手が、会話を開いている間に送信すると、相手の端末に、操作なしに示される', async ({ browser, appURL }) => {
+test('WS-02: 相手が、会話を開いている間に送信すると、相手のタブに、操作なしに示される', async ({ browser, app }) => {
   // 2つの別々のブラウザ。
-  const alice = await openConversation(await browser.newContext(), appURL, 'アリス', 'ボブ');
-  const bob = await openConversation(await browser.newContext(), appURL, 'ボブ', 'アリス');
+  const alice = await openConversation(await browser.newContext(), app, ALICE, BOB);
+  const bob = await openConversation(await browser.newContext(), app, BOB, ALICE);
 
   await send(alice, 'アリスからボブへ');
   await expectBodies(bob, ['アリスからボブへ']);
@@ -38,47 +45,48 @@ test('WS-02: 相手が、会話を開いている間に送信すると、相手�
   await expectBodies(bob, ['アリスからボブへ', 'ボブからアリスへ']);
 });
 
-test('WS-03: 送信者の、もう一方の端末にも、操作なしに示される', async ({ browser, appURL }) => {
-  // 同じブラウザの、2つの端末。
+test('WS-03: 送信者の、もう一方のタブにも、操作なしに示される', async ({ browser, app }) => {
+  // 同じブラウザの、2つのタブ。2つ目は、ログインし直さずに使える(RL-13)。
   const context = await browser.newContext();
-  const first = await openConversation(context, appURL, 'アリス', 'ボブ');
-  const second = await openConversation(context, appURL, 'アリス', 'ボブ');
+  const first = await openConversation(context, app, ALICE, BOB);
+  const second = await openLoggedInTab(context, app, ALICE);
+  await openPartner(second, BOB);
 
-  await send(first, '一方の端末から');
+  await send(first, '一方のタブから');
 
-  await expectBodies(second, ['一方の端末から']);
-  // 送信した端末では、完了の応答と、配信が、1つのメッセージになる(WS-11)。
-  await expectBodies(first, ['一方の端末から']);
+  await expectBodies(second, ['一方のタブから']);
+  // 送信したタブでは、完了の応答と、配信が、1つのメッセージになる(WS-11)。
+  await expectBodies(first, ['一方のタブから']);
   await expect(messages(first)).toHaveCount(1);
   await expect(outgoing(first)).toHaveCount(0);
 });
 
 test('WS-04: アプリを開いていない間と、別の会話を開いている間のメッセージは、後から会話を開くと、示される', async ({
   browser,
-  appURL,
+  app,
 }) => {
-  const alice = await openConversation(await browser.newContext(), appURL, 'アリス', 'ボブ');
+  const alice = await openConversation(await browser.newContext(), app, ALICE, BOB);
 
   // ボブは、アプリを開いていない。
   await send(alice, '開いていない間のメッセージ');
   await expectBodies(alice, ['開いていない間のメッセージ']);
 
   // ボブは、アプリを開き、キャロルとの会話を開いている。
-  const bob = await openConversation(await browser.newContext(), appURL, 'ボブ', 'キャロル');
+  const bob = await openConversation(await browser.newContext(), app, BOB, CAROL);
   await send(alice, '別の会話を開いている間のメッセージ');
   await expectBodies(alice, ['開いていない間のメッセージ', '別の会話を開いている間のメッセージ']);
-  // 別の会話を開いている端末は、届いたことを示さない(WS-D5)。
+  // 別の会話を開いているタブは、届いたことを示さない(WS-D5)。
   await expect(messages(bob)).toHaveCount(0);
 
-  await selectPartner(bob, 'アリス');
+  await openPartner(bob, ALICE);
   await expectBodies(bob, ['開いていない間のメッセージ', '別の会話を開いている間のメッセージ']);
 });
 
-test('WS-08: 空の本文と、上限を超える本文は、送信できず、理由が示される', async ({ browser, appURL }) => {
-  const alice = await openConversation(await browser.newContext(), appURL, 'アリス', 'ボブ');
-  const bob = await openConversation(await browser.newContext(), appURL, 'ボブ', 'アリス');
+test('WS-08: 空の本文と、上限を超える本文は、送信できず、理由が示される', async ({ browser, app }) => {
+  const alice = await openConversation(await browser.newContext(), app, ALICE, BOB);
+  const bob = await openConversation(await browser.newContext(), app, BOB, ALICE);
 
-  // 空の本文。サーバーが拒否し、端末が、理由を示す。
+  // 空の本文。サーバーが拒否し、タブが、理由を示す。
   await send(alice, '');
   const rejected = outgoing(alice);
   await expect(rejected).toHaveCount(1);
@@ -106,12 +114,12 @@ test('WS-08: 空の本文と、上限を超える本文は、送信できず、�
   await expectBodies(bob, [limit]);
 });
 
-test('WS-12: メッセージは、2人の、すべての端末で、同じ順序で示される。開き直しても、同じである', async ({
+test('WS-12: メッセージは、2人の、すべてのタブで、同じ順序で示される。開き直しても、同じである', async ({
   browser,
-  appURL,
+  app,
 }) => {
-  const alice = await openConversation(await browser.newContext(), appURL, 'アリス', 'ボブ');
-  const bob = await openConversation(await browser.newContext(), appURL, 'ボブ', 'アリス');
+  const alice = await openConversation(await browser.newContext(), app, ALICE, BOB);
+  const bob = await openConversation(await browser.newContext(), app, BOB, ALICE);
 
   // 2人が、ほぼ同時に、続けて送信する。
   const count = 5;
@@ -128,10 +136,8 @@ test('WS-12: メッセージは、2人の、すべての端末で、同じ順序
   await expectBodies(bob, order);
 
   // 会話を開き直して、履歴として示された順序も、同じである。
-  await selectPartner(alice, 'ボブ');
+  await openPartner(alice, BOB);
   await expectBodies(alice, order);
-  const reopened = await openApp(await browser.newContext(), appURL);
-  await selectUser(reopened, 'ボブ');
-  await selectPartner(reopened, 'アリス');
+  const reopened = await openConversation(await browser.newContext(), app, BOB, ALICE);
   await expectBodies(reopened, order);
 });

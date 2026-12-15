@@ -3,6 +3,7 @@ package usecase
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
@@ -11,7 +12,7 @@ import (
 func TestSubscribe_RegistersForActorAndConverts(t *testing.T) {
 	fx := newFixture()
 	sink := &fakeSink{}
-	cancel, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Identity: "bob"}, sink)
+	cancel, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("bob")}, sink)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +47,7 @@ func TestSubscribe_RegistersForActorAndConverts(t *testing.T) {
 func TestSubscribe_SenderGetsSendID(t *testing.T) {
 	fx := newFixture()
 	sink := &fakeSink{}
-	if _, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Identity: "alice"}, sink); err != nil {
+	if _, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("alice")}, sink); err != nil {
 		t.Fatal(err)
 	}
 	fx.delivery.registered["alice"][0].Deliver(domain.Message{
@@ -62,7 +63,7 @@ func TestSubscribe_SenderGetsSendID(t *testing.T) {
 func TestSubscribe_SinkDropsMessagesOfOtherConversation(t *testing.T) {
 	fx := newFixture()
 	sink := &fakeSink{}
-	if _, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Identity: "carol"}, sink); err != nil {
+	if _, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("carol")}, sink); err != nil {
 		t.Fatal(err)
 	}
 	fx.delivery.registered["carol"][0].Deliver(domain.Message{
@@ -73,25 +74,102 @@ func TestSubscribe_SinkDropsMessagesOfOtherConversation(t *testing.T) {
 	}
 }
 
-// WS-21: 仮の身元がない、固定ユーザーでない場合は、登録しない。
+// RL-25: ログイン状態がない、無効な資格の場合は、登録しない。
 func TestSubscribe_Rejections(t *testing.T) {
 	for _, identity := range []string{"", "mallory"} {
 		fx := newFixture()
-		cancel, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Identity: identity}, &fakeSink{})
-		wantRejected(t, err, inport.ReasonIdentity)
+		cancel, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf(identity)}, &fakeSink{})
+		wantRejected(t, err, inport.ReasonSessionInvalid)
 		if cancel != nil || len(fx.delivery.registered) != 0 {
-			t.Errorf("拒否したのに、登録した(身元 %q)", identity)
+			t.Errorf("拒否したのに、登録した(%q)", identity)
 		}
 	}
 }
 
-// WS-27: 利用者を引けなかった場合は、登録しない。
+// WS-27、RL-31: ログイン状態を引けなかった場合は、登録しない。
 func TestSubscribe_UserLookupFailure(t *testing.T) {
 	fx := newFixture()
-	fx.users.findErr = errors.New("障害")
-	_, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Identity: "alice"}, &fakeSink{})
+	fx.sessions.findErr = errors.New("障害")
+	_, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("alice")}, &fakeSink{})
 	wantFailure(t, err)
 	if len(fx.delivery.registered) != 0 {
-		t.Error("利用者を引けなかったのに、登録した")
+		t.Error("ログイン状態を引けなかったのに、登録した")
+	}
+}
+
+// RL-18: 登録には、ログイン状態を結び付ける。包む口は、有効期限の後に、メッセージを渡さず、知らせを、1度だけ渡す。
+func TestSubscribe_SinkStopsAtExpiry(t *testing.T) {
+	fx := newFixture()
+	sink := &fakeSink{}
+	if _, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("bob")}, sink); err != nil {
+		t.Fatal(err)
+	}
+	if len(fx.delivery.sessions) != 1 || fx.delivery.sessions[0] != "mark-bob" {
+		t.Fatalf("登録に、ログイン状態が結び付いていない: %v", fx.delivery.sessions)
+	}
+	registered := fx.delivery.registered["bob"][0]
+	msg := domain.Message{Pair: mustPair(t, "alice", "bob"), Sender: "alice", Body: domain.RestoreBody("やあ"), Position: 1}
+
+	fx.clock.at = t0.Add(domain.SessionTTL - time.Nanosecond)
+	registered.Deliver(msg)
+	if len(sink.got) != 1 || len(sink.notices) != 0 {
+		t.Fatalf("期限の直前に、渡っていない: %v %v", sink.got, sink.notices)
+	}
+
+	fx.clock.at = t0.Add(domain.SessionTTL)
+	registered.Deliver(msg)
+	registered.Deliver(msg)
+	registered.SessionInvalidated()
+	if len(sink.got) != 1 {
+		t.Errorf("期限の後に、メッセージを渡した: %v", sink.got)
+	}
+	if len(sink.notices) != 1 || sink.notices[0] != inport.NoticeSessionInvalidated {
+		t.Errorf("知らせが、1度だけ渡っていない: %v", sink.notices)
+	}
+}
+
+// RL-18: 無効になったことを届けられると、知らせを渡す。
+func TestSubscribe_SinkNotifiesOnInvalidation(t *testing.T) {
+	fx := newFixture()
+	sink := &fakeSink{}
+	if _, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("bob")}, sink); err != nil {
+		t.Fatal(err)
+	}
+	fx.delivery.registered["bob"][0].SessionInvalidated()
+	if len(sink.notices) != 1 || sink.notices[0] != inport.NoticeSessionInvalidated {
+		t.Errorf("知らせが違う: %v", sink.notices)
+	}
+}
+
+// RL-18: 決定と、登録の間に、無効にされた場合は、登録を解除して、拒否する。口を、残さない。
+func TestSubscribe_RechecksAfterRegister(t *testing.T) {
+	fx := newFixture()
+	finds := 0
+	fx.sessions.afterFind = func() {
+		finds++
+		if finds == 1 {
+			// 最初の Find の後(登録の前)に、ログアウトされた。
+			delete(fx.sessions.rows, digestOf("cred-bob"))
+		}
+	}
+	cancel, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("bob")}, &fakeSink{})
+	wantRejected(t, err, inport.ReasonSessionInvalid)
+	if cancel != nil || fx.delivery.unregistered != 1 {
+		t.Errorf("登録を、解除していない: %d", fx.delivery.unregistered)
+	}
+
+	// 確かめ直せなかった場合も、解除して、処理の失敗とする(RL-31)。
+	fx = newFixture()
+	finds = 0
+	fx.sessions.afterFind = func() {
+		finds++
+		if finds == 1 {
+			fx.sessions.findErr = errors.New("障害")
+		}
+	}
+	_, err = fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("bob")}, &fakeSink{})
+	wantFailure(t, err)
+	if fx.delivery.unregistered != 1 {
+		t.Error("登録を、解除していない")
 	}
 }

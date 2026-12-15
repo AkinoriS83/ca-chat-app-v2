@@ -12,6 +12,14 @@ const chat = new Chat({
 
 const target = document.getElementById('app');
 if (!target) throw new Error('#app がない');
-mount(App, { target, props: { chat } });
+mount(App, {
+  target,
+  props: {
+    chat,
+    // ログインの画面へ移る。断片のない場所を、読み込み直す。
+    ontologin: () => location.assign(location.pathname),
+  },
+});
 
-void chat.start();
+// 場所の断片を読んで、渡す。案内の行き先から開いた場合は、確認のための資格を含む。
+chat.start(location.hash);

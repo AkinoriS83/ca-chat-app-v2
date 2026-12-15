@@ -1,6 +1,7 @@
 // 状態と手順が使う型。Svelte と、ブラウザの通信の機能に依らない。
 
-export type User = { id: string; displayName: string };
+// プロフィール。id は、相手を指定する値でもある。連絡先は、含まない。
+export type Profile = { id: string; handle: string; displayName: string };
 
 export type Message = {
   partnerId: string; // この端末の利用者から見た、会話の相手
@@ -27,10 +28,37 @@ export type Outgoing = {
   reason?: RejectReason;
 };
 
+// 画面。1つのページの中で、状態に応じて、切り替える。
+export type Screen = 'starting' | 'login' | 'registration-request' | 'registration-form' | 'chat';
+
+// 登録の入力の画面が示すもの。入力を求めている、資格が無効である、登録が完了した。
+export type RegistrationStep = 'input' | 'invalid' | 'completed';
+
+// 登録の完了で、サーバーが、正しくないとした項目。
+export type Field = 'handle' | 'displayName' | 'secret';
+
+// 画面の操作(ログイン、ログアウト、登録の申し込みと完了、相手の特定)が、完了しなかった理由。
+// unavailable は、操作できなかったこと(処理の失敗、応答がない、応答を得られなかった)を表す。
+export type FormError =
+  | 'contact_invalid'
+  | 'rate_limited'
+  | 'input_invalid'
+  | 'handle_taken'
+  | 'login_failed'
+  | 'partner_not_found'
+  | 'partner_is_self'
+  | 'unavailable';
+
 export type ChatState = {
-  users: User[] | 'loading' | 'failed';
-  me: User | null; // 選んだ利用者(WS-T2)
-  partner: User | null; // 開いている会話の相手(WS-T3)
+  screen: Screen;
+  startFailed: boolean; // 起動の操作が、できなかった(screen は starting のまま)
+  me: Profile | null; // ログインした利用者
+  pending: boolean; // 画面の操作の完了を、待っている
+  formError: FormError | null; // 今の画面の操作が、完了しなかった理由
+  invalidFields: Field[]; // formError が input_invalid の場合の、正しくない項目
+  requestAccepted: boolean; // 登録の申し込みが、受け付けられた
+  registration: RegistrationStep; // screen が registration-form の場合に、示すもの
+  partner: Profile | null; // 開いている会話の相手
   history: 'none' | 'loading' | 'loaded' | 'failed';
   messages: Message[]; // 開いている会話の、完了したメッセージ。position の昇順
   outgoing: Outgoing[]; // 送信を求めた順
@@ -39,15 +67,33 @@ export type ChatState = {
 
 export type Result<T> =
   | { kind: 'ok'; value: T }
-  | { kind: 'rejected'; reason: string } // 拒否の応答
+  | { kind: 'rejected'; reason: string; fields?: Field[] } // 拒否の応答。fields は、input_invalid の場合に入る
   | { kind: 'failed' } // 処理の失敗の応答
   | { kind: 'unreachable' }; // 応答を得られなかった
 
 // 通信に求める操作。api/ が実装する。
+//
+// ログイン状態を見分ける値は、通信が、login と currentSession の結果から受け取って、自分で持ち、
+// 以後の要求と、配信の接続に付ける。状態と手順は、この値を扱わない。
 export interface Transport {
-  listUsers(): Promise<Result<User[]>>;
-  readHistory(me: string, partner: string, signal: AbortSignal): Promise<Result<Message[]>>;
-  sendMessage(me: string, partner: string, sendId: string, body: string): Promise<Result<Message>>;
-  // 配信の接続を開く。戻り値は、接続を閉じる関数。
-  openStream(me: string, onMessage: (m: Message) => void): () => void;
+  // 現在のログイン状態を返す。ない場合は、null を返す。
+  currentSession(signal: AbortSignal): Promise<Result<Profile | null>>;
+  login(contact: string, secret: string, signal: AbortSignal): Promise<Result<Profile>>;
+  logout(signal: AbortSignal): Promise<Result<null>>;
+  requestRegistration(contact: string, signal: AbortSignal): Promise<Result<null>>;
+  checkRegistration(credential: string, signal: AbortSignal): Promise<Result<null>>;
+  completeRegistration(
+    credential: string,
+    handle: string,
+    displayName: string,
+    secret: string,
+    signal: AbortSignal,
+  ): Promise<Result<null>>;
+  findPartner(handle: string, signal: AbortSignal): Promise<Result<Profile>>;
+  readHistory(partner: string, signal: AbortSignal): Promise<Result<Message[]>>;
+  sendMessage(partner: string, sendId: string, body: string): Promise<Result<Message>>;
+  // 配信の接続を開く。onInvalidated は、ログイン状態が無効になった知らせを受ける。戻り値は、接続を閉じる関数。
+  openStream(onMessage: (m: Message) => void, onInvalidated: () => void): () => void;
+  // 持っている、ログイン状態を見分ける値を、消す。ログイン状態を失ったときに呼ぶ。
+  forgetSession(): void;
 }

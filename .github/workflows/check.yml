@@ -2,6 +2,7 @@
 #
 # 実行するのは、端末と同じ、1つの手順(make check。README「手順」の「検査とテスト」)である。
 # 静的な検査、自動テスト、E2Eテストの内容は、Makefile と compose.yaml が定め、ここには、書かない。
+# 手順の前に、端末と同じ形(パスワードのファイルと、環境ファイル)を、その実行に限る値で作る(ADR-0011「開発環境」)。
 # マージの条件とするには、GitHub の側で、このジョブ(check)を、必須の確認に指定する(README)。
 name: check
 
@@ -29,6 +30,13 @@ jobs:
           fetch-depth: 0
           # 取得に使う認証情報を、作業の場所に残さない。
           persist-credentials: false
+
+      # テストのための PostgreSQL のパスワード。実行のたびに、乱数から作り、実行ごとの、一時的な場所に置く。
+      # 値は、この実行の中だけで使い、リポジトリにも、ログにも、残さない。
+      - name: パスワードのファイルと、環境ファイルを作る
+        run: |
+          sh scripts/new-pg-password.sh "$RUNNER_TEMP/ca-chat-app-v2/pg-password"
+          echo "CHAT_PG_PASSWORD_FILE=$RUNNER_TEMP/ca-chat-app-v2/pg-password" > .env
 
       - name: 検査とテスト(make check)
         run: make check
