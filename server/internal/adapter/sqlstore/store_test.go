@@ -281,7 +281,7 @@ func TestSave_FailureLeavesNoConversation(t *testing.T) {
 	onEachStore(t, func(t *testing.T, tg target) {
 		s := tg.open(t)
 		// メッセージを入れる手順を、失敗させる。
-		failInserts(t, s, "messages")
+		tg.failInserts(t, s, "messages")
 		const secret = "秘密の本文"
 		_, created, err := s.Messages().Save(ctx, draft(t, "alice", "bob", 1, secret))
 		if err == nil || created {
@@ -295,7 +295,7 @@ func TestSave_FailureLeavesNoConversation(t *testing.T) {
 		}
 
 		// 失敗の後も、保管先は、使える。
-		allowInserts(t, s)
+		tg.allowInserts(t, s)
 		mustSave(t, s, draft(t, "alice", "bob", 1, "やり直し"))
 	})
 }

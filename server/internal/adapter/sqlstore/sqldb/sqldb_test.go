@@ -255,13 +255,3 @@ func TestSQLite_RejectsBadLocation(t *testing.T) {
 		}
 	}
 }
-
-// 開いた保管先の種類を、示す。
-func TestBackend(t *testing.T) {
-	if got := openPostgres(t).Backend(); got != PostgreSQL {
-		t.Errorf("PostgreSQL を開いたのに、種類が違う: %d", got)
-	}
-	if got := openSQLite(t).Backend(); got != SQLite {
-		t.Errorf("SQLite を開いたのに、種類が違う: %d", got)
-	}
-}

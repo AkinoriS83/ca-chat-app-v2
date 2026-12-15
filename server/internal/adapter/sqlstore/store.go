@@ -6,8 +6,8 @@
 // 定数の文の中に、値を書かない。
 //
 // 文は、両方の保管先が受け付ける SQL で、1度だけ書く。プレースホルダーは、番号を付けた形($1)に揃える。
-// 保管先によって、文を変える必要がある箇所だけ、保管先ごとの文を、定数として並べ、開いた保管先(sqldb.DB の Backend)に応じて、選ぶ。
-// 今、当たるのは、表の定義(schemaPostgres、schemaSQLite)と、会話の行のロック(Messages.Save)の、2箇所である。
+// 保管先によって、文を変える必要がある箇所だけ、保管先ごとの実装(dialect.go)に置く。条件文で、文を選ばない。
+// 今、当たるのは、表の定義(schema.go)と、会話の行のロック(Messages.Save)の、2箇所である。
 // 結果が、保管先の振る舞いで決まる受け入れ基準は、このパッケージのテストで、両方の保管先に対して確かめる(ADR-0016)。
 // ドメインの規則による判定(検証、認可、有効期限)は、行わない。ドメインの型を、データとして受け取り、組み立て直して返す(ADR-0003)。
 package sqlstore
@@ -23,112 +23,14 @@ import (
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
 )
 
-// lockTimeout は、PostgreSQL で、ロックを待つ時間。SQLite の、書き込みを待つ時間(sqldb)と同じ、5秒とする。
-// 端末が、操作の完了を待つ時間(10秒)より短くし、待ちが尽きた場合に、処理の失敗の応答が、端末の待ちより先に、届くようにするためである。
-const lockTimeout = 5 * time.Second
-
-// schemaPostgres と、schemaSQLite は、表の定義。起動時に、なければ作る。あらかじめ入れる行は、ない(RL-32)。
-// 2つの定義は、同じである。違いは、PostgreSQL で、整数の列を、64ビットの型にし、conversations の id を、
-// 自動で採番する列にする点だけである(SQLite では、INTEGER PRIMARY KEY が、64ビットで、自動で採番される)。
-// 表と列を、加える・変えるときは、両方を直す。
-//
-//   - users の、連絡先と、識別名の、重複を許さない制約が、重複を防ぐ(RL-07、RL-08)。値は、揃えた形で入る(RL-06)。
-//   - applications の主キー(連絡先)が、同じ連絡先の、有効な申し込みを、1つにする(RL-04)。
-//   - 資格の列(credential_digest)には、変換した値だけが入る(RL-26)。
-//   - conversations の user_low、user_high は、domain.Pair が並べ直した順の、2人のIDである。
-//     2人の組の、重複を許さない制約が、同じ2人の間の会話を、1つにする(WS-06)。id は、このパッケージの外に出さない。
-//   - messages の主キー(会話と、位置)が、会話の順序を定め、最新から、件数を限って取得するための索引になる(WS-15)。
-//   - 送信者と、送信の識別子の組の、重複を許さない制約が、同じ送信を、1つにする(WS-11)。
-//   - 時刻(sent_at_ms、expires_at_ms)は、協定世界時の、1970-01-01 00:00:00 からの経過を、ミリ秒の整数で持つ(WS-D3)。
-const schemaPostgres = `
-CREATE TABLE IF NOT EXISTS users (
-  id           TEXT PRIMARY KEY,
-  contact      TEXT NOT NULL UNIQUE,
-  handle       TEXT NOT NULL UNIQUE,
-  display_name TEXT NOT NULL,
-  secret_hash  TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS applications (
-  contact           TEXT PRIMARY KEY,
-  credential_digest TEXT NOT NULL UNIQUE,
-  expires_at_ms     BIGINT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS sessions (
-  credential_digest TEXT PRIMARY KEY,
-  mark              TEXT NOT NULL UNIQUE,
-  user_id           TEXT NOT NULL REFERENCES users (id),
-  expires_at_ms     BIGINT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS conversations (
-  id        BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  user_low  TEXT NOT NULL,
-  user_high TEXT NOT NULL,
-  UNIQUE (user_low, user_high)
-);
-
-CREATE TABLE IF NOT EXISTS messages (
-  conversation_id BIGINT NOT NULL REFERENCES conversations (id),
-  position        BIGINT NOT NULL,
-  sender_id       TEXT NOT NULL,
-  send_id         TEXT NOT NULL,
-  body            TEXT NOT NULL,
-  sent_at_ms      BIGINT NOT NULL,
-  PRIMARY KEY (conversation_id, position),
-  UNIQUE (sender_id, send_id)
-);
-`
-
-const schemaSQLite = `
-CREATE TABLE IF NOT EXISTS users (
-  id           TEXT PRIMARY KEY,
-  contact      TEXT NOT NULL UNIQUE,
-  handle       TEXT NOT NULL UNIQUE,
-  display_name TEXT NOT NULL,
-  secret_hash  TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS applications (
-  contact           TEXT PRIMARY KEY,
-  credential_digest TEXT NOT NULL UNIQUE,
-  expires_at_ms     INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS sessions (
-  credential_digest TEXT PRIMARY KEY,
-  mark              TEXT NOT NULL UNIQUE,
-  user_id           TEXT NOT NULL REFERENCES users (id),
-  expires_at_ms     INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS conversations (
-  id        INTEGER PRIMARY KEY,
-  user_low  TEXT NOT NULL,
-  user_high TEXT NOT NULL,
-  UNIQUE (user_low, user_high)
-);
-
-CREATE TABLE IF NOT EXISTS messages (
-  conversation_id INTEGER NOT NULL REFERENCES conversations (id),
-  position        INTEGER NOT NULL,
-  sender_id       TEXT NOT NULL,
-  send_id         TEXT NOT NULL,
-  body            TEXT NOT NULL,
-  sent_at_ms      INTEGER NOT NULL,
-  PRIMARY KEY (conversation_id, position),
-  UNIQUE (sender_id, send_id)
-);
-`
-
 // Store は、開いた保管先。出力ポートを、自身では、実装しない。
 //
 // 出力ポートごとに、実装する型を、1つ置く(Users、Accounts、Applications、Sessions、Messages)。
 // 1つの型が、複数の出力ポートを実装する形にしない。出力ポートが、同じ名前の操作を持つと、実装できなくなるためである。
 // どの型も、Store と、同じ保管先を指す。
 type Store struct {
-	db *sqldb.DB
+	db      *sqldb.DB
+	dialect dialect
 }
 
 // InMemory は、SQLite の、インメモリデータベースを表す、保管の場所の指定。
@@ -143,7 +45,7 @@ func OpenPostgres(ctx context.Context, url, password string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return prepare(ctx, db)
+	return prepare(ctx, db, postgresDialect{})
 }
 
 // OpenSQLite は、SQLite を開き、表がなければ作る。
@@ -154,25 +56,16 @@ func OpenSQLite(ctx context.Context, location string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return prepare(ctx, db)
+	return prepare(ctx, db, sqliteDialect{})
 }
 
-// prepare は、開いた保管先に、表がなければ作る。
-func prepare(ctx context.Context, db *sqldb.DB) (*Store, error) {
-	var err error
-	switch db.Backend() {
-	case sqldb.PostgreSQL:
-		_, err = db.Exec(ctx, schemaPostgres)
-	case sqldb.SQLite:
-		_, err = db.Exec(ctx, schemaSQLite)
-	default:
-		err = errors.New("知らない保管先である")
-	}
-	if err != nil {
+// prepare は、開いた保管先に、表がなければ作る。d は、その保管先の実装である。
+func prepare(ctx context.Context, db *sqldb.DB, d dialect) (*Store, error) {
+	if err := d.createTables(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqlstore: 表を作れなかった: %w", err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dialect: d}, nil
 }
 
 // Close は、保管先を閉じる。
@@ -184,13 +77,14 @@ func (s *Store) Close() error {
 
 // Messages は、outport.MessageStore の実装。
 type Messages struct {
-	db *sqldb.DB
+	db      *sqldb.DB
+	dialect dialect
 }
 
 var _ outport.MessageStore = Messages{}
 
 // Messages は、メッセージと、会話の保管を返す。
-func (s *Store) Messages() Messages { return Messages{db: s.db} }
+func (s *Store) Messages() Messages { return Messages{db: s.db, dialect: s.dialect} }
 
 // FindBySend は、送信者と、送信の識別子が同じメッセージを、既に保管していれば、返す。
 func (s Messages) FindBySend(ctx context.Context, sender domain.UserID, sendID domain.SendID) (domain.Message, bool, error) {
@@ -233,23 +127,14 @@ func (s Messages) Save(ctx context.Context, draft domain.Draft) (domain.Message,
 	err := s.db.InTx(ctx, func(tx *sqldb.Tx) error {
 		// 1. 会話を入れる。2人の組の制約に当たった場合は、何もしない(既にある会話に、メッセージを入れる。WS-06)。
 		//    同じ2人の会話を、同時に入れようとした場合は、先のトランザクションの終わりを待つ。
-		//    続けて、会話の行を引く。PostgreSQL では、ロックして引く(保管先ごとの文)。
+		//    続けて、会話の行を引く。PostgreSQL では、ロックして引く(保管先ごとの実装)。
 		if _, err := tx.Exec(ctx, `
 INSERT INTO conversations (user_low, user_high) VALUES ($1, $2)
 ON CONFLICT (user_low, user_high) DO NOTHING`, low, high); err != nil {
 			return fmt.Errorf("sqlstore: 会話を保管できなかった: %w", err)
 		}
 		var conversationID int64
-		var row sqldb.Row
-		switch s.db.Backend() {
-		case sqldb.PostgreSQL:
-			row = tx.QueryRow(ctx, `SELECT id FROM conversations WHERE user_low = $1 AND user_high = $2 FOR UPDATE`, low, high)
-		case sqldb.SQLite:
-			row = tx.QueryRow(ctx, `SELECT id FROM conversations WHERE user_low = $1 AND user_high = $2`, low, high)
-		default:
-			return errors.New("sqlstore: 知らない保管先である")
-		}
-		if found, err := row.Scan(&conversationID); err != nil || !found {
+		if found, err := s.dialect.conversationForSave(ctx, tx, low, high).Scan(&conversationID); err != nil || !found {
 			return fmt.Errorf("sqlstore: 会話を引けなかった: %w", errors.Join(err, errNotFound(found)))
 		}
 

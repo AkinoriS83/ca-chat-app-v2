@@ -9,8 +9,8 @@
 // 保管先に合わせて、文を書き換えることも、しない(レビューで確かめる)。
 //
 // 保管先を開く操作を、保管先ごとに持つ(OpenPostgres、OpenSQLite)。橋渡しは、1つである。
-// 開いた保管先が、どちらであるかは、DB の Backend が示す。保管先によって、文を変える必要がある箇所では、
-// アダプターが、これを見て、保管先ごとの、定数の文を選ぶ(ADR-0016)。
+// 開いた保管先が、どちらであるかを、示す操作は、持たない。保管先ごとの文は、アダプターが、
+// 保管先ごとの実装から、定数として渡す(ADR-0016)。
 package sqldb
 
 import (
@@ -26,16 +26,6 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	// SQLite のドライバ(名前は "sqlite")を、登録する。
 	_ "modernc.org/sqlite"
-)
-
-// Backend は、保管先の種類。
-type Backend int
-
-const (
-	// PostgreSQL は、動作検証と、通常の起動の保管先(ADR-0011)。
-	PostgreSQL Backend = iota + 1
-	// SQLite は、自動テストと、E2Eテストの保管先(ADR-0011)。
-	SQLite
 )
 
 // InMemory は、SQLite の、インメモリデータベースを表す、保管の場所の指定。
@@ -72,12 +62,8 @@ type runner interface {
 
 // DB は、開いた保管先。
 type DB struct {
-	db      *sql.DB
-	backend Backend
+	db *sql.DB
 }
-
-// Backend は、開いた保管先の種類を返す。
-func (d *DB) Backend() Backend { return d.backend }
 
 // Tx は、1つのトランザクション。InTx の関数の中でだけ、使える。
 type Tx struct {
@@ -124,7 +110,7 @@ func OpenPostgres(ctx context.Context, url, password string, lockTimeout time.Du
 		_ = db.Close()
 		return nil, fmt.Errorf("sqldb: 保管先に、接続できなかった: %w", err)
 	}
-	return &DB{db: db, backend: PostgreSQL}, nil
+	return &DB{db: db}, nil
 }
 
 // OpenSQLite は、SQLite を開く。
@@ -153,7 +139,7 @@ func OpenSQLite(ctx context.Context, location string) (*DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqldb: 保管先に、接続できなかった: %w", err)
 	}
-	return &DB{db: db, backend: SQLite}, nil
+	return &DB{db: db}, nil
 }
 
 // Close は、保管先を閉じる。

@@ -148,7 +148,7 @@ func TestRegister_FailureKeepsApplication(t *testing.T) {
 	onEachStore(t, func(t *testing.T, tg target) {
 		s := tg.open(t)
 		apply(t, s, "alice@example.com", "cred-a")
-		failInserts(t, s, "users")
+		tg.failInserts(t, s, "users")
 		alice := account("id-alice", "alice@example.com", "alice_01", "アリス")
 		err := s.Accounts().Register(ctx, digest("cred-a"), alice)
 		if err == nil || errors.Is(err, outport.ErrApplicationNotFound) || errors.Is(err, outport.ErrHandleTaken) {
@@ -163,7 +163,7 @@ func TestRegister_FailureKeepsApplication(t *testing.T) {
 		if _, found, _ := s.Applications().Find(ctx, digest("cred-a")); !found {
 			t.Error("失敗したのに、申し込みが消えた(資格が、使用済みになった)")
 		}
-		allowInserts(t, s)
+		tg.allowInserts(t, s)
 		if err := s.Accounts().Register(ctx, digest("cred-a"), alice); err != nil {
 			t.Errorf("失敗の後に、やり直せない: %v", err)
 		}

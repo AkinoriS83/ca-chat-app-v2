@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/sqlstore/sqldb"
 )
 
 // 出力ポートの約束を確かめるテストは、1組であり、同じテストを、両方の保管先に対して実行する(ADR-0016)。
@@ -32,6 +30,9 @@ type target struct {
 	// openDurable は、空の保管先を、通常の起動と同じ、接続の指定で開く。SQLite では、一時的なファイルである。
 	// 同時の書き込みと、開き直しのテストが使う。reopen は、同じ保管データを、もう1度開く。
 	openDurable func(t *testing.T) (s *Store, reopen func(t *testing.T) *Store)
+	// failInserts は、table への、行の追加を、失敗させる。allowInserts は、元に戻す。
+	failInserts  func(t *testing.T, s *Store, table string)
+	allowInserts func(t *testing.T, s *Store)
 }
 
 var targets = []target{
@@ -41,6 +42,8 @@ var targets = []target{
 		openDurable: func(t *testing.T) (*Store, func(t *testing.T) *Store) {
 			return openPostgres(t), connectPostgres
 		},
+		failInserts:  failInsertsPostgres,
+		allowInserts: allowInsertsPostgres,
 	},
 	{
 		name: "sqlite",
@@ -49,6 +52,8 @@ var targets = []target{
 			path := filepath.Join(t.TempDir(), "chat.db")
 			return openSQLite(t, path), func(t *testing.T) *Store { return openSQLite(t, path) }
 		},
+		failInserts:  failInsertsSQLite,
+		allowInserts: allowInsertsSQLite,
 	},
 }
 
@@ -108,69 +113,70 @@ func openSQLite(t *testing.T, location string) *Store {
 	return s
 }
 
-// failInserts は、table への、行の追加を、失敗させる。PostgreSQL では、テストの終わりに、元に戻す
-// (SQLite の保管データは、テストごとに、捨てる)。
-func failInserts(t *testing.T, s *Store, table string) {
+// failInsertsPostgres は、PostgreSQL で、table への、行の追加を、失敗させる。テストの終わりに、元に戻す。
+func failInsertsPostgres(t *testing.T, s *Store, table string) {
 	t.Helper()
-	var err error
-	switch s.db.Backend() {
-	case sqldb.PostgreSQL:
-		if _, err := s.db.Exec(ctx, `
+	if _, err := s.db.Exec(ctx, `
 CREATE OR REPLACE FUNCTION fail_insert() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'テストのための失敗';
 END $$`); err != nil {
-			t.Fatal(err)
-		}
-		switch table {
-		case "messages":
-			_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_insert BEFORE INSERT ON messages FOR EACH ROW EXECUTE FUNCTION fail_insert()`)
-		case "users":
-			_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_insert BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION fail_insert()`)
-		default:
-			t.Fatalf("知らない表: %s", table)
-		}
-		t.Cleanup(func() { allowInserts(t, s) })
-	case sqldb.SQLite:
-		switch table {
-		case "messages":
-			_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_insert BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`)
-		case "users":
-			_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_insert BEFORE INSERT ON users BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`)
-		default:
-			t.Fatalf("知らない表: %s", table)
-		}
+		t.Fatal(err)
+	}
+	var err error
+	switch table {
+	case "messages":
+		_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_insert BEFORE INSERT ON messages FOR EACH ROW EXECUTE FUNCTION fail_insert()`)
+	case "users":
+		_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_insert BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION fail_insert()`)
 	default:
-		t.Fatalf("知らない保管先: %d", s.db.Backend())
+		t.Fatalf("知らない表: %s", table)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { allowInsertsPostgres(t, s) })
+}
+
+// allowInsertsPostgres は、failInsertsPostgres を、元に戻す。何度呼んでもよい。
+func allowInsertsPostgres(t *testing.T, _ *Store) {
+	t.Helper()
+	// 保管先を閉じた後の、後始末では、新しく開く。
+	url, password := postgresTarget(t)
+	fresh, err := OpenPostgres(ctx, url, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fresh.Close() }()
+	if _, err := fresh.db.Exec(ctx, `DROP TRIGGER IF EXISTS fail_insert ON messages`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.db.Exec(ctx, `DROP TRIGGER IF EXISTS fail_insert ON users`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// failInsertsSQLite は、SQLite で、table への、行の追加を、失敗させる。保管データは、テストごとに、捨てるため、後始末は、しない。
+func failInsertsSQLite(t *testing.T, s *Store, table string) {
+	t.Helper()
+	var err error
+	switch table {
+	case "messages":
+		_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_insert BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`)
+	case "users":
+		_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_insert BEFORE INSERT ON users BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`)
+	default:
+		t.Fatalf("知らない表: %s", table)
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-// allowInserts は、failInserts を、元に戻す。PostgreSQL では、何度呼んでもよい。
-func allowInserts(t *testing.T, s *Store) {
+// allowInsertsSQLite は、failInsertsSQLite を、元に戻す。
+func allowInsertsSQLite(t *testing.T, s *Store) {
 	t.Helper()
-	switch s.db.Backend() {
-	case sqldb.PostgreSQL:
-		// 保管先を閉じた後の、後始末では、新しく開く。
-		url, password := postgresTarget(t)
-		fresh, err := OpenPostgres(ctx, url, password)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer func() { _ = fresh.Close() }()
-		if _, err := fresh.db.Exec(ctx, `DROP TRIGGER IF EXISTS fail_insert ON messages`); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := fresh.db.Exec(ctx, `DROP TRIGGER IF EXISTS fail_insert ON users`); err != nil {
-			t.Fatal(err)
-		}
-	case sqldb.SQLite:
-		if _, err := s.db.Exec(ctx, `DROP TRIGGER fail_insert`); err != nil {
-			t.Fatal(err)
-		}
-	default:
-		t.Fatalf("知らない保管先: %d", s.db.Backend())
+	if _, err := s.db.Exec(ctx, `DROP TRIGGER fail_insert`); err != nil {
+		t.Fatal(err)
 	}
 }
