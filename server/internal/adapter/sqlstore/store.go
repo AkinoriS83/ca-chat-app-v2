@@ -114,9 +114,7 @@ var errSameSend = errors.New("sqlstore: 同じ送信を、既に保管してい�
 // Save は、会話がなければ成立させ、メッセージを保管する。1つのトランザクションで行う。
 //
 // 位置は、出力ポートの約束の通り、会話ごとの、1から始まる連番とする。
-// PostgreSQL は、書き込みを、並行して行うため、会話の行を、ロックしてから、次の位置を決める。
-// 同じ会話への保管は、ロックを得る時点で、先のトランザクションの終わりを待ち、順に行われる。アプリの側の排他には、依らない。
-// SQLite は、トランザクションを、書き込みとして始めるため、書き込みが、1つずつ順に行われる。行のロックは、要らず、文法にもない。
+// 同じ会話への保管は、会話の行を引く操作(dialect の conversationForSave)の約束により、順に行われる。アプリの側の排他には、依らない。
 // 主キーの制約が、手順の誤りに対する保証になる。
 // 途中で失敗した場合は、取り消す。会話だけが残ることは、ない(WS-27)。
 func (s Messages) Save(ctx context.Context, draft domain.Draft) (domain.Message, bool, error) {
@@ -127,7 +125,7 @@ func (s Messages) Save(ctx context.Context, draft domain.Draft) (domain.Message,
 	err := s.db.InTx(ctx, func(tx *sqldb.Tx) error {
 		// 1. 会話を入れる。2人の組の制約に当たった場合は、何もしない(既にある会話に、メッセージを入れる。WS-06)。
 		//    同じ2人の会話を、同時に入れようとした場合は、先のトランザクションの終わりを待つ。
-		//    続けて、会話の行を引く。PostgreSQL では、ロックして引く(保管先ごとの実装)。
+		//    続けて、会話の行を引く(保管先ごとの実装)。
 		if _, err := tx.Exec(ctx, `
 INSERT INTO conversations (user_low, user_high) VALUES ($1, $2)
 ON CONFLICT (user_low, user_high) DO NOTHING`, low, high); err != nil {
@@ -138,7 +136,7 @@ ON CONFLICT (user_low, user_high) DO NOTHING`, low, high); err != nil {
 			return fmt.Errorf("sqlstore: 会話を引けなかった: %w", errors.Join(err, errNotFound(found)))
 		}
 
-		// 2. 次の位置を決める。メッセージがない場合は、1とする。PostgreSQL でも、ロックを得た後の文であるため、先に終わった保管が、見える。
+		// 2. 次の位置を決める。メッセージがない場合は、1とする。会話の行を引いた後の文であるため、先に終わった保管が、見える。
 		if _, err := tx.QueryRow(ctx,
 			`SELECT COALESCE(MAX(position), 0) + 1 FROM messages WHERE conversation_id = $1`, conversationID).Scan(&position); err != nil {
 			return fmt.Errorf("sqlstore: 位置を決められなかった: %w", err)

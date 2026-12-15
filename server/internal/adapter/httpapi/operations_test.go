@@ -230,7 +230,7 @@ func TestHistory_PartnerFromPathIsPassedAsIs(t *testing.T) {
 
 // WS-26: 処理の失敗の応答の本体は、符号だけである。内部のエラーの文面を、含めない。ログには、文面と、経路の名前を書く。
 func TestFailure_ResponseHasCodeOnly(t *testing.T) {
-	internal := errors.New("sqlitestore: no such table: messages (modernc.org/sqlite v1.64.0, store.go:123)")
+	internal := errors.New("sqlstore: no such table: messages (modernc.org/sqlite v1.64.0, store.go:123)")
 	fx := newFixture(t)
 	fx.request.err, fx.check.err, fx.complete.err = internal, internal, internal
 	fx.login.err, fx.logout.err, fx.current.err, fx.find.err = internal, internal, internal, internal

@@ -126,7 +126,7 @@ func TestRegister_HandleTakenKeepsApplication(t *testing.T) {
 	})
 }
 
-// 連絡先が、既に登録されていた場合は、資格が無効な場合と、同じ結果にする。
+// RL-03、RL-08: 連絡先が、既に登録されていた場合は、利用者を作らず、資格が無効な場合と、同じ結果にする。
 func TestRegister_ContactAlreadyRegistered(t *testing.T) {
 	onEachStore(t, func(t *testing.T, tg target) {
 		s := tg.open(t)
