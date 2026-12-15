@@ -25,9 +25,8 @@ import (
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/interval"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/memdelivery"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/memratelimit"
-	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/pgstore"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/slogevents"
-	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/sqlitestore"
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/sqlstore"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
@@ -187,23 +186,26 @@ type stores struct {
 	close        func() error
 }
 
-// openStores は、起動時の指定に応じて、保管のアダプターの、どちらか一方だけを生成する(ADR-0011)。
+// openStores は、起動時の指定に応じて、2つの保管先の、どちらか一方だけを開く(ADR-0011)。
+// 受け取る、保管のアダプターの型は、保管先に依らず、同じである(ADR-0016)。
 func openStores(ctx context.Context, opts options) (stores, error) {
+	var store *sqlstore.Store
 	if opts.pgURL != "" {
 		// パスワードは、ファイルから読み、接続の設定に入れる。末尾の改行は、除く。エラーの文面に、内容を含めない。
 		raw, err := os.ReadFile(opts.pgPasswordFile)
 		if err != nil {
 			return stores{}, fmt.Errorf("-pg-password-file のファイルを、読めなかった: %w", err)
 		}
-		store, err := pgstore.Open(ctx, opts.pgURL, strings.TrimRight(string(raw), "\r\n"))
+		store, err = sqlstore.OpenPostgres(ctx, opts.pgURL, strings.TrimRight(string(raw), "\r\n"))
 		if err != nil {
 			return stores{}, err
 		}
-		return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), sessions: store.Sessions(), messages: store.Messages(), close: store.Close}, nil
-	}
-	store, err := sqlitestore.Open(ctx, opts.db)
-	if err != nil {
-		return stores{}, err
+	} else {
+		var err error
+		store, err = sqlstore.OpenSQLite(ctx, opts.db)
+		if err != nil {
+			return stores{}, err
+		}
 	}
 	return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), sessions: store.Sessions(), messages: store.Messages(), close: store.Close}, nil
 }

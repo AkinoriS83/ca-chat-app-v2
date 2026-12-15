@@ -25,11 +25,10 @@ linters:
           list-mode: lax
           files:
             - $all
-            - "!**/internal/adapter/sqlitestore/sqlitedb/**"
-            - "!**/internal/adapter/pgstore/pgdb/**"
+            - "!**/internal/adapter/sqlstore/sqldb/**"
           deny:
             - pkg: database/sql
-              desc: 保管に関わる標準ライブラリは、問い合わせを発行する口(sqlitedb、pgdb)だけが使える(ADR-0011)
+              desc: 保管に関わる標準ライブラリは、問い合わせを発行する口(sqldb)だけが使える(ADR-0011)
         # 秘密の変換の実装は、秘密のアダプターだけが import できる(ADR-0012)。
         secret-hashing:
           list-mode: lax

@@ -117,7 +117,7 @@ make check
 | `secrets` | 秘密を含めていないことの確認(gitleaks)。リポジトリの履歴と、作業中のファイル |
 | `lockfiles` | 依存物の版を固定する、ロックファイルがあることの確認 |
 | `server-lint` | サーバー: 書式(`gofmt`)、静的な検査(golangci-lint)、構造の検査(go-arch-lint) |
-| `server-test` | サーバー: 自動テスト(`go test -race ./...`)。保管のアダプターのテストは、SQLite と、テストのための PostgreSQL(保管データは、メモリの上)の、両方に対して行う。終わった後に、テストのための PostgreSQL を、止めて、消す |
+| `server-test` | サーバー: 自動テスト(`go test -race ./...`)。保管のアダプターのテストは、同じテストを、SQLite と、テストのための PostgreSQL(保管データは、メモリの上)の、両方に対して行う([ADR-0016](docs/adr/0016-store-adapter-composition.md))。終わった後に、テストのための PostgreSQL を、止めて、消す |
 | `client-check` | クライアント: 型の検査(svelte-check)、ESLint、自動テスト(Vitest) |
 | `build` | イメージのビルド(クライアントの配布物と、サーバーの実行ファイル) |
 | `external-refs` | 配布物が、外部のオリジンを指していないことの確認(`scripts/check-external-refs.sh`) |

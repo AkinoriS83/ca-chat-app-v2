@@ -39,10 +39,8 @@ server/                      サーバー(Go のモジュールの根)
   internal/usecase/outport/  出力ポート
   internal/adapter/httpapi/        アダプター(入力側): ハンドラー
   internal/adapter/interval/       アダプター(入力側): 定期的な処理の入口
-  internal/adapter/sqlitestore/    アダプター(出力側): 保管(SQLite)
-    sqlitedb/                      問い合わせを発行する口
-  internal/adapter/pgstore/        アダプター(出力側): 保管(PostgreSQL)
-    pgdb/                          問い合わせを発行する口
+  internal/adapter/sqlstore/       アダプター(出力側): 保管(PostgreSQL、SQLite)
+    sqldb/                         問い合わせを発行する口
   internal/adapter/argon2hasher/   アダプター(出力側): 秘密の変換と照合
   internal/adapter/fileguidance/   アダプター(出力側): 案内を、ファイルに書き出す
   internal/adapter/memratelimit/   アダプター(出力側): 上限を数える値の保持
@@ -70,12 +68,11 @@ e2e/                         E2Eテスト(Playwright)
 | `internal/usecase` | ユースケース | `domain`、`inport`、`outport` | なし |
 | `internal/adapter/httpapi` | アダプター(入力側) | `inport` | `github.com/coder/websocket` |
 | `internal/adapter/interval` | アダプター(入力側) | `inport` | なし |
-| `internal/adapter/sqlitestore`、`internal/adapter/pgstore` | アダプター(出力側) | `outport`、`domain`、自分の口 | なし |
-| `sqlitestore/sqlitedb` | アダプター(出力側)の一部 | なし | `modernc.org/sqlite` |
-| `pgstore/pgdb` | アダプター(出力側)の一部 | なし | `github.com/jackc/pgx/v5` |
+| `internal/adapter/sqlstore` | アダプター(出力側) | `outport`、`domain`、自分の口(`sqldb`) | なし |
+| `sqlstore/sqldb` | アダプター(出力側)の一部 | なし | `github.com/jackc/pgx/v5`、`modernc.org/sqlite` |
 | `internal/adapter/argon2hasher` | アダプター(出力側) | `outport`、`domain` | `golang.org/x/crypto` |
 | `internal/adapter/fileguidance`、`memratelimit`、`slogevents`、`memdelivery` | アダプター(出力側) | `outport`、`domain` | なし |
-| `cmd/server` | 組み立て | `usecase`、`inport`、`outport`、9つのアダプター | なし。テストのファイルだけが、`github.com/coder/websocket` を使う |
+| `cmd/server` | 組み立て | `usecase`、`inport`、`outport`、8つのアダプター | なし。テストのファイルだけが、`github.com/coder/websocket` を使う |
 
 - 表は、テストのファイルを含む。テストのファイルも、同じ規則に従う([ADR-0008](adr/0008-check-and-test-tools.md)「テストの割り当て」)。
 - パッケージを加えるときは、`server/.go-arch-lint.yml` で、層を割り当てる。
@@ -214,7 +211,7 @@ e2e/                         E2Eテスト(Playwright)
 
 ### 定期的な処理
 
-- 「期限、期間から1時間のうちに消す」(RL-10)と、有効期限の到来の知らせ(RL-18)は、ビジネスルールであり、ユースケース(`Sweep`)に置く。組み立てには、処理を書けず([ADR-0003](adr/0003-layer-composition.md)「組み立て」)、保管のアダプターが、自分で消す形は、規則を、2つのアダプターに書くことになるためである。
+- 「期限、期間から1時間のうちに消す」(RL-10)と、有効期限の到来の知らせ(RL-18)は、ビジネスルールであり、ユースケース(`Sweep`)に置く。組み立てには、処理を書けず([ADR-0003](adr/0003-layer-composition.md)「組み立て」)、保管のアダプターが、自分で消す形は、規則を、アダプターに書くことになるためである。
 - 入口は、入力側のアダプター(`interval`)であり、1分ごとに、`Sweep` を呼ぶ。
 - `Sweep` は、`SessionStore.DeleteExpired`、`DeliveryRegistry.Invalidate`、`ApplicationStore.DeleteExpired`、`RateLimiter.Purge` の順に呼ぶ。1つが失敗しても、残りを行い、最初の失敗を返す。
 
@@ -358,14 +355,18 @@ e2e/                         E2Eテスト(Playwright)
 
 `inport.Sweep` を、1分ごと(`Period`)に呼びます。失敗は、処理の失敗として、ログに書き、次の回も呼びます。停止の合図で、終わります。判定を、持ちません。
 
-### 保管(`internal/adapter/sqlitestore`、`internal/adapter/pgstore`)
+### 保管(`internal/adapter/sqlstore`)
 
-2つのアダプターが、同じ5つの出力ポートを、同じ約束で実装します。コードとテストを、共通にしません([ADR-0011](adr/0011-runtime-store.md)、[観察記録](observations.md) O-8)。
+1つのアダプターが、5つの出力ポートを実装し、2つの保管先(PostgreSQL、SQLite)を、同じコードで扱います([ADR-0016](adr/0016-store-adapter-composition.md))。
 
-- 出力ポートごとに、実装する型を、1つ置く(`Users`、`Accounts`、`Applications`、`Sessions`、`Messages`)。`Store` は、開いた保管先を表し、出力ポートを、実装しない。組み立ては、`store.Users()` などで、型を受け取る(「レビューで確かめる事項」)。
-- SQL と、保管先に固有の記述は、それぞれのパッケージの中だけにある。文は、定数として書き、値は、すべて、プレースホルダーで渡す(WS-24、RL-29)。
+- 出力ポートごとに、実装する型を、1つ置く(`Users`、`Accounts`、`Applications`、`Sessions`、`Messages`)。保管先ごとには、持たない。`Store` は、開いた保管先を表し、出力ポートを、実装しない。組み立ては、`store.Users()` などで、型を受け取る(「レビューで確かめる事項」)。
+- 開く操作を、保管先ごとに持つ(`OpenPostgres`、`OpenSQLite`)。どちらも、同じ型(`*Store`)を返す。組み立ては、起動時の指定から、どちらを呼ぶかを決める。
+- SQL と、保管先に固有の記述は、このパッケージの中だけにある。文は、定数として書き、値は、すべて、プレースホルダーで渡す(WS-24、RL-29)。
+- 文は、両方の保管先が受け付ける SQL で、1度だけ書く。プレースホルダーは、番号を付けた形(`$1`)に揃える。
+- 保管先によって、文を変える必要がある箇所は、その操作だけを持つ、公開しないインターフェイス(`dialect`)と、保管先ごとの実装(`postgresDialect`、`sqliteDialect`)に置く(`dialect.go`)。実装は、自分の保管先の文を、定数として、口に渡す。どの実装を使うかは、開く操作が決め、`Store` が持つ。保管先の種類を見て、条件文で、文を選ばない。今、当たるのは、表を作る操作(`createTables`)と、`Save` の、会話の行を引く操作(`conversationForSave`。PostgreSQL だけ、`FOR UPDATE` を付ける)の、2つである。
+- 表の定義(`schemaPostgres`、`schemaSQLite`)は、専用のファイル(`schema.go`)に、2つを並べて置く。
 
-表の定義は、次の通りです(PostgreSQL のもの)。SQLite では、`BIGINT` が `INTEGER` に、`conversations.id` が `INTEGER PRIMARY KEY` になります。表は、起動時に、なければ作ります。あらかじめ入れる行は、ありません(RL-32)。移行の道具は、ありません。
+表の定義は、次の通りです(PostgreSQL のもの)。SQLite では、`BIGINT` が `INTEGER` に、`conversations.id` が `INTEGER PRIMARY KEY` になります。表と列を、加える・変えるときは、2つの定義の両方を直します。表は、起動時に、なければ作ります。あらかじめ入れる行は、ありません(RL-32)。移行の道具は、ありません。
 
 ```sql
 CREATE TABLE IF NOT EXISTS users (
@@ -416,21 +417,22 @@ CREATE TABLE IF NOT EXISTS messages (
 - `messages` の主キーが、会話の順序を定める(WS-15)。送信者と、送信の識別子の組の制約が、同じ送信を、1つにする(WS-11)。
 - 時刻(`sent_at_ms`、`expires_at_ms`)は、協定世界時の、1970-01-01 00:00:00 からの経過を、ミリ秒の整数で持つ(WS-D3、R-7)。
 
-**問い合わせを発行する口**(`sqlitedb`、`pgdb`。[ADR-0011](adr/0011-runtime-store.md))
+**問い合わせを発行する口**(`sqlstore/sqldb`。[ADR-0011](adr/0011-runtime-store.md)、[ADR-0016](adr/0016-store-adapter-composition.md))
 
-- 保管に関わる標準ライブラリ(`database/sql`)と、ドライバを `import` できるのは、口だけである。
-- 口が見せる操作は、開く、閉じる、実行(`Exec`)、1行の取得(`QueryRow`)、複数行の取得(`Query`)、トランザクション(`InTx`)である。
-- 文を受け取る引数は、口の、公開しない、文字列の型である。口の外から渡せる文は、文字列の定数に限られる。
+- 保管に関わる標準ライブラリ(`database/sql`)と、2つのドライバを `import` できるのは、口だけである。
+- 口が見せる操作は、開く(`OpenPostgres`、`OpenSQLite`)、閉じる、実行(`Exec`)、1行の取得(`QueryRow`)、複数行の取得(`Query`)、トランザクション(`InTx`)である。`database/sql` への橋渡しは、1つである。
+- 文を受け取る引数は、口の、公開しない、文字列の型である。口の外から渡せる文は、文字列の定数に限られる。保管先ごとの文も、定数として、口に渡る。口は、文を、保管先に合わせて、書き換えない。開いた保管先が、どちらであるかを、示す操作は、持たない。
 
 **同時の書き込み**
 
 | 操作 | SQLite | PostgreSQL |
 |---|---|---|
-| `Save` の位置 | トランザクションを、書き込みとして始め、書き込みを、1つずつ行う | 会話を入れた後に、会話の行を、ロックして引き、その後で、次の位置を決める |
-| `Register` | 申し込みを消し(消えた行がなければ、`ErrApplicationNotFound`)、利用者を、制約に当たれば、何もしない書き方で入れる。入らなかった場合は、取り消して、連絡先が登録済みなら `ErrApplicationNotFound`、そうでなければ `ErrHandleTaken` を返す | 同じ手順。同じ申し込みの完了は、申し込みの行を消す時点で、先のトランザクションの終わりを待つ |
+| `Save` の位置 | トランザクションを、書き込みとして始め、書き込みを、1つずつ行う | 会話を入れた後に、会話の行を、ロックして引き(保管先ごとの実装)、その後で、次の位置を決める |
+| `Register` | 申し込みを消し(消えた行がなければ、`ErrApplicationNotFound`)、利用者を、制約に当たれば、何もしない書き方で入れる。入らなかった場合は、取り消して、連絡先が登録済みなら `ErrApplicationNotFound`、そうでなければ `ErrHandleTaken` を返す | 同じ文。同じ申し込みの完了は、申し込みの行を消す時点で、先のトランザクションの終わりを待つ |
 | `Replace` | 連絡先の制約に当たれば、資格と期限を書き換える、1つの文 | 同じ |
 | ログイン状態の `Delete` | 消した行を返す、1つの文 | 同じ |
 
+- 文は、`Save` の、会話の行を引く文のほかは、2つの保管先で、同じである。表が示すのは、同じ文が、保管先ごとに、どう働くかである。
 - 重複は、どちらの保管先でも、入った行の数で見分け、エラーの中身は、見ない。保管のアダプターは、ドライバを `import` しない。
 
 **接続の指定**
@@ -505,17 +507,17 @@ CREATE TABLE IF NOT EXISTS messages (
 
 ## 検査とテスト
 
-道具と、テストの割り当ての決まりは、[ADR-0008](adr/0008-check-and-test-tools.md)、[ADR-0011](adr/0011-runtime-store.md) が、手順とターゲットは、README「検査とテスト」が定めています。
+道具と、テストの割り当ての決まりは、[ADR-0008](adr/0008-check-and-test-tools.md)、[ADR-0011](adr/0011-runtime-store.md)、[ADR-0016](adr/0016-store-adapter-composition.md) が、手順とターゲットは、README「検査とテスト」が定めています。
 
 ### 構造の検査が、止めるものと、止めないもの
 
 | 検査 | 設定 | 止めるもの |
 |---|---|---|
 | go-arch-lint | `server/.go-arch-lint.yml` | 「サーバーの層と、パッケージ」の表にない、サーバーの中のパッケージの `import`。部品ごとに許していない、外部の依存物の `import`。層を割り当てていないパッケージ。組み立てが、アダプターの値を、そのまま、ユースケースに渡す記述(注入の検査) |
-| golangci-lint の depguard | `server/.golangci.yml` | ドメインと、ユースケースの層が、`net/http` を `import` すること。口(`sqlitedb`、`pgdb`)のほかが、`database/sql` を `import` すること。`argon2hasher` のほかが、`golang.org/x/crypto` を `import` すること |
+| golangci-lint の depguard | `server/.golangci.yml` | ドメインと、ユースケースの層が、`net/http` を `import` すること。口(`sqldb`)のほかが、`database/sql` を `import` すること。`argon2hasher` のほかが、`golang.org/x/crypto` を `import` すること |
 
 - どちらも、テストのファイルを、対象に含む。
-- 保管のアダプターと、口は、別の部品として割り当てている。アダプターの範囲は、下位のパッケージを含まない。
+- 保管のアダプターと、口は、別の部品として割り当てている。アダプターの範囲は、下位のパッケージを含まない。口には、2つのドライバを許している。アダプターの本体が、ドライバか `database/sql` を `import` すること、ほかのアダプターが、口を `import` することを、検査が止めることは、2026-12-15 に、一時的な違反を書いて確かめた。
 - 組み立てには、`github.com/coder/websocket` を許している。ハンドラーから保管までを通すテストが、配信の接続を開くために使う。テストのファイルだけに許す書き方が、道具にないため、組み立ての本体(`main.go`)が、このライブラリを `import` しても、検査は、止めない。組み立ては、検査の上では、口も `import` できる(「レビューで確かめる事項」)。
 - 注入の検査は、関数に渡す値の型が属する部品に、受け取る側の部品が、依存してよいことを求める。このため、組み立てでは、アダプターを、出力ポートの型の変数で受けてから渡す。インターフェイスの型の変数を経由すれば、検査を通るため、飛ばしの経路([ADR-0003](adr/0003-layer-composition.md)「依存規則と、飛ばし禁止」)は、引き続き、レビューで確かめる。
 - go-arch-lint の設定では、外部の依存物の指定の「`/**`」が、根のパッケージに当たらないため、根と、その下を、並べて書いている。
@@ -526,9 +528,8 @@ CREATE TABLE IF NOT EXISTS messages (
 |---|---|---|
 | `server/internal/domain` | 入力の、揃え方と、検証の境界。資格の変換。有効期限の境界。本文、2人の組、送信の識別子 | — |
 | `server/internal/usecase` | 判定の順序、拒否、記録する出来事、失敗のときに行わないこと | 出力ポートを、偽の実装に替える(`fakes_test.go`)。`now` に、進められる関数を渡す |
-| `server/internal/adapter/sqlitestore` | 出力ポートの約束(重複、置き換え、消すこと、位置、同時の書き込み、保管と再現) | インメモリ。同時の書き込みと、再起動は、一時的なファイル |
-| `server/internal/adapter/pgstore` | `sqlitestore` と同じ約束を、同じ内容で確かめる | テストのための PostgreSQL(`postgres-test`。保管データは、メモリの上)。テストごとに、最初に、すべての表を空にする。このパッケージのテストは、並行させない。接続の指定がない場合は、飛ばさずに、失敗する |
-| `sqlitedb`、`pgdb` | 橋渡しだけで決まる振る舞い(行がない場合、取り消し) | 同上 |
+| `server/internal/adapter/sqlstore` | 出力ポートの約束(重複、置き換え、消すこと、位置、同時の書き込み、保管と再現)。結果が、保管先の振る舞いで決まる受け入れ基準 | 同じテストを、両方の保管先に対して実行する(下の「保管のアダプターのテストの書き方」)。PostgreSQL は、テストのための PostgreSQL(`postgres-test`。保管データは、メモリの上)。SQLite は、インメモリ。同時の書き込みと、開き直しは、一時的なファイル |
+| `sqlstore/sqldb` | 橋渡しだけで決まる振る舞い(行がない場合、取り消し)。保管先ごとの、接続の指定 | 同じ形(`onEachDB`)。口だけが使う表(`sqldb_test_items`)を使う |
 | `argon2hasher`、`fileguidance`、`memratelimit`、`slogevents`、`memdelivery`、`interval` | それぞれの、アダプターだけで決まる振る舞い | `fileguidance` は、一時的な場所。`memratelimit` は、時刻を、引数で渡す。`interval` は、入力ポートを、偽の実装に替える |
 | `server/internal/adapter/httpapi` | 経路、要求の読み取り、Cookie、呼び出した側の取り出し、理由から応答への対応、送信元の確認、配信の接続 | 入力ポートを、偽の実装に替える(`fakes_test.go`) |
 | `server/cmd/server` | ハンドラーから保管までを通す。案内を読んで、登録からログインまでを行う補助を持つ(`helpers_test.go`) | `build` で、実際の部品を組み立てる。SQLite のインメモリ。実際の秘密のアダプター。案内は、一時的な場所。`now` は、進められる関数。送信元は、ブラウザに当たるものごとに、替える |
@@ -536,6 +537,13 @@ CREATE TABLE IF NOT EXISTS messages (
 | `e2e/tests` | ブラウザを通した、アプリ全体(Chromium) | テストごとに、サーバーのプロセスを、`-db :memory:` と、一時的な案内の場所で起動する(`fixtures.ts`)。案内のファイルから、場所の断片を読む。並行して動かす数は、4までである |
 
 - テストの名前と、コメントは、受け入れ基準のIDを引いている。
+
+**保管のアダプターのテストの書き方**([ADR-0016](adr/0016-store-adapter-composition.md)。保管先の用意は、`targets_test.go` にある)
+
+- テストは、本体を、`onEachStore` に渡す。本体は、保管先ごとの、サブテスト(`postgres`、`sqlite`)として、順に呼ばれる。保管先は、本体が受け取る `target` から開く(`open`。同時の書き込みと、開き直しは、`openDurable`)。保管先ごとに異なる、テストの手続き(行の追加を、失敗させる)も、`target` が持つ。保管先の種類で、本体を分けない。
+- 片方の保管先だけに関わるテスト(接続の指定、開く操作の失敗)は、名前を `TestPostgres_`、`TestSQLite_` で始め、`onEachStore` を使わない。
+- PostgreSQL では、開くたびに、すべての表を空にする。このため、このパッケージのテストは、並行させない(`t.Parallel` を、呼ばない)。2つの保管先に対するテストも、順に実行する。接続の指定がない場合は、飛ばさずに、失敗する。
+- 片方の保管先でしか通らない文は、そのテストが、もう片方のサブテストで、失敗する。
 - 配布物の検査(`scripts/check-external-refs.sh`)は、読み込みに使われない文字列を、スクリプトの中の、許す一覧に持つ。依存物の版を上げて、一覧にない文字列が現れた場合は、配布物を確かめて、理由を添えて、加える。
 
 ## レビューで確かめる事項
@@ -549,10 +557,12 @@ CREATE TABLE IF NOT EXISTS messages (
 | ユースケースが、ドメインと出力ポートの型の値を、型に現れない形で、ハンドラーに渡さない | ドメインと、出力ポートのエラーは、理由に変換している。入力ポートに、型を定めない項目は、ない | [ADR-0003](adr/0003-layer-composition.md)「内側の型を、外側に見せる範囲」 |
 | 出力側のアダプターが、ドメインの規則による判定(検証、認可、有効期限)を行わない | 保管のアダプターの `Find` は、有効期限を、判定しない。`NewPair` は、保管した2人の再現にだけ使う | [ADR-0003](adr/0003-layer-composition.md)「内側の型を、外側に見せる範囲」 |
 | 検証を通らない値から、ドメインの型を作る経路を、保管からの再現に限る | 「ドメイン」の「保管からの再現」に挙げた関数を呼ぶのは、保管のアダプター、秘密のアダプター(`NewSecretHash`)、テストだけである | 本書「ドメイン」 |
-| 組み立てに、処理を書かない。組み立ての本体が、外部の依存物と、口(`sqlitedb`、`pgdb`)を `import` しない | `main.go` は、どちらも `import` していない | [ADR-0003](adr/0003-layer-composition.md)「組み立て」、[ADR-0011](adr/0011-runtime-store.md)、本書「検査とテスト」 |
-| 出力ポートの操作の約束(コメント)を、アダプターが満たす。2つの保管のアダプターのテストが、同じ約束を確かめている | 保管のアダプターのテストは、同じ内容を、2つのパッケージに書いている | 本書「境界要素」、[ADR-0011](adr/0011-runtime-store.md) |
+| 組み立てに、処理を書かない。組み立ての本体が、外部の依存物と、口(`sqldb`)を `import` しない | `main.go` は、どちらも `import` していない | [ADR-0003](adr/0003-layer-composition.md)「組み立て」、[ADR-0011](adr/0011-runtime-store.md)、本書「検査とテスト」 |
+| 出力ポートの操作の約束(コメント)を、アダプターが満たす | 保管のアダプターのテストは、1組であり、同じテストを、両方の保管先に対して実行している | 本書「境界要素」、[ADR-0016](adr/0016-store-adapter-composition.md) |
+| 結果が、保管先の振る舞いで決まる受け入れ基準(一致の仕方、並び順、取得の範囲、重複を許さないこと、同時の書き込み)に、保管のアダプターのテストがある。テストが、基準が、区別を求める値(大文字と小文字、並びの境目など)を入れ、基準のIDを、コメントに書いている。通しのテストと、E2Eテスト(SQLite だけで実行する)だけで、確かめたことにしない。どの基準が、これに当たるかも、レビューで判断する | 今の文が使うのは、等値での検索、整数の列での比較と並べ替え、`MAX`、結合、`ON CONFLICT`、`RETURNING` である。文字列の部分一致、文字列の列での並べ替え、`NULL` を含む並べ替えは、ない(当たる操作を、初めて書くスライスで、2つの保管先の振る舞いの違いを確かめる) | [ADR-0016](adr/0016-store-adapter-composition.md)「決定」「帰結」 |
+| 保管の文を、共通の文で足りるか、保管先ごとに分けるべきか(同時の書き込みの待ち方など)。保管先ごとの文は、保管先ごとの実装(`dialect`)に置き、条件文で、選ばない。共通の文で足りる操作を、保管先ごとの実装に置かない。文を、生成しない。組み立てない。書き換えない | `dialect` の操作は、表を作る操作と、会話の行を引く操作の、2つである | [ADR-0016](adr/0016-store-adapter-composition.md)「決定」「帰結」 |
 | 出力側のアダプターは、出力ポートごとに、実装する型を、1つ置く。1つの型が、複数の出力ポートを実装しない(出力ポートが、同じ名前の操作を持つと、実装できなくなるため。開発者の判断、2026-12-15) | 保管のアダプターは、5つの出力ポートを、5つの型(`Users`、`Accounts`、`Applications`、`Sessions`、`Messages`)が、1つずつ実装する。`Store` は、開いた保管先を表し、出力ポートを、実装しない | [観察記録](observations.md) O-11 |
-| 口の中で、文を組み立てない。定数の文の中に、値を書かない | 口は、受け取った文を、そのまま渡す。保管のアダプターの文は、値を、プレースホルダーで渡している | [ADR-0011](adr/0011-runtime-store.md)「問い合わせを発行する口」 |
+| 口の中で、文を組み立てない。保管先に合わせて、書き換えない。定数の文の中に、値を書かない | 口は、受け取った文を、そのまま渡す。保管のアダプターの文は、値を、プレースホルダーで渡している | [ADR-0011](adr/0011-runtime-store.md)「問い合わせを発行する口」 |
 | ログインでは、上限の判定を、計算の枠を得た後に行い、失敗を数に加えた後に、枠を返す | `Login` は、この順である。ユースケースのテストが、呼び出しの順を確かめる | [ADR-0015](adr/0015-rate-limit.md)「ログインでの順」 |
 | ハンドラーが、資格を、Cookie のほかに入れない | 資格を扱うのは、Cookie の読み書きと、入力への受け渡しだけである。通しのテストが、応答とログを確かめる | [ADR-0013](adr/0013-login-state.md)、RL-26 |
 | エラーの文面と、ログ、記録に、メッセージの本文、連絡先、秘密、資格を含めない | エラーの文面は、入力の内容を含まない。記録の出来事に、入力の内容を入れる項目は、ない。通しのテストが、ログを確かめる | WS-33、RL-26、RL-D7 |

@@ -35,7 +35,7 @@ server-lint:
 	$(ONCE) golangci-lint golangci-lint run ./...
 	$(ONCE) go-arch-lint check --project-path /app
 
-# サーバー: 自動テスト。保管のアダプターのテストは、SQLite と、PostgreSQL の、両方に対して行う(ADR-0011)。
+# サーバー: 自動テスト。保管のアダプターのテストは、同じテストを、SQLite と、PostgreSQL の、両方に対して行う(ADR-0011、ADR-0016)。
 # テストのための PostgreSQL(postgres-test)は、go のサービスが、起動を待つ。終わった後に、成否に依らず、止めて、消す。
 server-test:
 	$(ONCE) go go test -race ./...; status=$$?; \
