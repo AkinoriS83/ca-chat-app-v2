@@ -8,6 +8,7 @@
 - スライスの完了時に数えるもの([ADR-0010](adr/0010-observation-record.md)「スライスの完了時に数えるもの」)は、本書には置かず、[スライスの完了時の記録](completion-records.md)に、スライスごとに、追記する。
 - O-5 と O-6 は、対象としない出来事として、削除した(開発者の判断、2026-12-12)。欠番である。残す事実は、[アーキテクチャ概要](architecture.md)「検査とテスト」に移し、件数は、[スライスの完了時の記録](completion-records.md)に書いた。
 - ウォーキングスケルトンの詳細設計(`docs/design/walking-skeleton.md`)は、完了の処理で、削除した(2026-12-12)。O-1、O-2、O-4 が引く詳細設計は、リポジトリの履歴(`git log -- docs/design/walking-skeleton.md`)で参照する。項目は、書き換えないため、リンクは、そのまま残している。
+- 登録とログインの詳細設計(`docs/design/registration-login.md`)も、完了の処理で、削除した(2026-12-15)。O-9、O-10、O-11 が引く詳細設計は、リポジトリの履歴(`git log -- docs/design/registration-login.md`)で参照する。リンクは、そのまま残している。
 
 ## O-1
 

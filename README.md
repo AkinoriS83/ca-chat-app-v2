@@ -2,7 +2,7 @@
 
 Clean Architecture を実践して開発する、チャットアプリの雛形です。目的、機能スコープ、完了条件は、[企画書](docs/project-plan.md)にあります。
 
-現在は、ウォーキングスケルトン(テキスト1on1チャットを、薄く貫通させたもの)が、完了の処理まで済み(2026-12-12)、フェーズ1の最初の機能スライス(登録とログイン)が、実装とテストまで済んで、開発者の動作検証を待っています(2026-12-14)。[アーキテクチャ概要](docs/architecture.md)は、スライスの完了の処理で直すため、今は、ウォーキングスケルトンの完了時点の姿を示しています。通信経路の暗号化は、ありません。ローカルの開発環境の中だけで、動かします(「手順」の「注意」)。
+現在は、ウォーキングスケルトン(テキスト1on1チャットを、薄く貫通させたもの。2026-12-12)と、フェーズ1の最初の機能スライス(登録とログイン。2026-12-15)が、開発者の動作検証と、完了の処理まで、済んでいます。今の構造は、[アーキテクチャ概要](docs/architecture.md)にあります。通信経路の暗号化は、ありません。ローカルの開発環境の中だけで、動かします(「手順」の「注意」)。
 
 ## 文書
 
@@ -13,7 +13,6 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/use-cases.md](docs/use-cases.md) | ユースケース記述 |
 | [docs/specs/walking-skeleton.md](docs/specs/walking-skeleton.md) | ウォーキングスケルトンの仕様(機能仕様、受け入れ基準、技術要素の決定の条件、後続に送る事項)。確定している |
 | [docs/specs/registration-login.md](docs/specs/registration-login.md) | 登録とログインの仕様(フェーズ1の最初の機能スライス。UC-01〜UC-03、UC-08)。確定している |
-| [docs/design/registration-login.md](docs/design/registration-login.md) | 登録とログインの詳細設計(これから、どう実装するか)。使い捨てであり、スライスの完了の処理で、削除する |
 | [docs/adr/index.md](docs/adr/index.md) | ADRの一覧(番号、題、スライス、状態、効力、探すための語) |
 | [docs/architecture.md](docs/architecture.md) | アーキテクチャ概要(今、コードが、どうなっているか)。配置、層とパッケージ、境界要素、経路、保管の定義、仮実装の箇所、レビューで確かめる事項 |
 | [docs/personal-data.md](docs/personal-data.md) | 取得する個人データの一覧(項目、用途、保管先)。雛形の利用者が、プライバシーポリシーを作る材料とする |
@@ -24,7 +23,7 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [.claude/rules/adr.md](.claude/rules/adr.md) | ADRを、書く・直す・レビューするときの、AIへの指示 |
 | [.claude/rules/design.md](.claude/rules/design.md) | 詳細設計を、書く・直す・レビューするときの、AIへの指示 |
 
-仕様(`docs/specs/`)と、詳細設計(`docs/design/`。使い捨てであり、スライスの完了の処理で、削除する)は、作った時点で、この表に加えます。ADR(`docs/adr/`)は、この表に列挙せず、ADRの一覧に加えます。ウォーキングスケルトンの詳細設計は、削除しました。リポジトリの履歴(`git log -- docs/design/walking-skeleton.md`)で参照できます。
+仕様(`docs/specs/`)と、詳細設計(`docs/design/`。使い捨てであり、スライスの完了の処理で、削除する)は、作った時点で、この表に加えます。ADR(`docs/adr/`)は、この表に列挙せず、ADRの一覧に加えます。ウォーキングスケルトンと、登録とログインの詳細設計は、削除しました。リポジトリの履歴(`git log -- docs/design/`)で参照できます。
 
 ## 配置
 
@@ -152,7 +151,6 @@ make check
 
 - Windows の側のブラウザから、`http://localhost:8080` で、アプリを開けること。WSL2 の側から、`curl` で応答を得られることまでを、確かめた([ADR-0009](docs/adr/0009-dev-environment.md)「確かめたこと、確かめていないこと」)。開けない場合も、ポートの指定は、緩めないでください。
 - GNU Make の、ほかの版と、GNU Make でない `make` での動作。
-- ブラウザを通した、PostgreSQL での動作。AIは、起動、`curl` による、登録の申し込みから、ログインまで、`make guidance`、アプリを起動し直した後に、ログイン状態が残ることまでを、確かめた。ブラウザでの確認は、開発者の動作検証で行う。
 - 変えた後の、プルリクエストに対する検査の定義が、GitHub の上で動くこと。
 
 ## ライセンス
