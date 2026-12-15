@@ -133,6 +133,7 @@ make check
 プルリクエストを作る、または、そのブランチにコミットを加えると、GitHub Actions が、`make check` を実行します(`.github/workflows/check.yml`)。実行する内容は、端末と同じで、`Makefile` と `compose.yaml` が定めます。
 
 - 成功をマージの条件とするには、GitHub の、リポジトリの設定で、`main` に対する規則(Rulesets、または、Branch protection rules)を作り、必須の確認(Require status checks to pass)に、`check` を指定します。`check` は、1度実行された後に、選べるようになります。この設定は、リポジトリの中のファイルでは、行えません。
+- 変更が、文書(`.md`)だけのプルリクエストでは、`make check` に替えて、秘密を含めないことの確認(`make secrets`)だけを実行します(開発者の判断、2026-12-15)。この場合も、`check` は、成功で終わるため、必須の確認を満たします。`.md` でないファイルを、1つでも変えたプルリクエストでは、`make check` の全体を実行します。
 - 検査の定義は、`make check` の前に、その実行に限るパスワードのファイルと、環境ファイルを作ります([ADR-0011](docs/adr/0011-runtime-store.md)「開発環境」)。
 - GitHub の上で、`make check` の一通りが通ることを、2026-12-12 に、最初のプルリクエストで確かめました(ランナーは `ubuntu-26.04`。所要時間は、約4分)。PostgreSQL を加えた後の定義は、まだ、GitHub の上では、確かめていません。必須の確認の設定は、AIは、確かめていません。
 
@@ -151,7 +152,7 @@ make check
 
 - Windows の側のブラウザから、`http://localhost:8080` で、アプリを開けること。WSL2 の側から、`curl` で応答を得られることまでを、確かめた([ADR-0009](docs/adr/0009-dev-environment.md)「確かめたこと、確かめていないこと」)。開けない場合も、ポートの指定は、緩めないでください。
 - GNU Make の、ほかの版と、GNU Make でない `make` での動作。
-- 変えた後の、プルリクエストに対する検査の定義が、GitHub の上で動くこと。
+- 変えた後の、プルリクエストに対する検査の定義が、GitHub の上で動くこと。文書だけの場合の分岐を含む。
 
 ## ライセンス
 
