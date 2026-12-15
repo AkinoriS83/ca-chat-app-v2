@@ -31,8 +31,8 @@ export type Outgoing = {
 // 画面。1つのページの中で、状態に応じて、切り替える。
 export type Screen = 'starting' | 'login' | 'registration-request' | 'registration-form' | 'chat';
 
-// 登録の入力の画面が示すもの。資格を確かめている、入力を求めている、資格が無効である、登録が完了した。
-export type RegistrationStep = 'checking' | 'input' | 'invalid' | 'completed';
+// 登録の入力の画面が示すもの。入力を求めている、資格が無効である、登録が完了した。
+export type RegistrationStep = 'input' | 'invalid' | 'completed';
 
 // 登録の完了で、サーバーが、正しくないとした項目。
 export type Field = 'handle' | 'displayName' | 'secret';

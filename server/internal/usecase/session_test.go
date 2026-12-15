@@ -111,13 +111,13 @@ func TestLogin_Failures(t *testing.T) {
 		wantUser        domain.UserID
 	}{
 		{"秘密が違う", aliceContact, "wrong-secret",
-			[]string{"hasher.acquire", "limiter.check", "accounts.findByContact", "slot.verify", "slot.release", "limiter.add", "record"},
+			[]string{"hasher.acquire", "limiter.check", "accounts.findByContact", "slot.verify", "limiter.add", "record", "slot.release"},
 			[]domain.RateKey{{Limit: domain.LimitLoginFailurePerContact, Unit: aliceContact}, perSource}, "alice"},
 		{"9文字以下の秘密も、照合する", aliceContact, "short",
-			[]string{"hasher.acquire", "limiter.check", "accounts.findByContact", "slot.verify", "slot.release", "limiter.add", "record"},
+			[]string{"hasher.acquire", "limiter.check", "accounts.findByContact", "slot.verify", "limiter.add", "record", "slot.release"},
 			[]domain.RateKey{{Limit: domain.LimitLoginFailurePerContact, Unit: aliceContact}, perSource}, "alice"},
 		{"アカウントがない(登録を完了していない)", "nobody@example.com", aliceSecret,
-			[]string{"hasher.acquire", "limiter.check", "accounts.findByContact", "slot.spend", "slot.release", "limiter.add", "record"},
+			[]string{"hasher.acquire", "limiter.check", "accounts.findByContact", "slot.spend", "limiter.add", "record", "slot.release"},
 			[]domain.RateKey{{Limit: domain.LimitLoginFailurePerContact, Unit: "nobody@example.com"}, perSource}, ""},
 		// 形式が正しくない入力は、枠を得ず、計算を行わず、送信元ごとにだけ数える。
 		{"連絡先の形式が、正しくない", "not-a-contact", aliceSecret,

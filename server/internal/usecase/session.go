@@ -87,9 +87,10 @@ func (uc *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Logi
 	} else {
 		slot.Spend(in.Secret)
 	}
-	slot.Release()
 
 	// 5. 照合に失敗した場合は、数に加え、記録して、拒否する。連絡先ごとの数は、アカウントの有無に依らない。
+	//    枠は、数に加えた後に、返す(手順2の defer)。次の試行が、枠を得て判定する時点で、この失敗が、数に入っているようにするためである。
+	//    先に返すと、同時に届いた試行の超過が、同時に行う計算の数から1を引いた数に、収まらない(ADR-0015)。
 	if !matched {
 		if err := uc.limiter.Add(ctx, at, perContact, perSource); err != nil {
 			return inport.LoginOutput{}, fmt.Errorf("照合の失敗を、数えられなかった: %w", err)
@@ -101,6 +102,8 @@ func (uc *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Logi
 		uc.events.Record(ctx, failed)
 		return inport.LoginOutput{}, rejected(inport.ReasonLoginFailed)
 	}
+	// 成功の経路では、保管の前に、枠を返す。保管先への書き込みの間、ほかの照合の計算を、待たせないためである。
+	slot.Release()
 
 	// 6. 成功。連絡先ごとの数を消す。送信元ごとの数は、消さない(RL-D5)。
 	if err := uc.limiter.Reset(ctx, perContact); err != nil {
