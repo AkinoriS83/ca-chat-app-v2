@@ -22,6 +22,7 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [.claude/rules/specs.md](.claude/rules/specs.md) | 仕様を、書く・直す・レビューするときの、AIへの指示 |
 | [.claude/rules/adr.md](.claude/rules/adr.md) | ADRを、書く・直す・レビューするときの、AIへの指示 |
 | [.claude/rules/design.md](.claude/rules/design.md) | 詳細設計を、書く・直す・レビューするときの、AIへの指示 |
+| [.claude/skills/slice/SKILL.md](.claude/skills/slice/SKILL.md) | 機能スライスの開発の流れを、セクション(仕様、ADR、詳細設計、実装、レビュー、完了の処理、PRなど)ごとに行う、AIへの指示。開発者が、Claude Code で、`/slice <セクション>` と入力して呼ぶ |
 
 仕様(`docs/specs/`)と、詳細設計(`docs/design/`。使い捨てであり、スライスの完了の処理で、削除する)は、作った時点で、この表に加えます。ADR(`docs/adr/`)は、この表に列挙せず、ADRの一覧に加えます。ウォーキングスケルトンと、登録とログインの詳細設計は、削除しました。リポジトリの履歴(`git log -- docs/design/`)で参照できます。
 
