@@ -32,8 +32,15 @@ func NewRequestRegistration(accounts outport.AccountStore, applications outport.
 // Execute は、申し込みを受け付けて、連絡先へ、案内を送る。
 //
 // 結果は、連絡先が登録済みかどうかと、案内の送信の成否に依らない(RL-03、RL-11)。
+// 添えられた表示言語にも、依らない(ML-D3)。
 func (uc *RequestRegistration) Execute(ctx context.Context, in inport.RequestRegistrationInput) error {
 	at := uc.now()
+
+	// 案内の言語は、添えられた表示言語とする。対応する言語でない場合と、ない場合は、英語とする(ML-D3)。拒否しない。
+	language, ok := domain.ParseLanguage(in.Language)
+	if !ok {
+		language = domain.LanguageEnglish
+	}
 
 	// 1. 連絡先を検証する。正しくない場合は、数えない。
 	contact, err := domain.NewContact(in.Contact)
@@ -60,14 +67,14 @@ func (uc *RequestRegistration) Execute(ctx context.Context, in inport.RequestReg
 	}
 	var sendErr error
 	if registered {
-		sendErr = uc.guidance.SendAlreadyRegistered(ctx, contact)
+		sendErr = uc.guidance.SendAlreadyRegistered(ctx, contact, language)
 	} else {
 		credential := newCredential()
 		app := domain.Application{Contact: contact, Digest: credential.Digest(), ExpiresAt: at.Add(domain.ApplicationTTL)}
 		if err := uc.applications.Replace(ctx, app); err != nil {
 			return fmt.Errorf("申し込みを保管できなかった: %w", err)
 		}
-		sendErr = uc.guidance.SendRegistration(ctx, contact, credential, app.ExpiresAt)
+		sendErr = uc.guidance.SendRegistration(ctx, contact, language, credential, app.ExpiresAt)
 	}
 
 	// 4. 案内の送信の失敗は、記録して、結果には、表さない(RL-11)。保管した申し込みは、取り消さない。

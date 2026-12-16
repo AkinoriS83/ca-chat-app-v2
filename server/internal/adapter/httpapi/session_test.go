@@ -57,6 +57,35 @@ func TestRegistration_PassesInputAndRespondsEmpty(t *testing.T) {
 	}
 }
 
+// ML-14: 表示言語は、文字列であれば、そのまま渡す。ない場合と、文字列でない場合は、空の文字列を渡し、拒否しない。
+func TestRequestRegistration_Language(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "ja", body: `{"contact":"a@example.com","language":"ja"}`, want: "ja"},
+		{name: "判定しない", body: `{"contact":"a@example.com","language":"JA-jp"}`, want: "JA-jp"},
+		{name: "空", body: `{"contact":"a@example.com","language":""}`, want: ""},
+		{name: "ない", body: `{"contact":"a@example.com"}`, want: ""},
+		{name: "null", body: `{"contact":"a@example.com","language":null}`, want: ""},
+		{name: "数値", body: `{"contact":"a@example.com","language":1}`, want: ""},
+		{name: "真偽値", body: `{"contact":"a@example.com","language":true}`, want: ""},
+		{name: "配列", body: `{"contact":"a@example.com","language":["ja"]}`, want: ""},
+		{name: "オブジェクト", body: `{"contact":"a@example.com","language":{"code":"ja"}}`, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fx := newFixture(t)
+			rec := fx.do(newRequest(http.MethodPost, "/api/registrations", tt.body))
+			wantBody(t, rec, `{}`)
+			if len(fx.request.calls) != 1 || fx.request.calls[0].Language != tt.want {
+				t.Errorf("表示言語が違う: %+v", fx.request.calls)
+			}
+		})
+	}
+}
+
 // RL-05: 入力の検証の拒否は、正しくない項目の名前だけを、fields に含む。
 func TestCompleteRegistration_InvalidFields(t *testing.T) {
 	fx := newFixture(t)

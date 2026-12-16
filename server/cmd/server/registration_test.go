@@ -44,11 +44,11 @@ func TestRegistrationFlow(t *testing.T) {
 		t.Fatalf("案内が、1通、書き出されていない: %d", got-before)
 	}
 	guidance := a.lastGuidance()
-	if !strings.Contains(guidance, "宛先: alice@example.com\n") || strings.Count(guidance, "宛先: ") != 1 {
+	if !strings.Contains(guidance, "To: alice@example.com\n") || strings.Count(guidance, "To: ") != 1 {
 		t.Errorf("案内の宛先が違う: %s", guidance)
 	}
 	// 有効期限は、申し込みから、24時間である(協定世界時)。
-	if want := "有効期限: " + t0.Add(24*time.Hour).Format("2006-01-02 15:04") + "(協定世界時)"; !strings.Contains(guidance, want) {
+	if want := "有効期限: " + t0.Add(24*time.Hour).Format("2006/01/02 15:04") + "(協定世界時)"; !strings.Contains(guidance, want) {
 		t.Errorf("案内の有効期限が違う: %s", guidance)
 	}
 	credential := credentialIn(t, guidance)
@@ -114,7 +114,7 @@ func TestRegistration_AlreadyRegistered(t *testing.T) {
 		t.Errorf("登録済みの連絡先への応答が違う: %+v / %+v", again, fresh)
 	}
 	guidance := a.lastGuidance()
-	if !strings.Contains(guidance, "宛先: alice@example.com\n") || !strings.Contains(guidance, "既に登録されています") {
+	if !strings.Contains(guidance, "To: alice@example.com\n") || !strings.Contains(guidance, "既に登録されています") {
 		t.Errorf("登録済みであることを伝える案内でない: %s", guidance)
 	}
 	if strings.Contains(guidance, "register=") || strings.Contains(guidance, publicURL) {
@@ -346,5 +346,151 @@ func TestRegistration_GuidanceFailureIsHidden(t *testing.T) {
 	}
 	if _, err := os.Stat(failing.guidanceDir); err == nil {
 		t.Error("テストの前提が違う: 置き場所が、ある")
+	}
+}
+
+// subjectOf は、案内の件名を返す。
+func subjectOf(t *testing.T, guidance string) string {
+	t.Helper()
+	for _, line := range strings.Split(guidance, "\n") {
+		if subject, ok := strings.CutPrefix(line, "Subject: "); ok {
+			return subject
+		}
+	}
+	t.Fatalf("案内に、件名がない: %s", guidance)
+	return ""
+}
+
+// 案内の件名(言語と種類ごと)。
+const (
+	subjectRegistrationJa      = "登録の手続きのご案内"
+	subjectRegistrationEn      = "Instructions for your registration"
+	subjectAlreadyRegisteredJa = "登録についてのお知らせ"
+	subjectAlreadyRegisteredEn = "About your registration"
+)
+
+// ML-13: 案内は、申し込みに添えた表示言語で書かれる。登録済みの連絡先への案内も、同じである。
+// 同じ連絡先で、表示言語を替えて申し込むと、後の案内は、替えた後の言語になる。
+func TestRegistration_GuidanceLanguage(t *testing.T) {
+	a := startApp(t)
+	a.register("bob", "ボブ")
+
+	steps := []struct {
+		contact, language, subject, text string
+	}{
+		{contact: "alice@example.com", language: "en", subject: subjectRegistrationEn, text: "Valid until: Dec 15, 2026, 4:05 AM (Coordinated Universal Time, UTC)"},
+		{contact: "alice@example.com", language: "ja", subject: subjectRegistrationJa, text: "有効期限: 2026/12/15 04:05(協定世界時)"},
+		{contact: "bob@example.com", language: "en", subject: subjectAlreadyRegisteredEn, text: "This email address is already registered."},
+		{contact: "bob@example.com", language: "ja", subject: subjectAlreadyRegisteredJa, text: "このメールアドレスは、既に登録されています。"},
+	}
+	for _, st := range steps {
+		if resp := a.browser().requestRegistrationIn(st.contact, st.language); resp.status != 200 {
+			t.Fatalf("申し込めなかった: %d %s", resp.status, resp.body)
+		}
+		guidance := a.lastGuidance()
+		if got := subjectOf(t, guidance); got != st.subject || !strings.Contains(guidance, st.text) {
+			t.Errorf("%s(%s): 案内の言語が違う: %s", st.contact, st.language, guidance)
+		}
+	}
+	// 英語の案内の資格を、後の日本語の申し込みが、置き換えている(RL-04)。日本語の案内の資格で、完了できる。
+	all := a.guidances()
+	if resp := a.browser().checkRegistration(credentialIn(t, all[len(all)-3])); resp.status != 200 {
+		t.Errorf("後の案内の資格が、有効でない: %d %s", resp.status, resp.body)
+	}
+}
+
+// withoutVariable は、案内から、宛先の行と、資格を除く。言語のほかが、同じであることを比べるためである。
+func withoutVariable(t *testing.T, guidance string) string {
+	t.Helper()
+	var lines []string
+	for _, line := range strings.Split(guidance, "\n") {
+		if strings.HasPrefix(line, "To: ") {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	rest := strings.Join(lines, "\n")
+	if strings.Contains(rest, "#register=") {
+		rest = strings.ReplaceAll(rest, credentialIn(t, guidance), "<credential>")
+	}
+	return rest
+}
+
+// ML-14: 表示言語がない申し込みと、対応する言語でない値を添えた申し込みは、受け付けられ、英語の案内が送られる。
+// 応答は、英語を添えた場合と同じであり、案内は、宛先と資格のほかは、英語を添えた場合と一致する。添えた値は、ログに現れない。
+func TestRegistration_UnsupportedLanguage(t *testing.T) {
+	long := strings.Repeat("x", 99) + "Z"
+	tricky := "ja\n<script>alert(1)</script>&\"\x1b[31m"
+	values := []any{"fr", "JA", "En", "ja-JP", "en-US", "", long, tricky, 1, 1.5, true, []any{"ja"}, map[string]any{"code": "ja"}, nil}
+
+	for _, registered := range []bool{false, true} {
+		a := startApp(t)
+		if registered {
+			a.register("alice", "アリス")
+		}
+		want := a.browser().requestRegistrationIn("alice@example.com", "en")
+		wantGuidance := withoutVariable(t, a.lastGuidance())
+
+		// 宛先の連絡先。登録済みでない場合は、宛先ごとの上限を超えないよう、また、有効期限が揃うよう、時刻を進めずに、連絡先を替える。
+		contactOf := func(i int) string {
+			if registered {
+				return "alice@example.com"
+			}
+			return fmt.Sprintf("new%02d@example.com", i)
+		}
+		cases := []func(b *browser, contact string) response{
+			func(b *browser, contact string) response {
+				return b.post("/api/registrations", "", map[string]any{"contact": contact})
+			},
+		}
+		for _, v := range values {
+			cases = append(cases, func(b *browser, contact string) response { return b.requestRegistrationIn(contact, v) })
+		}
+		for i, send := range cases {
+			if registered {
+				// 宛先ごとの上限を超えないよう、時刻を進める。登録済みの案内には、有効期限がない。
+				a.clock.advance(25 * time.Hour)
+			}
+			before := len(a.guidances())
+			got := send(a.browser(), contactOf(i))
+			if !got.same(want) {
+				t.Errorf("登録済み=%v, %d: 応答が違う: %+v / %+v", registered, i, got, want)
+			}
+			if n := len(a.guidances()); n != before+1 {
+				t.Fatalf("登録済み=%v, %d: 案内が、1通、書き出されていない: %d", registered, i, n-before)
+			}
+			if g := withoutVariable(t, a.lastGuidance()); g != wantGuidance {
+				t.Errorf("登録済み=%v, %d: 案内が、英語を添えた場合と違う:\n%s\nwant:\n%s", registered, i, g, wantGuidance)
+			}
+		}
+		logs := a.logs.String()
+		for _, v := range []string{long, "<script>", "\x1b[31m"} {
+			if strings.Contains(logs, v) {
+				t.Errorf("添えた値が、ログに現れた: %q", v)
+			}
+		}
+		for _, g := range a.guidances() {
+			if strings.Contains(g, long) || strings.Contains(g, "<script>") {
+				t.Errorf("添えた値が、案内に現れた: %s", g)
+			}
+		}
+	}
+}
+
+// ML-16: 案内の送信の失敗の記録から、案内の言語を見分けられる。成功した場合は、記録に、言語が現れない。
+func TestRegistration_GuidanceFailureRecordsLanguage(t *testing.T) {
+	for _, language := range []string{"ja", "en"} {
+		failing := startAppWithGuidance(t, filepath.Join(t.TempDir(), "missing"))
+		failing.browser().requestRegistrationIn("alice@example.com", language)
+		if logs := failing.logs.String(); !strings.Contains(logs, "event=guidance_failed") || !strings.Contains(logs, "language="+language) {
+			t.Errorf("案内の送信の失敗の記録に、language=%s がない: %s", language, logs)
+		}
+	}
+	ok := startApp(t)
+	ok.browser().requestRegistrationIn("alice@example.com", "ja")
+	ok.register("bob", "ボブ")
+	ok.browser().requestRegistrationIn("bob@example.com", "en")
+	if logs := ok.logs.String(); strings.Contains(logs, "language=") {
+		t.Errorf("送信に成功したのに、記録に、言語が現れた: %s", logs)
 	}
 }

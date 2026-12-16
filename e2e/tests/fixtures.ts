@@ -147,7 +147,7 @@ export async function registerUsers(app: App, ...users: User[]): Promise<void> {
   for (const user of users) {
     await postJSON(app, '/api/registrations', { contact: user.contact });
     const guidance = await latestGuidance(app);
-    if (!guidance.includes(`宛先: ${user.contact}\n`)) throw new Error(`最新の案内が、この連絡先のものでない:\n${guidance}`);
+    if (!guidance.includes(`To: ${user.contact}\n`)) throw new Error(`最新の案内が、この連絡先のものでない:\n${guidance}`);
     await postJSON(app, '/api/registrations/complete', {
       credential: registrationFragment(guidance).slice('#register='.length),
       handle: user.handle,

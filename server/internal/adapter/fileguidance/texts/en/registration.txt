@@ -1,0 +1,11 @@
+{{define "subject" -}}
+Instructions for your registration
+{{- end}}
+
+{{define "body" -}}
+Open the following link to continue your registration.
+{{.Link}}
+
+Valid until: {{.ExpiresAt}} (Coordinated Universal Time, UTC)
+If you did not request this, you do not need to do anything.
+{{end}}

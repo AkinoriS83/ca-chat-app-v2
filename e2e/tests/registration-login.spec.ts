@@ -32,7 +32,7 @@ async function requestRegistration(page: Page, app: App, contact: string): Promi
   await page.getByRole('button', { name: '登録を申し込む' }).click();
   await expect(page.getByRole('status')).toContainText('案内を送りました');
   const guidance = await latestGuidance(app);
-  expect(guidance).toContain(`宛先: ${contact}\n`);
+  expect(guidance).toContain(`To: ${contact}\n`);
   return registrationFragment(guidance);
 }
 

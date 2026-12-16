@@ -251,10 +251,16 @@ func (b *browser) post(path, mark string, v any) response {
 	return b.do(http.MethodPost, path, mark, jsonBody(b.a.t, v))
 }
 
-// requestRegistration は、登録を申し込む。
+// requestRegistration は、登録を申し込む。表示言語は、日本語を添える。
 func (b *browser) requestRegistration(contact string) response {
 	b.a.t.Helper()
-	return b.post("/api/registrations", "", map[string]string{"contact": contact})
+	return b.requestRegistrationIn(contact, "ja")
+}
+
+// requestRegistrationIn は、表示言語 language を添えて、登録を申し込む。
+func (b *browser) requestRegistrationIn(contact string, language any) response {
+	b.a.t.Helper()
+	return b.post("/api/registrations", "", map[string]any{"contact": contact, "language": language})
 }
 
 func (b *browser) checkRegistration(credential string) response {
@@ -338,7 +344,7 @@ func (a *app) register(name, displayName string) {
 		a.t.Fatalf("申し込めなかった: %d %s", resp.status, resp.body)
 	}
 	guidance := a.lastGuidance()
-	if !strings.Contains(guidance, "宛先: "+contact+"\n") {
+	if !strings.Contains(guidance, "To: "+contact+"\n") {
 		entries, _ := os.ReadDir(a.guidanceDir)
 		a.t.Fatalf("最新の案内が、この連絡先のものでない: %s\nファイル: %v\nログ: %s", guidance, entries, a.logs.String())
 	}
