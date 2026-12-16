@@ -10,7 +10,7 @@
   import PartnerFinder from './PartnerFinder.svelte';
   import RegistrationForm from './RegistrationForm.svelte';
   import RegistrationRequest from './RegistrationRequest.svelte';
-  import { UNAVAILABLE_TEXT } from './texts';
+  import { textsByLanguage } from './texts';
 
   let { chat, ontologin }: { chat: Chat; ontologin: () => void } = $props();
 
@@ -23,20 +23,25 @@
     view = chat.getState();
     return unsubscribe;
   });
+
+  // 表示言語。今は、日本語に固定している。
+  const language = 'ja';
+  const t = textsByLanguage[language];
 </script>
 
 <main>
-  <h1>チャット</h1>
+  <h1>{t.title}</h1>
 
   {#if view.screen === 'starting'}
     {#if view.startFailed}
-      <p role="alert">{UNAVAILABLE_TEXT}</p>
-      <button type="button" onclick={() => chat.start()}>もう一度試す</button>
+      <p role="alert">{t.formError.unavailable}</p>
+      <button type="button" onclick={() => chat.start()}>{t.tryAgain}</button>
     {:else}
-      <p>読み込んでいます</p>
+      <p>{t.loading}</p>
     {/if}
   {:else if view.screen === 'login'}
     <LoginForm
+      {t}
       pending={view.pending}
       error={view.formError}
       onlogin={(contact, secret) => chat.login(contact, secret)}
@@ -44,6 +49,7 @@
     />
   {:else if view.screen === 'registration-request'}
     <RegistrationRequest
+      {t}
       pending={view.pending}
       error={view.formError}
       accepted={view.requestAccepted}
@@ -52,6 +58,7 @@
     />
   {:else if view.screen === 'registration-form'}
     <RegistrationForm
+      {t}
       step={view.registration}
       pending={view.pending}
       error={view.formError}
@@ -61,24 +68,26 @@
     />
   {:else if view.me}
     <section aria-labelledby="me-heading" class="me">
-      <h2 id="me-heading">ログインした利用者</h2>
+      <h2 id="me-heading">{t.me.heading}</h2>
       <p>
         <span class="display-name">{view.me.displayName}</span>
         <span class="handle">{view.me.handle}</span>
       </p>
-      <button type="button" disabled={view.pending} onclick={() => chat.logout()}>ログアウト</button>
+      <button type="button" disabled={view.pending} onclick={() => chat.logout()}>{t.me.logout}</button>
     </section>
 
     <section aria-labelledby="partner-heading">
-      <h2 id="partner-heading">相手の特定</h2>
-      <PartnerFinder pending={view.pending} error={view.formError} onfind={(handle) => chat.findPartner(handle)} />
+      <h2 id="partner-heading">{t.partner.heading}</h2>
+      <PartnerFinder {t} pending={view.pending} error={view.formError} onfind={(handle) => chat.findPartner(handle)} />
     </section>
 
     {#if view.partner}
       <section aria-labelledby="conversation-heading">
-        <h2 id="conversation-heading">{view.partner.displayName} との会話</h2>
+        <h2 id="conversation-heading">{t.conversation.heading(view.partner.displayName)}</h2>
         <p class="handle">{view.partner.handle}</p>
         <MessageList
+          {t}
+          {language}
           me={view.me}
           partner={view.partner}
           history={view.history}
@@ -92,6 +101,7 @@
       <!-- 相手を替えたときに、入力欄を、作り直す -->
       {#key view.partner.id}
         <Composer
+          {t}
           inputError={view.inputError}
           onsend={(body) => chat.send(body)}
           oninput={() => chat.inputChanged()}

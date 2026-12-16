@@ -1,15 +1,17 @@
 <script lang="ts">
   // 登録の申し込みの画面。
   import type { FormError } from '../chat/types';
-  import { formErrorText } from './texts';
+  import type { Texts } from './texts';
 
   let {
+    t,
     pending,
     error,
     accepted,
     onrequest,
     onback,
   }: {
+    t: Texts;
     pending: boolean;
     error: FormError | null;
     accepted: boolean;
@@ -26,23 +28,21 @@
 </script>
 
 <section aria-labelledby="request-heading">
-  <h2 id="request-heading">登録の申し込み</h2>
+  <h2 id="request-heading">{t.request.heading}</h2>
   <form onsubmit={submit}>
     <label>
-      メールアドレス
+      {t.request.contact}
       <input type="text" autocomplete="email" bind:value={contact} />
     </label>
     {#if error}
-      <p role="alert">{formErrorText(error)}</p>
+      <p role="alert">{t.formError[error]}</p>
     {/if}
     {#if accepted}
-      <p role="status">
-        案内を送りました。案内の行き先を開いて、登録を続けてください。届かない場合は、もう一度、申し込んでください
-      </p>
+      <p role="status">{t.request.accepted}</p>
     {/if}
-    <button type="submit" disabled={pending}>登録を申し込む</button>
+    <button type="submit" disabled={pending}>{t.request.submit}</button>
   </form>
   <p class="aside">
-    <button type="button" onclick={onback}>ログインの画面へ</button>
+    <button type="button" onclick={onback}>{t.request.toLogin}</button>
   </p>
 </section>
