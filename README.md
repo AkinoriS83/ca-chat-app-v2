@@ -124,7 +124,7 @@ make check
 | `client-check` | クライアント: 型の検査(svelte-check)、ESLint、自動テスト(Vitest) |
 | `build` | イメージのビルド(クライアントの配布物と、サーバーの実行ファイル) |
 | `external-refs` | 配布物が、外部のオリジンを指していないことの確認(`scripts/check-external-refs.sh`) |
-| `e2e` | E2Eテスト(Playwright、Chromium)。テストごとに、サーバーを、インメモリデータベース(SQLite)と、一時的な案内の場所で起動する。並行して動かす数は、4までである |
+| `e2e` | E2Eテスト(Playwright、Chromium)。テストごとに、サーバーを、インメモリデータベース(SQLite)と、一時的な案内の場所で起動する。並行して動かす数は、2までである |
 
 - 初回は、イメージの取得と、依存物の導入のために、時間がかかります。
 - 構造の検査の設定は、`server/.go-arch-lint.yml` に、`import` の制限(`net/http`、`database/sql`、`golang.org/x/crypto`)は、`server/.golangci.yml` にあります。パッケージを加えるときは、前者で、層を割り当てます。

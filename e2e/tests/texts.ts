@@ -1,0 +1,143 @@
+// テストが探す、画面と案内の文言(2つの表示言語)。
+// クライアントの対応表を import せずに、ここに書く。誤った文言を、テストが、そのまま探して通ることがないようにするためである。
+
+export type Lang = 'ja' | 'en';
+
+export type Texts = {
+  lang: Lang;
+  title: string; // タブの題と、見出し
+  languageChoice: string; // 表示言語を選ぶ操作の名前
+  loading: string;
+  login: string; // ログインの見出しと、ボタン
+  contact: string;
+  secret: string;
+  toRequest: string;
+  request: string; // 申し込みの見出し
+  requestButton: string;
+  accepted: string; // 申し込みを受け付けた表示の一部
+  registration: string; // 登録の入力の見出し
+  handle: string;
+  displayName: string;
+  register: string;
+  completed: string;
+  invalid: string; // 使えない案内の表示の一部
+  toLogin: string;
+  loginFailed: string;
+  partnerNotFound: string;
+  partnerIsSelf: string;
+  fieldHandle: string;
+  fieldSecret: string;
+  me: string;
+  logout: string;
+  partner: string; // 相手の特定の見出し
+  partnerHandle: string;
+  openConversation: string;
+  conversationWith: (displayName: string) => string;
+  empty: string;
+  messages: string;
+  body: string;
+  send: string;
+  sendFailed: string;
+  bodyEmpty: string;
+  bodyTooLong: string;
+  dismiss: string;
+  dateTime: RegExp; // 送信の日時の形(ML-D4)
+  subjectRegistration: string; // 案内の件名
+  subjectAlreadyRegistered: string;
+};
+
+export const TEXTS: Record<Lang, Texts> = {
+  ja: {
+    lang: 'ja',
+    title: 'チャット',
+    languageChoice: '表示言語',
+    loading: '読み込んでいます',
+    login: 'ログイン',
+    contact: 'メールアドレス',
+    secret: 'パスワード',
+    toRequest: '登録の申し込みへ',
+    request: '登録の申し込み',
+    requestButton: '登録を申し込む',
+    accepted: '案内を送りました',
+    registration: '登録',
+    handle: '識別名',
+    displayName: '表示名',
+    register: '登録する',
+    completed: '登録が完了しました。ログインしてください',
+    invalid: 'この案内は、使えません',
+    toLogin: 'ログインの画面へ',
+    loginFailed: 'メールアドレスか、パスワードが違います',
+    partnerNotFound: '利用者が、見つかりません',
+    partnerIsSelf: '自分自身は、相手にできません',
+    fieldHandle: '識別名は、3〜20文字の、英字の小文字、数字、「_」で入力してください',
+    fieldSecret: 'パスワードは、10〜128文字の、半角の英字、数字、記号で入力してください',
+    me: 'ログインした利用者',
+    logout: 'ログアウト',
+    partner: '相手の特定',
+    partnerHandle: '相手の識別名',
+    openConversation: '会話を開く',
+    conversationWith: (displayName) => `${displayName} との会話`,
+    empty: 'メッセージは、まだありません',
+    messages: 'メッセージ',
+    body: '本文',
+    send: '送信',
+    sendFailed: '送信できませんでした',
+    bodyEmpty: '本文が、空です',
+    bodyTooLong: '本文が、長さの上限(4,000文字)を超えています',
+    dismiss: '消す',
+    dateTime: /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
+    subjectRegistration: '登録の手続きのご案内',
+    subjectAlreadyRegistered: '登録についてのお知らせ',
+  },
+  en: {
+    lang: 'en',
+    title: 'Chat',
+    languageChoice: 'Display language',
+    loading: 'Loading',
+    login: 'Log in',
+    contact: 'Email address',
+    secret: 'Password',
+    toRequest: 'Go to registration',
+    request: 'Registration request',
+    requestButton: 'Request registration',
+    accepted: 'We have sent you instructions',
+    registration: 'Registration',
+    handle: 'Username',
+    displayName: 'Display name',
+    register: 'Register',
+    completed: 'Your registration is complete. Please log in',
+    invalid: 'This link cannot be used',
+    toLogin: 'Go to login',
+    loginFailed: 'The email address or the password is incorrect',
+    partnerNotFound: 'User not found',
+    partnerIsSelf: 'You cannot choose yourself',
+    fieldHandle: 'Enter a username of 3 to 20 characters, using lowercase English letters, digits, and "_"',
+    fieldSecret: 'Enter a password of 10 to 128 characters, using English letters, digits, and symbols',
+    me: 'Logged-in user',
+    logout: 'Log out',
+    partner: 'Find a user',
+    partnerHandle: 'Username of the other user',
+    openConversation: 'Open conversation',
+    conversationWith: (displayName) => `Conversation with ${displayName}`,
+    empty: 'No messages yet',
+    messages: 'Messages',
+    body: 'Message',
+    send: 'Send',
+    sendFailed: 'The message could not be sent',
+    bodyEmpty: 'The message is empty',
+    bodyTooLong: 'The message exceeds the maximum length (4,000 characters)',
+    dismiss: 'Remove',
+    // AM、PM の前の空白は、種類を問わない。
+    dateTime: /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [1-9]\d?, \d{4}, (1[0-2]|[1-9]):\d{2}\s(AM|PM)$/u,
+    subjectRegistration: 'Instructions for your registration',
+    subjectAlreadyRegistered: 'About your registration',
+  },
+};
+
+// もう一方の表示言語の文言。
+export function otherTexts(t: Texts): Texts {
+  return TEXTS[t.lang === 'ja' ? 'en' : 'ja'];
+}
+
+// 表示言語に当たる、ブラウザの言語の設定(locale)。
+export const LOCALES: Record<Lang, string> = { ja: 'ja-JP', en: 'en-US' };

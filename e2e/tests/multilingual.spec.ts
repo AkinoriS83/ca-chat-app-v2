@@ -1,0 +1,310 @@
+// 表示言語を選ぶ(UC-36)。文言と日時を、表示言語で示す(R-7)。
+
+import type { Page } from '@playwright/test';
+import {
+  ALICE,
+  BOB,
+  type User,
+  applyForRegistration,
+  expect,
+  registerUsers,
+  test,
+  uiFor,
+} from './fixtures';
+import { LOCALES, TEXTS, otherTexts, type Texts } from './texts';
+
+// 選択肢の名前は、表示言語に依らない。
+const CHOICE_NAMES = { ja: '日本語', en: 'English' } as const;
+
+async function choose(page: Page, t: Texts): Promise<void> {
+  await page.getByRole('button', { name: CHOICE_NAMES[t.lang], exact: true }).click();
+}
+
+// 画面が、t の表示言語で示されていることを確かめる。題、文言の言語として伝える値、選ぶ操作の、押された状態を含む。
+async function expectLanguage(page: Page, t: Texts): Promise<void> {
+  await expect(page.locator('html')).toHaveAttribute('lang', t.lang);
+  await expect(page).toHaveTitle(t.title);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(t.title);
+  const group = page.getByRole('group', { name: t.languageChoice });
+  await expect(group.getByRole('button', { name: CHOICE_NAMES[t.lang], exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(group.getByRole('button', { name: CHOICE_NAMES[otherTexts(t).lang], exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'false',
+  );
+}
+
+// 英数字の名前の利用者。表示名が、日本語の文字を持ち込まないようにする(ML-08)。
+const DAVE: User = { contact: 'dave@example.com', handle: 'dave_04', displayName: 'Dave', secret: 'dave no aikotoba' };
+const ERIN: User = { contact: 'erin@example.com', handle: 'erin_05', displayName: 'Erin', secret: 'erin no aikotoba' };
+
+test('ML-01: ログイン、申し込み、登録の入力、チャットの画面で、表示言語を選ぶと、開き直さずに、文言が替わる', async ({
+  browser,
+  app,
+  ui,
+  t,
+}) => {
+  await registerUsers(app, ALICE, BOB);
+  const other = otherTexts(t);
+  const context = await browser.newContext();
+
+  // ログインの画面。
+  const page = await ui.openLoginScreen(context, app);
+  await expectLanguage(page, t);
+  await choose(page, other);
+  await expectLanguage(page, other);
+  await expect(uiFor(other).loginHeading(page)).toBeVisible();
+  // 今の表示言語の側も、押せる。
+  await choose(page, other);
+  await expectLanguage(page, other);
+  await choose(page, t);
+  await expectLanguage(page, t);
+
+  // 登録の申し込みの画面。
+  await page.getByRole('button', { name: t.toRequest }).click();
+  await expect(page.getByRole('heading', { name: t.request })).toBeVisible();
+  await choose(page, other);
+  await expect(page.getByRole('heading', { name: other.request })).toBeVisible();
+  await expectLanguage(page, other);
+  await choose(page, t);
+
+  // 登録の入力の画面。
+  const fragment = await applyForRegistration(app, 'newcomer@example.com');
+  const form = await context.newPage();
+  await form.goto(`${app.url}/${fragment}`);
+  await expect(form.getByRole('heading', { name: t.registration, exact: true })).toBeVisible();
+  await choose(form, other);
+  await expect(form.getByRole('heading', { name: other.registration, exact: true })).toBeVisible();
+  await expect(form.getByLabel(other.handle)).toBeVisible();
+  await expectLanguage(form, other);
+  await choose(form, t);
+
+  // チャットの画面(ログインの後)。
+  const chat = await ui.login(await browser.newContext(), app, ALICE);
+  await choose(chat, other);
+  await expect(uiFor(other).meSection(chat)).toContainText(ALICE.handle);
+  await expect(chat.getByRole('heading', { name: other.partner })).toBeVisible();
+  await expectLanguage(chat, other);
+});
+
+test('ML-02: 選んだ表示言語は、開き直し、ログインとログアウト、ブラウザを閉じて開き直した後も保たれる。別のブラウザは、変わらない', async ({
+  browser,
+  app,
+  ui,
+  t,
+}) => {
+  await registerUsers(app, ALICE);
+  const other = otherTexts(t);
+  const context = await browser.newContext();
+  const page = await ui.openLoginScreen(context, app);
+  await choose(page, other);
+
+  // 開き直したタブ。
+  await page.reload();
+  await expectLanguage(page, other);
+
+  // ログインと、ログアウトの後。
+  const otherUi = uiFor(other);
+  await otherUi.loginOn(page, ALICE);
+  await expectLanguage(page, other);
+  await page.getByRole('button', { name: other.logout }).click();
+  await expect(otherUi.loginHeading(page)).toBeVisible();
+  await expectLanguage(page, other);
+
+  // ブラウザを閉じて、開き直す(保管を引き継いだ、新しいブラウザコンテキスト)。ブラウザの言語の設定は、選んだものと異なる。
+  const state = await context.storageState();
+  await context.close();
+  const reopened = await browser.newContext({ storageState: state, locale: LOCALES[t.lang] });
+  const again = await otherUi.openLoginScreen(reopened, app);
+  await expectLanguage(again, other);
+
+  // 別のブラウザでは、変わらない。同じ利用者でログインしても、変わらない。
+  const elsewhere = await ui.login(await browser.newContext(), app, ALICE);
+  await expectLanguage(elsewhere, t);
+});
+
+test('ML-05: 同じブラウザの2つのタブの一方で選ぶと、もう一方も、操作なしに替わる。順に選ぶと、後に選んだ言語に揃う', async ({
+  browser,
+  app,
+  ui,
+  t,
+}) => {
+  const other = otherTexts(t);
+  const context = await browser.newContext();
+  const first = await ui.openLoginScreen(context, app);
+  const second = await ui.openLoginScreen(context, app);
+
+  await choose(first, other);
+  await expectLanguage(second, other);
+  await choose(second, t);
+  await expectLanguage(first, t);
+  await expectLanguage(second, t);
+
+  // 別のブラウザは、変わらない。
+  const elsewhere = await ui.openLoginScreen(await browser.newContext(), app);
+  await choose(first, other);
+  await expectLanguage(second, other);
+  await expectLanguage(elsewhere, t);
+});
+
+test('ML-06: 会話と、入力の途中で選んでも、ログイン状態、会話、メッセージ、入力中の本文は、そのまま残る', async ({
+  browser,
+  app,
+  ui,
+  t,
+}) => {
+  await registerUsers(app, ALICE, BOB);
+  const other = otherTexts(t);
+  const otherUi = uiFor(other);
+  const alice = await ui.openConversation(await browser.newContext(), app, ALICE, BOB);
+  const bob = await ui.openConversation(await browser.newContext(), app, BOB, ALICE);
+  await ui.send(bob, 'ボブからのメッセージ');
+  await ui.expectBodies(alice, ['ボブからのメッセージ']);
+
+  // 入力の途中。入力欄の要素を、覚えておく。
+  const input = ui.bodyInput(alice);
+  await input.fill('入力中の本文');
+  const element = await input.elementHandle();
+
+  await choose(alice, other);
+
+  await expect(otherUi.meSection(alice)).toContainText(ALICE.handle);
+  await expect(alice.getByRole('heading', { name: other.conversationWith(BOB.displayName) })).toBeVisible();
+  await otherUi.expectBodies(alice, ['ボブからのメッセージ']);
+  await expect(otherUi.bodyInput(alice)).toHaveValue('入力中の本文');
+  // 入力欄は、作り直されない(同じ要素が、画面に残る)。フォーカスは、押したボタンに移る。
+  expect(await element!.evaluate((e) => e.isConnected)).toBe(true);
+
+  // そのまま、送信できる。
+  await otherUi.send(alice, '入力中の本文');
+  await otherUi.expectBodies(alice, ['ボブからのメッセージ', '入力中の本文']);
+  await ui.expectBodies(bob, ['ボブからのメッセージ', '入力中の本文']);
+});
+
+test('ML-06: 登録の入力の途中で選んでも、入力した内容は残り、示している拒否の文言が替わり、同じ案内のまま、登録を完了できる', async ({
+  browser,
+  app,
+  t,
+}) => {
+  const other = otherTexts(t);
+  const fragment = await applyForRegistration(app, BOB.contact);
+  const page = await (await browser.newContext()).newPage();
+  await page.goto(`${app.url}/${fragment}`);
+
+  await page.getByLabel(t.handle).fill('bob-02');
+  await page.getByLabel(t.displayName).fill(BOB.displayName);
+  await page.getByLabel(t.secret).fill('123456789');
+  await page.getByRole('button', { name: t.register }).click();
+  await expect(page.getByRole('alert')).toHaveText([t.fieldHandle, t.fieldSecret]);
+
+  await choose(page, other);
+  await expect(page.getByRole('alert')).toHaveText([other.fieldHandle, other.fieldSecret]);
+  await expect(page.getByLabel(other.handle)).toHaveValue('bob-02');
+  await expect(page.getByLabel(other.displayName)).toHaveValue(BOB.displayName);
+  await expect(page.getByLabel(other.secret)).toHaveValue('123456789');
+
+  await page.getByLabel(other.handle).fill(BOB.handle);
+  await page.getByLabel(other.secret).fill(BOB.secret);
+  await page.getByRole('button', { name: other.register }).click();
+  await expect(page.getByRole('status')).toHaveText(other.completed);
+});
+
+// 画面に示された文字、読み上げの名前、題を集める。選択肢の「日本語」(lang="ja" の要素)と、入力欄の値は、除く。
+async function shownTexts(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const texts: string[] = [document.title];
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest('[lang="ja"], script, style')) continue;
+      texts.push(node.textContent ?? '');
+    }
+    for (const element of document.querySelectorAll('[aria-label]')) {
+      if (!element.closest('[lang="ja"]')) texts.push(element.getAttribute('aria-label') ?? '');
+    }
+    return texts.join('\n');
+  });
+}
+
+const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
+
+test('ML-08: 文言と、題、読み上げの名前、文言の言語として伝える値は、表示言語で示される', async ({ browser, app, ui, t }) => {
+  await registerUsers(app, DAVE, ERIN);
+  const seen: string[] = [];
+  const check = async (page: Page) => {
+    await expectLanguage(page, t);
+    seen.push(await shownTexts(page));
+  };
+
+  // ログインの画面と、照合の失敗。
+  const page = await ui.openLoginScreen(await browser.newContext(), app);
+  await check(page);
+  await ui.submitLogin(page, DAVE.contact, 'wrong secret value');
+  await expect(page.getByRole('alert')).toHaveText(t.loginFailed);
+  await check(page);
+
+  // 登録の申し込みの画面と、受け付けた表示。
+  await page.getByRole('button', { name: t.toRequest }).click();
+  await page.getByLabel(t.contact).fill('frank@example.com');
+  await page.getByRole('button', { name: t.requestButton }).click();
+  await expect(page.getByRole('status')).toContainText(t.accepted);
+  await check(page);
+
+  // 登録の入力の画面と、拒否。
+  const fragment = await applyForRegistration(app, 'grace@example.com');
+  const form = await (await browser.newContext()).newPage();
+  await form.goto(`${app.url}/${fragment}`);
+  await form.getByLabel(t.handle).fill('bad-name');
+  await form.getByRole('button', { name: t.register }).click();
+  await expect(form.getByRole('alert').first()).toBeVisible();
+  await check(form);
+
+  // チャットの画面。メッセージと、送信の拒否。
+  const dave = await ui.openConversation(await browser.newContext(), app, DAVE, ERIN);
+  await ui.send(dave, 'hello');
+  await ui.expectBodies(dave, ['hello']);
+  await ui.send(dave, '');
+  await expect(ui.outgoing(dave)).toContainText(t.bodyEmpty);
+  await check(dave);
+
+  if (t.lang === 'en') {
+    for (const text of seen) expect(text).not.toMatch(JAPANESE);
+  } else {
+    for (const text of seen) expect(text).toMatch(JAPANESE);
+  }
+});
+
+test('ML-12: 表示言語が日本語の利用者と、英語の利用者が、やり取りすると、本文と表示名は、双方の画面で、入力された通りに示される', async ({
+  browser,
+  app,
+}) => {
+  await registerUsers(app, ALICE, DAVE);
+  const ja = uiFor(TEXTS.ja);
+  const en = uiFor(TEXTS.en);
+  const alice = await ja.openConversation(await browser.newContext({ locale: LOCALES.ja }), app, ALICE, DAVE);
+  const dave = await en.openConversation(await browser.newContext({ locale: LOCALES.en }), app, DAVE, ALICE);
+  await expectLanguage(alice, TEXTS.ja);
+  await expectLanguage(dave, TEXTS.en);
+
+  await ja.send(alice, 'こんにちは、Dave');
+  await en.send(dave, 'Hello, アリス');
+  const want = ['こんにちは、Dave', 'Hello, アリス'];
+  await ja.expectBodies(alice, want);
+  await en.expectBodies(dave, want);
+
+  for (const [page, ui, t] of [
+    [alice, ja, TEXTS.ja],
+    [dave, en, TEXTS.en],
+  ] as const) {
+    await expect(ui.messages(page).locator('.sender')).toHaveText([ALICE.displayName, DAVE.displayName]);
+    for (const time of await ui.messages(page).locator('time').all()) {
+      await expect(time).toHaveText(t.dateTime);
+    }
+  }
+  // 日時は、同じ時点を示す。
+  const sentAt = (page: Page, ui: typeof ja) =>
+    ui
+      .messages(page)
+      .locator('time')
+      .evaluateAll((elements) => elements.map((element) => element.getAttribute('datetime')));
+  expect(await sentAt(alice, ja)).toEqual(await sentAt(dave, en));
+});

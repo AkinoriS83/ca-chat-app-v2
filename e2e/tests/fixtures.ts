@@ -12,6 +12,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test';
+import { TEXTS, type Lang, type Texts } from './texts';
 
 const SERVER_BIN = process.env.SERVER_BIN ?? '/app/server';
 const STATIC_DIR = process.env.STATIC_DIR ?? '/app/dist';
@@ -57,6 +58,8 @@ export type App = {
 
 type Fixtures = {
   app: App;
+  t: Texts; // この組(project)の表示言語の文言
+  ui: Ui; // この組の表示言語で、画面を操作する部品
 };
 
 export const test = base.extend<Fixtures>({
@@ -94,6 +97,14 @@ export const test = base.extend<Fixtures>({
       await exited;
       await rm(guidanceDir, { recursive: true, force: true });
     }
+  },
+  // 組の名前が、表示言語である(playwright.config.ts)。
+  // eslint-disable-next-line no-empty-pattern
+  t: async ({}, use, testInfo) => {
+    await use(TEXTS[testInfo.project.name as Lang]);
+  },
+  ui: async ({ t }, use) => {
+    await use(uiFor(t));
   },
 });
 
@@ -142,6 +153,14 @@ async function postJSON(app: App, path: string, body: unknown): Promise<void> {
   if (!response.ok) throw new Error(`${path} が、失敗した: ${response.status} ${await response.text()}`);
 }
 
+// 登録を申し込み、案内の、場所の断片を返す。画面を通さずに、操作の要求を送る。
+export async function applyForRegistration(app: App, contact: string): Promise<string> {
+  await postJSON(app, '/api/registrations', { contact });
+  const guidance = await latestGuidance(app);
+  if (!guidance.includes(`To: ${contact}\n`)) throw new Error(`最新の案内が、この連絡先のものでない:\n${guidance}`);
+  return registrationFragment(guidance);
+}
+
 // 利用者を、登録する。画面を通さずに、操作の要求を送る。順に行う(最新の案内を、取り違えないため)。
 export async function registerUsers(app: App, ...users: User[]): Promise<void> {
   for (const user of users) {
@@ -173,113 +192,139 @@ async function streamAccepted(page: Page): Promise<() => Promise<void>> {
   };
 }
 
-export function loginHeading(page: Page): Locator {
-  return page.getByRole('heading', { name: 'ログイン', exact: true });
+// 画面を操作する部品。探す文言は、t の表示言語のものである。
+// 1つのテストで、2つの表示言語の画面を扱う場合は、それぞれの言語の部品を、uiFor で作る。
+export function uiFor(t: Texts) {
+  function loginHeading(page: Page): Locator {
+    return page.getByRole('heading', { name: t.login, exact: true });
+  }
+
+  // ログインした利用者の、表示の部分。
+  function meSection(page: Page): Locator {
+    return page.getByRole('region', { name: t.me });
+  }
+
+  // アプリを開く。ログイン状態がないブラウザでは、ログインの画面が示される。
+  async function openLoginScreen(context: BrowserContext, app: App): Promise<Page> {
+    const page = await context.newPage();
+    await page.goto(app.url);
+    await expect(loginHeading(page)).toBeVisible();
+    return page;
+  }
+
+  // ログインの画面で、入力して、ログインを求める。結果は、待たない。
+  async function submitLogin(page: Page, contact: string, secret: string): Promise<void> {
+    await page.getByLabel(t.contact).fill(contact);
+    await page.getByLabel(t.secret).fill(secret);
+    await page.getByRole('button', { name: t.login, exact: true }).click();
+  }
+
+  // ログインの画面から、ログインする。配信の接続が、受け付けられるまで待つ。
+  async function loginOn(page: Page, user: User): Promise<void> {
+    const wait = await streamAccepted(page);
+    await submitLogin(page, user.contact, user.secret);
+    await wait();
+    await expect(meSection(page)).toContainText(user.handle);
+  }
+
+  // アプリを開いて、ログインする。
+  async function login(context: BrowserContext, app: App, user: User): Promise<Page> {
+    const page = await openLoginScreen(context, app);
+    await loginOn(page, user);
+    return page;
+  }
+
+  // ログイン済みのブラウザで、新しいタブに、アプリを開く。ログインは、求められない。配信の接続が、受け付けられるまで待つ。
+  async function openLoggedInTab(context: BrowserContext, app: App, user: User): Promise<Page> {
+    const page = await context.newPage();
+    const wait = await streamAccepted(page);
+    await page.goto(app.url);
+    await wait();
+    await expect(meSection(page)).toContainText(user.handle);
+    return page;
+  }
+
+  // 相手の識別名を入力して、会話を開くことを求める。結果は、待たない。
+  async function submitPartner(page: Page, handle: string): Promise<void> {
+    await page.getByLabel(t.partnerHandle).fill(handle);
+    await page.getByRole('button', { name: t.openConversation }).click();
+  }
+
+  // 相手を特定して、会話を開く(開き直す)。履歴の応答が、届くまで待つ。
+  async function openPartner(page: Page, partner: User): Promise<void> {
+    const history = page.waitForResponse(
+      (response) => response.request().method() === 'GET' && /\/api\/partners\/[^/]+\/messages$/.test(response.url()),
+    );
+    await submitPartner(page, partner.handle);
+    await history;
+    await expect(page.getByRole('heading', { name: t.conversationWith(partner.displayName) })).toBeVisible();
+  }
+
+  // アプリを開き、ログインして、相手との会話を開く。
+  async function openConversation(context: BrowserContext, app: App, user: User, partner: User): Promise<Page> {
+    const page = await login(context, app, user);
+    await openPartner(page, partner);
+    return page;
+  }
+
+  function messageList(page: Page): Locator {
+    return page.getByRole('list', { name: t.messages });
+  }
+
+  // 完了したメッセージ(保管した順の位置を持つもの)。
+  function messages(page: Page): Locator {
+    return messageList(page).locator('li[data-position]');
+  }
+
+  // 完了を待っている、または、完了しなかった送信。
+  function outgoing(page: Page): Locator {
+    return messageList(page).locator('li[data-status]');
+  }
+
+  function bodyInput(page: Page): Locator {
+    return page.getByRole('textbox', { name: t.body });
+  }
+
+  // 本文を入力して、送信する。
+  async function send(page: Page, body: string): Promise<void> {
+    await bodyInput(page).fill(body);
+    await page.getByRole('button', { name: t.send, exact: true }).click();
+  }
+
+  // 完了したメッセージの本文を、示されている順に、文字のまま返す。
+  async function bodies(page: Page): Promise<string[]> {
+    return messages(page)
+      .locator('.body')
+      .evaluateAll((elements) => elements.map((element) => element.textContent ?? ''));
+  }
+
+  // 完了したメッセージの本文が、expected の通りに(順序を含めて)示されるまで待つ。
+  async function expectBodies(page: Page, expected: string[]): Promise<void> {
+    await expect.poll(() => bodies(page)).toEqual(expected);
+  }
+
+  return {
+    loginHeading,
+    meSection,
+    openLoginScreen,
+    submitLogin,
+    loginOn,
+    login,
+    openLoggedInTab,
+    submitPartner,
+    openPartner,
+    openConversation,
+    messageList,
+    messages,
+    outgoing,
+    bodyInput,
+    send,
+    bodies,
+    expectBodies,
+  };
 }
 
-// ログインした利用者の、表示の部分。
-export function meSection(page: Page): Locator {
-  return page.getByRole('region', { name: 'ログインした利用者' });
-}
-
-// アプリを開く。ログイン状態がないブラウザでは、ログインの画面が示される。
-export async function openLoginScreen(context: BrowserContext, app: App): Promise<Page> {
-  const page = await context.newPage();
-  await page.goto(app.url);
-  await expect(loginHeading(page)).toBeVisible();
-  return page;
-}
-
-// ログインの画面で、入力して、ログインを求める。結果は、待たない。
-export async function submitLogin(page: Page, contact: string, secret: string): Promise<void> {
-  await page.getByLabel('メールアドレス').fill(contact);
-  await page.getByLabel('パスワード').fill(secret);
-  await page.getByRole('button', { name: 'ログイン', exact: true }).click();
-}
-
-// ログインの画面から、ログインする。配信の接続が、受け付けられるまで待つ。
-export async function loginOn(page: Page, user: User): Promise<void> {
-  const wait = await streamAccepted(page);
-  await submitLogin(page, user.contact, user.secret);
-  await wait();
-  await expect(meSection(page)).toContainText(user.handle);
-}
-
-// アプリを開いて、ログインする。
-export async function login(context: BrowserContext, app: App, user: User): Promise<Page> {
-  const page = await openLoginScreen(context, app);
-  await loginOn(page, user);
-  return page;
-}
-
-// ログイン済みのブラウザで、新しいタブに、アプリを開く。ログインは、求められない。配信の接続が、受け付けられるまで待つ。
-export async function openLoggedInTab(context: BrowserContext, app: App, user: User): Promise<Page> {
-  const page = await context.newPage();
-  const wait = await streamAccepted(page);
-  await page.goto(app.url);
-  await wait();
-  await expect(meSection(page)).toContainText(user.handle);
-  return page;
-}
-
-// 相手の識別名を入力して、会話を開くことを求める。結果は、待たない。
-export async function submitPartner(page: Page, handle: string): Promise<void> {
-  await page.getByLabel('相手の識別名').fill(handle);
-  await page.getByRole('button', { name: '会話を開く' }).click();
-}
-
-// 相手を特定して、会話を開く(開き直す)。履歴の応答が、届くまで待つ。
-export async function openPartner(page: Page, partner: User): Promise<void> {
-  const history = page.waitForResponse(
-    (response) => response.request().method() === 'GET' && /\/api\/partners\/[^/]+\/messages$/.test(response.url()),
-  );
-  await submitPartner(page, partner.handle);
-  await history;
-  await expect(page.getByRole('heading', { name: `${partner.displayName} との会話` })).toBeVisible();
-}
-
-// アプリを開き、ログインして、相手との会話を開く。
-export async function openConversation(context: BrowserContext, app: App, user: User, partner: User): Promise<Page> {
-  const page = await login(context, app, user);
-  await openPartner(page, partner);
-  return page;
-}
-
-export function messageList(page: Page): Locator {
-  return page.getByRole('list', { name: 'メッセージ' });
-}
-
-// 完了したメッセージ(保管した順の位置を持つもの)。
-export function messages(page: Page): Locator {
-  return messageList(page).locator('li[data-position]');
-}
-
-// 完了を待っている、または、完了しなかった送信。
-export function outgoing(page: Page): Locator {
-  return messageList(page).locator('li[data-status]');
-}
-
-export function bodyInput(page: Page): Locator {
-  return page.getByRole('textbox', { name: '本文' });
-}
-
-// 本文を入力して、送信する。
-export async function send(page: Page, body: string): Promise<void> {
-  await bodyInput(page).fill(body);
-  await page.getByRole('button', { name: '送信', exact: true }).click();
-}
-
-// 完了したメッセージの本文を、示されている順に、文字のまま返す。
-export async function bodies(page: Page): Promise<string[]> {
-  return messages(page)
-    .locator('.body')
-    .evaluateAll((elements) => elements.map((element) => element.textContent ?? ''));
-}
-
-// 完了したメッセージの本文が、expected の通りに(順序を含めて)示されるまで待つ。
-export async function expectBodies(page: Page, expected: string[]): Promise<void> {
-  await expect.poll(() => bodies(page)).toEqual(expected);
-}
+export type Ui = ReturnType<typeof uiFor>;
 
 // 端末に届いた、配信のデータを、すべて記録する。画面に示されたかどうかに、依らない。
 export function recordStreamFrames(page: Page): string[] {
