@@ -1,13 +1,15 @@
 <script lang="ts">
   // 相手の特定。識別名を入力して、会話を開く。
   import type { FormError } from '../chat/types';
-  import { formErrorText } from './texts';
+  import type { Texts } from './texts';
 
   let {
+    t,
     pending,
     error,
     onfind,
   }: {
+    t: Texts;
     pending: boolean;
     error: FormError | null;
     onfind: (handle: string) => void;
@@ -21,13 +23,13 @@
   }
 </script>
 
-<form onsubmit={submit} aria-label="相手の特定">
+<form onsubmit={submit} aria-label={t.partner.heading}>
   <label>
-    相手の識別名
+    {t.partner.handle}
     <input type="text" autocomplete="off" bind:value={handle} />
   </label>
-  <button type="submit" disabled={pending}>会話を開く</button>
+  <button type="submit" disabled={pending}>{t.partner.submit}</button>
   {#if error}
-    <p role="alert">{formErrorText(error)}</p>
+    <p role="alert">{t.formError[error]}</p>
   {/if}
 </form>

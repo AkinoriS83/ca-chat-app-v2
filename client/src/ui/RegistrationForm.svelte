@@ -1,9 +1,10 @@
 <script lang="ts">
   // 登録の入力の画面。案内の行き先から開く。
   import type { Field, FormError, RegistrationStep } from '../chat/types';
-  import { fieldErrorText, formErrorText } from './texts';
+  import type { Texts } from './texts';
 
   let {
+    t,
     step,
     pending,
     error,
@@ -11,6 +12,7 @@
     oncomplete,
     ontologin,
   }: {
+    t: Texts;
     step: RegistrationStep;
     pending: boolean;
     error: FormError | null;
@@ -31,43 +33,41 @@
 </script>
 
 <section aria-labelledby="registration-heading">
-  <h2 id="registration-heading">登録</h2>
+  <h2 id="registration-heading">{t.registration.heading}</h2>
   {#if step === 'completed'}
-    <p role="status">登録が完了しました。ログインしてください</p>
-    <button type="button" onclick={ontologin}>ログインの画面へ</button>
+    <p role="status">{t.registration.completed}</p>
+    <button type="button" onclick={ontologin}>{t.registration.toLogin}</button>
   {:else if step === 'invalid'}
-    <p role="alert">
-      この案内は、使えません。もう一度、登録を申し込んでください。登録を済ませている場合は、ログインできます
-    </p>
-    <button type="button" onclick={ontologin}>ログインの画面へ</button>
+    <p role="alert">{t.registration.invalid}</p>
+    <button type="button" onclick={ontologin}>{t.registration.toLogin}</button>
   {:else}
     <form onsubmit={submit}>
       <label>
-        識別名
+        {t.registration.handle}
         <input type="text" autocomplete="off" bind:value={handle} />
       </label>
       {#if invalidFields.includes('handle')}
-        <p role="alert">{fieldErrorText('handle')}</p>
+        <p role="alert">{t.fieldError.handle}</p>
       {/if}
       <label>
-        表示名
+        {t.registration.displayName}
         <input type="text" autocomplete="off" bind:value={displayName} />
       </label>
       {#if invalidFields.includes('displayName')}
-        <p role="alert">{fieldErrorText('displayName')}</p>
+        <p role="alert">{t.fieldError.displayName}</p>
       {/if}
       <label>
-        パスワード
+        {t.registration.secret}
         <!-- 入力した文字を、隠す -->
         <input type="password" autocomplete="new-password" bind:value={secret} />
       </label>
       {#if invalidFields.includes('secret')}
-        <p role="alert">{fieldErrorText('secret')}</p>
+        <p role="alert">{t.fieldError.secret}</p>
       {/if}
       {#if error && !(error === 'input_invalid' && invalidFields.length > 0)}
-        <p role="alert">{formErrorText(error)}</p>
+        <p role="alert">{t.formError[error]}</p>
       {/if}
-      <button type="submit" disabled={pending}>登録する</button>
+      <button type="submit" disabled={pending}>{t.registration.submit}</button>
     </form>
   {/if}
 </section>

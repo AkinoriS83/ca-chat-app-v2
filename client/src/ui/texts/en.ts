@@ -1,0 +1,85 @@
+// 画面の文言(英語)。
+
+import type { Texts } from './types';
+
+const unavailable = 'The operation could not be completed. Please try again';
+
+export const en: Texts = {
+  title: 'Chat',
+  languageChoice: 'Display language',
+  loading: 'Loading',
+  tryAgain: 'Try again',
+  login: {
+    heading: 'Log in',
+    contact: 'Email address',
+    secret: 'Password',
+    submit: 'Log in',
+    toRequest: 'If you do not have an account, request registration.',
+    toRequestButton: 'Go to registration',
+  },
+  request: {
+    heading: 'Registration request',
+    contact: 'Email address',
+    submit: 'Request registration',
+    accepted:
+      'We have sent you instructions. Open the link in them to continue your registration. If they do not arrive, request registration again',
+    toLogin: 'Go to login',
+  },
+  registration: {
+    heading: 'Registration',
+    handle: 'Username',
+    displayName: 'Display name',
+    secret: 'Password',
+    submit: 'Register',
+    completed: 'Your registration is complete. Please log in',
+    invalid: 'This link cannot be used. Request registration again. If you have already registered, you can log in',
+    toLogin: 'Go to login',
+  },
+  formError: {
+    contact_invalid: 'The format of the email address is not valid',
+    rate_limited: 'You have reached the limit on the number of attempts. Wait a while, then try again',
+    input_invalid: 'Some of the fields are not valid',
+    handle_taken: 'This username is already in use. Enter a different username',
+    login_failed: 'The email address or the password is incorrect',
+    partner_not_found: 'User not found',
+    partner_is_self: 'You cannot choose yourself',
+    unavailable,
+  },
+  fieldError: {
+    handle: 'Enter a username of 3 to 20 characters, using lowercase English letters, digits, and "_"',
+    displayName:
+      'Enter a display name of 1 to 30 characters. It cannot contain line breaks or other characters that are not allowed',
+    secret: 'Enter a password of 10 to 128 characters, using English letters, digits, and symbols',
+  },
+  me: {
+    heading: 'Logged-in user',
+    logout: 'Log out',
+  },
+  partner: {
+    heading: 'Find a user',
+    handle: 'Username of the other user',
+    submit: 'Open conversation',
+  },
+  conversation: {
+    heading: (displayName) => `Conversation with ${displayName}`,
+    historyFailed: 'The history could not be loaded. Open the conversation again',
+    empty: 'No messages yet',
+    messages: 'Messages',
+    sending: 'Sending',
+    sendFailed: 'The message could not be sent',
+    sendRejected: (reason) => `The message could not be sent: ${reason}`,
+    reject: {
+      body_too_long: 'The message exceeds the maximum length (4,000 characters)',
+      body_empty: 'The message is empty',
+      body_invalid_char: 'The message contains characters that are not allowed',
+      other: 'The message was rejected',
+    },
+    retry: 'Send again',
+    dismiss: 'Remove',
+  },
+  composer: {
+    label: 'Compose',
+    body: 'Message',
+    submit: 'Send',
+  },
+};

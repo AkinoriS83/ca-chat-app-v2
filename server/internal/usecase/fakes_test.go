@@ -325,6 +325,7 @@ func (s *fakeSlot) Release() {
 type sentGuidance struct {
 	kind       string // "registration"、または、"already_registered"
 	to         domain.Contact
+	language   domain.Language
 	credential domain.Credential
 	expiresAt  time.Time
 }
@@ -335,15 +336,15 @@ type fakeGuidance struct {
 	err   error
 }
 
-func (f *fakeGuidance) SendRegistration(_ context.Context, to domain.Contact, credential domain.Credential, expiresAt time.Time) error {
+func (f *fakeGuidance) SendRegistration(_ context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error {
 	*f.calls = append(*f.calls, "guidance.registration")
-	f.sent = append(f.sent, sentGuidance{kind: "registration", to: to, credential: credential, expiresAt: expiresAt})
+	f.sent = append(f.sent, sentGuidance{kind: "registration", to: to, language: language, credential: credential, expiresAt: expiresAt})
 	return f.err
 }
 
-func (f *fakeGuidance) SendAlreadyRegistered(_ context.Context, to domain.Contact) error {
+func (f *fakeGuidance) SendAlreadyRegistered(_ context.Context, to domain.Contact, language domain.Language) error {
 	*f.calls = append(*f.calls, "guidance.already_registered")
-	f.sent = append(f.sent, sentGuidance{kind: "already_registered", to: to})
+	f.sent = append(f.sent, sentGuidance{kind: "already_registered", to: to, language: language})
 	return f.err
 }
 

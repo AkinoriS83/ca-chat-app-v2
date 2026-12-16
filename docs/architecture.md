@@ -2,8 +2,8 @@
 
 本書は、今、コードが、どうなっているかを示します。1枚だけ持ち、実装と一致させ続けます([CLAUDE.md](../CLAUDE.md)「開発の流れ」)。
 
-- 本書が示すのは、登録とログインの完了時点(2026-12-15)の姿である。機能スライスの完了の処理で、実装に合わせて直す。
-- 振る舞いと受け入れ基準は、仕様([ウォーキングスケルトン](specs/walking-skeleton.md)の WS、[登録とログイン](specs/registration-login.md)の RL)に、構造と技術要素の判断と、その理由は、ADR([一覧](adr/index.md))にある。本書では、繰り返さず、IDと、節の名前で参照する。
+- 本書が示すのは、多言語対応の完了時点(2026-12-17)の姿である。機能スライスの完了の処理で、実装に合わせて直す。
+- 振る舞いと受け入れ基準は、仕様([ウォーキングスケルトン](specs/walking-skeleton.md)の WS、[登録とログイン](specs/registration-login.md)の RL、[多言語対応](specs/multilingual.md)の ML)に、構造と技術要素の判断と、その理由は、ADR([一覧](adr/index.md))にある。本書では、繰り返さず、IDと、節の名前で参照する。
 - 起動、検査とテストの手順は、[README](../README.md)「手順」に、取得する個人データの一覧は、[docs/personal-data.md](personal-data.md) にある。
 - 本書と、コードが食い違う場合は、コードが、今の姿である。食い違いを見つけた場合は、本書を直す。
 
@@ -43,13 +43,16 @@ server/                      サーバー(Go のモジュールの根)
     sqldb/                         問い合わせを発行する口
   internal/adapter/argon2hasher/   アダプター(出力側): 秘密の変換と照合
   internal/adapter/fileguidance/   アダプター(出力側): 案内を、ファイルに書き出す
+    texts/<言語>/<種類>.txt        案内の雛形のファイル(ja、en。registration、already_registered)
   internal/adapter/memratelimit/   アダプター(出力側): 上限を数える値の保持
   internal/adapter/slogevents/     アダプター(出力側): 記録
   internal/adapter/memdelivery/    アダプター(出力側): 配信の宛先の保持
 client/                      クライアント(Svelte、TypeScript、Vite)
   src/main.ts                起動。3つの責務を、つなぐ
-  src/ui/                    表示(App、LoginForm、RegistrationRequest、RegistrationForm、PartnerFinder、MessageList、Composer、texts.ts)
-  src/chat/                  状態と手順(chat.ts、types.ts)
+  src/ui/                    表示(App、LoginForm、RegistrationRequest、RegistrationForm、PartnerFinder、MessageList、Composer)
+    texts/                   画面の文言の型と、表示言語ごとの対応表(types.ts、ja.ts、en.ts、index.ts)
+    datetime.ts              日時の表記
+  src/chat/                  状態と手順(chat.ts、language.ts、types.ts)
   src/api/                   通信(transport.ts)
 e2e/                         E2Eテスト(Playwright)
 ```
@@ -88,7 +91,7 @@ e2e/                         E2Eテスト(Playwright)
 
 | 呼ぶ口 | 入力 | 結果 | 内容 |
 |---|---|---|---|
-| `RequestRegistration` | `RequestRegistrationInput`(`Source`、`Contact`) | なし | 登録を申し込む(UC-01) |
+| `RequestRegistration` | `RequestRegistrationInput`(`Source`、`Contact`、`Language`) | なし | 登録を申し込む(UC-01)。`Language` は、端末が添えた表示言語の文字列であり、対応する言語でなくてよい。ない場合と、文字列でない場合は、空である |
 | `CheckRegistration` | `CheckRegistrationInput`(`Credential`) | なし | 確認のための資格が、有効かを確かめる |
 | `CompleteRegistration` | `CompleteRegistrationInput`(`Source`、`Credential`、`Handle`、`DisplayName`、`Secret`) | なし | 登録を完了する(UC-01) |
 | `Login` | `LoginInput`(`Source`、`Contact`、`Secret`、`PriorCredential`) | `LoginOutput`(`Credential`、`ExpiresAt`、`Session`) | ログインする(UC-02)。`PriorCredential` は、要求に付いていた資格である |
@@ -144,7 +147,7 @@ e2e/                         E2Eテスト(Playwright)
 | `MessageStore` | `FindBySend`、`Save`、`Latest` | ウォーキングスケルトンから、変えていない。`Save` は、会話がなければ成立させ、1つのトランザクションで保管する。`Position` は、会話ごとの、1から始まる連番とし、同時の保管でも、重複しない。同じ送信を、既に保管していた場合は、最初のメッセージを返し、`created` は false になる |
 | `SecretHasher` | `Acquire(ctx)` | 計算の枠(`HashSlot`)を、1つ得る。空きがなければ、空くか、`ctx` が終わるまで待つ |
 | `HashSlot` | `Hash`、`Verify`、`Spend`、`Release` | 変換と照合は、得た枠の操作である。`Spend` は、アカウントがない場合のために、1回の計算を行い、結果を捨てる。`Release` は、何度呼んでもよい |
-| `GuidanceSender` | `SendRegistration(to, credential, expiresAt)`、`SendAlreadyRegistered(to)` | 案内の種類ごとに、操作を1つ持つ。行き先は、アダプターが、資格から作る |
+| `GuidanceSender` | `SendRegistration(to, language, credential, expiresAt)`、`SendAlreadyRegistered(to, language)` | 案内の種類ごとに、操作を1つ持つ。行き先は、アダプターが、資格から作る。件名と本文は、`language` の言語で書く。失敗を返す場合は、エラーの文面に、言語を、`language=ja`、`language=en` の形で含め、宛先と資格は、含めない([ADR-0018](adr/0018-guidance-language.md)、ML-16) |
 | `RateLimiter` | `Take`、`Check`、`Add`、`Reset`、`Purge` | 数えるのは、`at` から遡って、`Window` の間に加えた時刻である。`Take` は、すべての単位が、上限に達していない場合にだけ、すべてに加える。1つの操作として行う([ADR-0015](adr/0015-rate-limit.md)「同時の要求」) |
 | `EventRecorder` | `Record(ctx, Event)` | 出来事を、発生時刻とともに記録する。失敗を返さない |
 | `MessageSink` | `Deliver(Message)`、`SessionInvalidated()` | 出力ポートが定義する、端末へ届ける口。ユースケースが実装する。呼び出した側を、待たせない |
@@ -168,6 +171,7 @@ e2e/                         E2Eテスト(Playwright)
 | `Application` | 申し込み。`Contact`、`Digest`、`ExpiresAt` |
 | `SessionMark`、`Session` | ログイン状態を見分ける値(128ビットの乱数、16進の32文字)と、ログイン状態(`Mark`、`User`、`ExpiresAt`) |
 | `RateLimit`、`RateKey` | 上限(`Name`、`Max`、`Window`)と、数える単位(`Limit`、`Unit`)。値は、仕様「値」の6つである |
+| `Language` | 対応する言語(`LanguageJapanese`、`LanguageEnglish`)。中身を公開しない構造体であり、文字列から作るのは、`ParseLanguage` だけである。`ja`、`en` と、完全に一致する場合にだけ、値を返す(ML-D3、ML-14)。値を入れていない `Language` は、どちらの言語でもなく、案内のアダプターは、失敗として返す |
 | `Pair`、`SendID`、`Body`、`Draft`、`Message` | ウォーキングスケルトンから、変えていない。`Pair` は、1on1会話の2人であり、`NewPair` が、2つのIDを、決まった順に並べ直す(WS-06、WS-D8) |
 
 - **有効期限**: `ApplicationTTL` は24時間、`SessionTTL` は14日である。`ValidAt(t)` は、`t` が、期限より前の場合に、真を返す。期限の時刻ちょうどは、無効である(RL-08、RL-17)。
@@ -227,7 +231,7 @@ e2e/                         E2Eテスト(Playwright)
 
 判定の順序は、仕様「機能仕様」と、[ADR-0015](adr/0015-rate-limit.md) が定めています。手順の全体は、コード(`registration.go`、`session.go`、`find_partner.go`、`send_message.go`)の、番号を付けたコメントにあります。仕様とADRから、そのままでは読めない点は、次の通りです。
 
-- **`RequestRegistration`**: 連絡先の検証、`Take`(送信元ごと、宛先ごと)、登録済みかの確認の順である。登録済みの場合は、申し込みを保管せず、登録済みの案内を送る。案内は、申し込みの保管の後、結果を返す前に送る。送信の失敗は、記録して、結果には、表さない(RL-11)。
+- **`RequestRegistration`**: 初めに、`ParseLanguage` で、案内の言語を決める。得られない場合は、英語とし、拒否しない(ML-D3)。その後は、連絡先の検証、`Take`(送信元ごと、宛先ごと)、登録済みかの確認の順である。登録済みの場合は、申し込みを保管せず、登録済みの案内を送る。案内は、申し込みの保管の後、結果を返す前に送る。送信の失敗は、記録して、結果には、表さない(RL-11)。
 - **`CompleteRegistration`**: 資格、`Take`、入力の検証、秘密の変換、`AccountStore.Register` の順である。登録の後に、連絡先が、既に登録されていた場合(同時の要求)は、資格が無効な場合と、同じ結果にする(開発者の判断、2026-12-14)。
 - **`Login`**: 形式が正しくない連絡先と、129文字以上の秘密は、枠を得ず、送信元ごとにだけ数える。そのほかは、枠を得る、`Check`(連絡先ごと、送信元ごと)、照合、の順である。失敗した場合は、`Add` の後に、枠を返す。成功した場合は、枠を返し、`Reset`(連絡先ごと)、前のログイン状態の `Delete` と `Invalidate`、新しいログイン状態の `Create` の順に行う。前のログイン状態を、先に消すのは、途中で失敗した場合に、ログイン状態が、減る側に倒すためである。
 - **`FindPartner`**: 操作している利用者の決定、`Take`、識別名の検証、の順である。形式が正しくない識別名と、自分の識別名も、数える。
@@ -283,7 +287,7 @@ e2e/                         E2Eテスト(Playwright)
 | プロフィール | `{"id": "…", "handle": "alice_01", "displayName": "アリス"}` |
 | ログイン状態 | `{"mark": "…", "me": プロフィール}` |
 | メッセージ | `{"partnerId": "…", "position": 12, "senderId": "…", "body": "…", "sentAt": "2026-12-10T04:05:06.123Z", "sendId": "…"}`。`sendId` は、空の場合に、項目ごと省く |
-| 申し込みの要求 | `{"contact": "…"}` |
+| 申し込みの要求 | `{"contact": "…", "language": "ja"}` |
 | 資格の確認の要求 | `{"credential": "…"}` |
 | 登録の完了の要求 | `{"credential": "…", "handle": "…", "displayName": "…", "secret": "…"}` |
 | ログインの要求 | `{"contact": "…", "secret": "…"}` |
@@ -298,6 +302,7 @@ e2e/                         E2Eテスト(Playwright)
 | 拒否と、処理の失敗の応答 | `{"error": "符号"}`。入力の検証の拒否では、`"fields": ["handle", "displayName", "secret"]` のうち、正しくない項目の名前を加える |
 
 - 要求の本体は、送信では、65,536 バイトまで、そのほかでは、8,192 バイトまで読む。項目がない場合と、文字列でない場合は、要求の形が正しくない。
+- 例外は、申し込みの `language` である。型を定めずに受け取り、文字列であれば、そのまま、ない場合と、文字列でない場合は、空の文字列を、入力に入れる。値は、判定せず、どの値でも拒否しない([ADR-0018](adr/0018-guidance-language.md)、ML-14)。
 - 資格は、応答の本体に、含めない。
 - `sentAt` は、協定世界時の、RFC 3339 の形(ミリ秒まで)である。
 - 文字列として正しくない並びを、ハンドラーでは、調べない。JSON の変換が、U+FFFD に置き換え、ドメインの検証が、拒否する(WS-D4)。
@@ -450,12 +455,20 @@ CREATE TABLE IF NOT EXISTS messages (
 | パッケージ | 実装する出力ポート | 内容 |
 |---|---|---|
 | `argon2hasher` | `SecretHasher`、`HashSlot` | Argon2id。メモリ 19 MiB、繰り返し 2回、並列 1、ソルト 16バイト、変換した値 32バイト。保管する形は、`$argon2id$v=19$m=19456,t=2,p=1$<ソルト>$<値>` である。同時に行う計算の数は、4である([ADR-0012](adr/0012-secret-hashing.md))。`Verify` は、保管した文字列から、計算の量と、ソルトを読む |
-| `fileguidance` | `GuidanceSender` | 1通を、1つのファイルに書く。行き先は、`<アプリの場所>/#register=<資格>` である。資格を、場所の断片に置くため、ブラウザは、サーバーへの要求に、資格を含めない。ファイルの名前は、書いた時刻と、乱数から作り、宛先を含めない。外部へ、何も送らない(RL-34) |
+| `fileguidance` | `GuidanceSender` | 下の「案内のアダプター」。1通を、1つのファイルに書く。行き先は、`<アプリの場所>/#register=<資格>` である。資格を、場所の断片に置くため、ブラウザは、サーバーへの要求に、資格を含めない。ファイルの名前は、書いた時刻と、乱数から作り、宛先を含めない。外部へ、何も送らない(RL-34) |
 | `memratelimit` | `RateLimiter` | 単位ごとに、加えた時刻を、メモリに持ち、1つのロックで守る。時刻は、引数で受け取る |
 | `slogevents` | `EventRecorder` | 処理の失敗のログと同じ出力に、1行に1つ、書く。項目は、`event`、`source`、`user_id`、`limit`、`error` であり、ない項目は、書かない |
 | `memdelivery` | `DeliveryRegistry` | 登録された口を、利用者と、ログイン状態の、両方で引けるように持つ。ロックを持ったまま、口を呼ばない。`Invalidate` は、解除を、先に行う。通信方式を知らない |
 
 - `memratelimit` と `memdelivery` の状態は、1つのサーバーの中だけにある。複数サーバー構成では、これらのパッケージを差し替える(WS-32、RL-36)。
+
+**案内のアダプター**(`fileguidance`。[ADR-0017](adr/0017-texts-by-language.md)、[ADR-0018](adr/0018-guidance-language.md))
+
+- 中で、組み立て(`compose.go`)と、書き出し(`fileguidance.go` の `write`)を分けている。操作は、雛形を選び、組み立て、書き出す。
+- 雛形のファイルは、`texts/<言語>/<種類>.txt` の4つであり、実行ファイルに、1つずつ名前で指定して埋め込む(`embed`)。1つのファイルが、名前を付けた2つの部分(`subject`、`body`)を、`define` で持つ。値は、標準ライブラリの `text/template` で差し込み、構造体で渡す(名前を誤った場合に、失敗させるため)。値は、変換せずに、そのまま書く。
+- 差し込む値は、登録の案内の、行き先(`Link`)と、有効期限(`ExpiresAt`)である。有効期限は、協定世界時で、日本語は `2006/01/02 15:04`、英語は `Jan 2, 2006, 3:04 PM` の形で書く(ML-D4、ML-15)。行き先は、1行に、行き先だけを書く。
+- 書き出しは、宛先、件名、本文だけを受け取り、言語と、案内の種類を知らない。ファイルは、`To: <宛先>`、`Subject: <件名>`、空行、本文の順であり、見出しは、どちらの言語でも同じである。
+- 組み立ての失敗の文面には、`language=…` と、`kind=…`(案内の種類)を、書き出しの失敗の文面には、`language=…` を含める(ML-16)。テストが、壊れた雛形を渡せるよう、雛形を返す関数を、`Sender` が持つ。
 
 ## 組み立てと、起動時の指定(`cmd/server`)
 
@@ -484,10 +497,10 @@ CREATE TABLE IF NOT EXISTS messages (
 
 | 責務 | 置き場所 | 内容 |
 |---|---|---|
-| 表示 | `src/ui/` | 画面の部品(Svelte)と、文言(`texts.ts`)。本文と表示名は、文字として示す機能だけで示す(WS-23、RL-29) |
-| 状態と手順 | `src/chat/` | 1つのタブの状態(`ChatState`)と、操作ごとの手順(`Chat`)。Svelte と、ブラウザの通信の機能に依らない TypeScript である。通信に求める操作を、インターフェイス(`Transport`)として定義する |
+| 表示 | `src/ui/` | 画面の部品(Svelte)、文言の対応表(`texts/`)、日時の表記(`datetime.ts`)。本文と表示名は、文字として示す機能だけで示す(WS-23、RL-29) |
+| 状態と手順 | `src/chat/` | 1つのタブの状態(`ChatState`)と、操作ごとの手順(`Chat`)。表示言語を、決める・保つ・反映する手順(`DisplayLanguage`)。Svelte と、ブラウザの通信の機能に依らない TypeScript である。通信に求める操作を、インターフェイス(`Transport`)として定義する |
 | 通信 | `src/api/` | `Transport` の実装。操作の要求(`fetch`)と、配信の受信(`WebSocket`)。同じオリジンの、相対の経路へ送る |
-| 起動 | `src/main.ts` | 3つをつなぐ。場所の断片を読んで、`Chat` に渡す |
+| 起動 | `src/main.ts` | 3つをつなぐ。場所の断片を読んで、`Chat` に渡す。`DisplayLanguage` に、ブラウザの機能(言語の設定、`localStorage`、`storage` の出来事)を、関数で渡す |
 
 - 依存の向きは、`ui` → `chat`、`api` → `chat`(型だけ)、`main.ts` → すべて、である。この向きは、機械的に検査されない(「レビューで確かめる事項」)。
 - **画面**: 1つのページの中で、状態に応じて、起動中、ログイン、登録の申し込み、登録の入力、チャットを切り替える。道筋を扱うライブラリは、ない。
@@ -499,7 +512,18 @@ CREATE TABLE IF NOT EXISTS messages (
 - **ログイン状態を失ったとき**(RL-18、RL-38): 操作が、`session_invalid` で拒否された場合と、配信の知らせを受けた場合に、配信の接続を閉じ、見分ける値と、会話についての状態を、すべて消して、ログインの画面に替える。この後に届いた、前の要求の結果は、捨てる。
 - **メッセージを合わせる**、**完了を待っている送信**、**送信と履歴の取得の待つ時間**、**「接続が切れていると、端末が分かっている」の判定**は、ウォーキングスケルトンから、変えていない(`chat.ts` のコメント。WS-D3、WS-D5、WS-D6、WS-11、WS-12)。配信の接続が切れた場合は、何もしない。
 - **端末の検証**: 端末が持つ、検証の写しは、本文の長さの上限だけである。そのほかは、サーバーの拒否で示す。
-- 画面では、連絡先を「メールアドレス」、秘密を「パスワード」と示す。文言は、日本語だけであり、差し替える仕組みは、ない。
+- 画面では、連絡先を「メールアドレス」(Email address)、秘密を「パスワード」(Password)、識別名を「識別名」(Username)と示す。
+
+**表示言語**(UC-36、R-7、[ADR-0017](adr/0017-texts-by-language.md))
+
+- **決める・保つ**(`DisplayLanguage`): 保っている値があれば、それとし、なければ、ブラウザの言語の設定から決める(ML-D1)。決めたものは、保たない。選んだ値は、`localStorage` の `chat_display_language` に、`ja` か `en` で保つ。今と同じ言語を選んでも、保ち、保つことに失敗しても、替える。ブラウザの機能の失敗(例外)は、`DisplayLanguage` が受け止め、画面に示さない。
+- **ほかのタブへの反映**: `storage` の出来事のうち、`chat_display_language` の変化だけを受けて、`localStorage` を読み直す。出来事に付いている値は、使わない(`language.ts` のコメント)。読み直した値が、ない、対応する言語でない、読めない場合は、今の表示言語のままとする。
+- **選ぶ操作**: `App` の見出しと並ぶ位置に、「日本語」「English」の2つのボタンを、1つだけ置く。画面を切り替える部分の外にあり、すべての画面に現れる。今の表示言語の側を、押された状態(`aria-pressed`)で示す。選択欄やラジオボタンにしないのは、今と同じ選択肢を選んでも、変わったことが伝わらず、同じ言語を選んだ場合も保つこと(ML-D2)を満たせないためである。ボタンの名前は、それぞれの言語で示し、`lang` を付ける。
+- **文言**: 型(`Texts`)と、日本語、英語の対応表を、`src/ui/texts/` に置く。一方の言語で欠けると、型の検査(svelte-check)が失敗する(ML-10)。理由の値ごとの文言は、理由の種類の型を名前とする対応表(`Record<FormError, string>` など)である。送信の拒否は、本文の3つの理由と `other` の4つを名前とし、残りの理由は、`other` の文言を引く(`rejectText`)。`App` が、今の対応表を、部品に、属性 `t` で渡す。表示言語が替わると、文言だけを描き直し、部品は、作り直さない。
+- **日時の表記**(`datetime.ts`): `Intl.DateTimeFormat` で、日本語は、`ja-JP` の24時間制、英語は、`en-US` の、月の短い名前と、12時間制とする(ML-D4)。時刻の基準は、ブラウザのものであり、表示言語では替えない。表記は、ブラウザが持つ言語のデータに依る。確かめたのは、Chromium 系のブラウザだけである。
+- **題と、言語の値**: タブの題と、`html` 要素の `lang` を、表示言語に合わせる。`index.html` の値(`Chat`、`en`)は、プログラムが動く前にだけ現れる。
+- **申し込みに添える値**: `App` が、操作した時点の表示言語を、`Chat.requestRegistration` に渡し、通信が、要求の `language` に入れる。`Chat` は、表示言語を、状態に持たない。
+- `DisplayLanguage` は、`Chat` と `Transport` を受け取らない。選ぶ操作が、会話の状態、完了を待っている送信、サーバーへの要求に、及ばないようにするためである(ML-06、ML-07。「レビューで確かめる事項」)。
 
 ## 仮実装の箇所
 
@@ -526,15 +550,16 @@ CREATE TABLE IF NOT EXISTS messages (
 
 | 置き場所 | 対象 | 外側の部品の替え方、保管先 |
 |---|---|---|
-| `server/internal/domain` | 入力の、揃え方と、検証の境界。資格の変換。有効期限の境界。本文、2人の組、送信の識別子 | — |
+| `server/internal/domain` | 入力の、揃え方と、検証の境界。資格の変換。有効期限の境界。本文、2人の組、送信の識別子。言語の一致 | — |
 | `server/internal/usecase` | 判定の順序、拒否、記録する出来事、失敗のときに行わないこと | 出力ポートを、偽の実装に替える(`fakes_test.go`)。`now` に、進められる関数を渡す |
 | `server/internal/adapter/sqlstore` | 出力ポートの約束(重複、置き換え、消すこと、位置、同時の書き込み、保管と再現)。結果が、保管先の振る舞いで決まる受け入れ基準 | 同じテストを、両方の保管先に対して実行する(下の「保管のアダプターのテストの書き方」)。PostgreSQL は、テストのための PostgreSQL(`postgres-test`。保管データは、メモリの上)。SQLite は、インメモリ。同時の書き込みと、開き直しは、一時的なファイル |
 | `sqlstore/sqldb` | 橋渡しだけで決まる振る舞い(行がない場合、取り消し)。保管先ごとの、接続の指定 | 同じ形(`onEachDB`)。口だけが使う表(`sqldb_test_items`)を使う |
-| `argon2hasher`、`fileguidance`、`memratelimit`、`slogevents`、`memdelivery`、`interval` | それぞれの、アダプターだけで決まる振る舞い | `fileguidance` は、一時的な場所。`memratelimit` は、時刻を、引数で渡す。`interval` は、入力ポートを、偽の実装に替える |
+| `argon2hasher`、`fileguidance`、`memratelimit`、`slogevents`、`memdelivery`、`interval` | それぞれの、アダプターだけで決まる振る舞い。`fileguidance` は、言語と種類ごとの件名と本文、日時の形、失敗の文面に加えて、雛形の欠けを確かめる(言語の間で、置き場所にあるファイルの組が一致すること、差し込む値を使うこと、件名と本文が空でないこと) | `fileguidance` は、一時的な場所。`memratelimit` は、時刻を、引数で渡す。`interval` は、入力ポートを、偽の実装に替える |
 | `server/internal/adapter/httpapi` | 経路、要求の読み取り、Cookie、呼び出した側の取り出し、理由から応答への対応、送信元の確認、配信の接続 | 入力ポートを、偽の実装に替える(`fakes_test.go`) |
 | `server/cmd/server` | ハンドラーから保管までを通す。案内を読んで、登録からログインまでを行う補助を持つ(`helpers_test.go`) | `build` で、実際の部品を組み立てる。SQLite のインメモリ。実際の秘密のアダプター。案内は、一時的な場所。`now` は、進められる関数。送信元は、ブラウザに当たるものごとに、替える |
-| `client/src/chat` | 状態と手順。10秒の待ちは、時計を進めて確かめる | `Transport` を、偽の実装に替える |
-| `e2e/tests` | ブラウザを通した、アプリ全体(Chromium) | テストごとに、サーバーのプロセスを、`-db :memory:` と、一時的な案内の場所で起動する(`fixtures.ts`)。案内のファイルから、場所の断片を読む。並行して動かす数は、4までである |
+| `client/src/chat` | 状態と手順。10秒の待ちは、時計を進めて確かめる。表示言語の決定、保つこと、ほかのタブへの反映 | `Transport` を、偽の実装に替える。`DisplayLanguage` には、ブラウザの機能に替えて、偽の関数を渡す |
+| `client/src/ui` | 文言の対応表と、日時の表記。画面の部品は、対象にしない。[ADR-0008](adr/0008-check-and-test-tools.md)「テストの割り当て」は、クライアントの自動テストの対象を、状態と手順としており、その具体化として加えた(開発者の判断、2026-12-16) | 時刻の基準は、環境変数 `TZ` を替えて確かめる |
+| `e2e/tests` | ブラウザを通した、アプリ全体(Chromium)。すべてのテストを、2つの表示言語で実行する(設定の組 `ja`、`en`。ブラウザの言語の設定を `ja-JP`、`en-US` とする) | テストごとに、サーバーのプロセスを、`-db :memory:` と、一時的な案内の場所で起動する(`fixtures.ts`)。案内のファイルから、場所の断片を読む。テストが開いたブラウザコンテキストは、テストごとに閉じる。並行して動かす数は、4までである。探す文言は、クライアントの対応表を `import` せずに、`texts.ts` に、2つの言語で持つ |
 
 - テストの名前と、コメントは、受け入れ基準のIDを引いている。
 
@@ -566,5 +591,9 @@ CREATE TABLE IF NOT EXISTS messages (
 | ログインでは、上限の判定を、計算の枠を得た後に行い、失敗を数に加えた後に、枠を返す | `Login` は、この順である。ユースケースのテストが、呼び出しの順を確かめる | [ADR-0015](adr/0015-rate-limit.md)「ログインでの順」 |
 | ハンドラーが、資格を、Cookie のほかに入れない | 資格を扱うのは、Cookie の読み書きと、入力への受け渡しだけである。通しのテストが、応答とログを確かめる | [ADR-0013](adr/0013-login-state.md)、RL-26 |
 | エラーの文面と、ログ、記録に、メッセージの本文、連絡先、秘密、資格を含めない | エラーの文面は、入力の内容を含まない。記録の出来事に、入力の内容を入れる項目は、ない。通しのテストが、ログを確かめる | WS-33、RL-26、RL-D7 |
+| ハンドラーが、申し込みの `language` の値を判定しない。対応する言語でない場合に英語と決めるのは、ユースケースである | ハンドラーは、文字列かどうかだけを見て、入力に入れる | [ADR-0018](adr/0018-guidance-language.md)「決定」 |
+| 案内の書き出しが、言語と、案内の種類を知らない | `write` は、宛先、件名、本文だけを受け取る | [ADR-0018](adr/0018-guidance-language.md)「帰結」 |
 | クライアントの依存の向き(`chat` が、`ui` と `api` を `import` しない) | 守られている | [ADR-0001](adr/0001-layering-scope.md)「帰結」、[ADR-0004](adr/0004-client.md) |
+| 画面の部品に、文言を直接書かない。文言は、対応表(`t`)から引く | 部品の文言は、すべて `t` から引いている。表示言語の選択肢の名前(「日本語」「English」)は、表示言語に依らない値として、`App` に置いている | [ADR-0017](adr/0017-texts-by-language.md)「帰結」 |
+| `DisplayLanguage` が、`Chat` と `Transport` を受け取らない | 受け取るのは、ブラウザの機能を渡す関数だけである | ML-06、ML-07、本書「クライアント」 |
 | `compose.yaml` のポートの指定(`127.0.0.1:8080:8080`)を、変えない。PostgreSQL のポートを、公開しない | 指定の通りである | [ADR-0009](adr/0009-dev-environment.md)「帰結」、[ADR-0011](adr/0011-runtime-store.md)、WS-D9 |

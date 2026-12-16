@@ -94,12 +94,15 @@ type HashSlot interface {
 	Release()
 }
 
-// GuidanceSender は、連絡先へ、案内を送る(ADR-0014)。行き先と、文面は、アダプターが組み立てる。
+// GuidanceSender は、連絡先へ、案内を送る(ADR-0014、ADR-0018)。行き先と、文面は、アダプターが組み立てる。
+//
+// 件名と本文は、language の言語で書く。失敗を返す場合は、エラーの文面に、言語を、language=ja、language=en の形で含める。
+// 宛先と資格は、含めない。
 type GuidanceSender interface {
 	// SendRegistration は、登録を続けるための案内を送る。credential は、行き先に含める資格である。
-	SendRegistration(ctx context.Context, to domain.Contact, credential domain.Credential, expiresAt time.Time) error
+	SendRegistration(ctx context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error
 	// SendAlreadyRegistered は、登録済みであることを伝える案内を送る。
-	SendAlreadyRegistered(ctx context.Context, to domain.Contact) error
+	SendAlreadyRegistered(ctx context.Context, to domain.Contact, language domain.Language) error
 }
 
 // RateLimiter は、頻度の上限を数える(ADR-0015)。

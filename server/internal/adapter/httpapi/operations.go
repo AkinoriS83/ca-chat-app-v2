@@ -75,9 +75,13 @@ func readJSON(w http.ResponseWriter, r *http.Request, limit int64, v any) bool {
 
 // handleRequestRegistration は、登録の申し込みを受け付ける。
 // 成功の応答は、連絡先が登録済みかどうかと、案内の送信の成否に依らず、同じである(RL-03、RL-11)。
+//
+// 表示言語(language)は、型を定めずに受け取り、どの値でも拒否しない(ADR-0018)。文字列であれば、そのまま渡し、
+// ない場合と、文字列でない場合は、空の文字列を渡す。対応する言語かどうかは、判定しない。
 func (h *Handler) handleRequestRegistration(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Contact *string `json:"contact"`
+		Contact  *string `json:"contact"`
+		Language any     `json:"language"`
 	}
 	if !readJSON(w, r, maxFormBodyBytes, &req) {
 		return
@@ -86,7 +90,9 @@ func (h *Handler) handleRequestRegistration(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, codeInvalidRequest)
 		return
 	}
-	if err := h.cfg.RequestRegistration.Execute(r.Context(), inport.RequestRegistrationInput{Source: source(r), Contact: *req.Contact}); err != nil {
+	language, _ := req.Language.(string)
+	in := inport.RequestRegistrationInput{Source: source(r), Contact: *req.Contact, Language: language}
+	if err := h.cfg.RequestRegistration.Execute(r.Context(), in); err != nil {
 		h.writeUseCaseError(w, r, "request_registration", err)
 		return
 	}

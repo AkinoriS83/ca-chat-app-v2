@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Chat, MAX_BODY_LENGTH, WAIT_MS } from './chat';
-import type { ChatState, Message, Profile, Result, Transport } from './types';
+import type { ChatState, Language, Message, Profile, Result, Transport } from './types';
 
 const ALICE: Profile = { id: 'id-alice', handle: 'alice_01', displayName: 'アリス' };
 const BOB: Profile = { id: 'id-bob', handle: 'bob_02', displayName: 'ボブ' };
@@ -50,8 +50,8 @@ class FakeTransport implements Transport {
     return this.op('logout', [], signal);
   }
 
-  requestRegistration(contact: string, signal: AbortSignal): Promise<Result<null>> {
-    return this.op('requestRegistration', [contact], signal);
+  requestRegistration(contact: string, language: Language, signal: AbortSignal): Promise<Result<null>> {
+    return this.op('requestRegistration', [contact, language], signal);
   }
 
   checkRegistration(credential: string, signal: AbortSignal): Promise<Result<null>> {
@@ -284,37 +284,38 @@ describe('登録の申し込み', () => {
     expect(chat.getState().screen).toBe('login');
   });
 
-  it('申し込みが受け付けられると、案内を送ったことを示す', async () => {
+  it('申し込みが受け付けられると、案内を送ったことを示す。申し込みには、操作した時点の表示言語を添える(ML-13)', async () => {
     await openRequestScreen();
-    chat.requestRegistration('alice@example.com');
+    chat.requestRegistration('alice@example.com', 'ja');
     expect(chat.getState()).toMatchObject({ pending: true, requestAccepted: false });
-    expect(transport.lastOp('requestRegistration').args).toEqual(['alice@example.com']);
+    expect(transport.lastOp('requestRegistration').args).toEqual(['alice@example.com', 'ja']);
     await resolveOp('requestRegistration', { kind: 'ok', value: null });
     expect(chat.getState()).toMatchObject({ pending: false, requestAccepted: true, formError: null });
 
     // もう一度、申し込める。申し込み直すと、前の表示を消す。
-    chat.requestRegistration('alice@example.com');
+    chat.requestRegistration('alice@example.com', 'en');
     expect(chat.getState().requestAccepted).toBe(false);
     expect(transport.ops.filter((o) => o.name === 'requestRegistration')).toHaveLength(2);
+    expect(transport.lastOp('requestRegistration').args).toEqual(['alice@example.com', 'en']);
   });
 
   it.each(['contact_invalid', 'rate_limited'] as const)('拒否(%s)を、理由として示す', async (reason) => {
     await openRequestScreen();
-    chat.requestRegistration('x');
+    chat.requestRegistration('x', 'ja');
     await resolveOp('requestRegistration', { kind: 'rejected', reason });
     expect(chat.getState()).toMatchObject({ pending: false, requestAccepted: false, formError: reason });
   });
 
   it.each(UNAVAILABLE)('処理の失敗と、応答を得られない場合($kind)は、操作できなかったことを示す(RL-31)', async (result) => {
     await openRequestScreen();
-    chat.requestRegistration('alice@example.com');
+    chat.requestRegistration('alice@example.com', 'ja');
     await resolveOp('requestRegistration', result);
     expect(chat.getState()).toMatchObject({ pending: false, requestAccepted: false, formError: 'unavailable' });
   });
 
   it('10秒のうちに、結果が届かない場合は、操作できなかったことを示す。後から届いた結果は、捨てる', async () => {
     await openRequestScreen();
-    chat.requestRegistration('alice@example.com');
+    chat.requestRegistration('alice@example.com', 'ja');
     const call = transport.lastOp('requestRegistration');
     await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
     expect(chat.getState()).toMatchObject({ pending: true, formError: null });
@@ -329,14 +330,14 @@ describe('登録の申し込み', () => {
 
   it('完了を待っている間は、重ねて、申し込まない', async () => {
     await openRequestScreen();
-    chat.requestRegistration('alice@example.com');
-    chat.requestRegistration('alice@example.com');
+    chat.requestRegistration('alice@example.com', 'ja');
+    chat.requestRegistration('alice@example.com', 'ja');
     expect(transport.ops.filter((o) => o.name === 'requestRegistration')).toHaveLength(1);
   });
 
   it('画面を替えた後に届いた結果は、捨てる', async () => {
     await openRequestScreen();
-    chat.requestRegistration('x');
+    chat.requestRegistration('x', 'ja');
     const call = transport.lastOp('requestRegistration');
     chat.showLogin();
     call.result.resolve({ kind: 'rejected', reason: 'contact_invalid' });

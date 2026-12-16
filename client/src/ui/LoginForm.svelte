@@ -1,14 +1,16 @@
 <script lang="ts">
   // ログインの画面。
   import type { FormError } from '../chat/types';
-  import { formErrorText } from './texts';
+  import type { Texts } from './texts';
 
   let {
+    t,
     pending,
     error,
     onlogin,
     onregister,
   }: {
+    t: Texts;
     pending: boolean;
     error: FormError | null;
     onlogin: (contact: string, secret: string) => void;
@@ -25,24 +27,24 @@
 </script>
 
 <section aria-labelledby="login-heading">
-  <h2 id="login-heading">ログイン</h2>
+  <h2 id="login-heading">{t.login.heading}</h2>
   <form onsubmit={submit}>
     <label>
-      メールアドレス
+      {t.login.contact}
       <input type="text" autocomplete="username" bind:value={contact} />
     </label>
     <label>
-      パスワード
+      {t.login.secret}
       <!-- 入力した文字を、隠す -->
       <input type="password" autocomplete="current-password" bind:value={secret} />
     </label>
     {#if error}
-      <p role="alert">{formErrorText(error)}</p>
+      <p role="alert">{t.formError[error]}</p>
     {/if}
-    <button type="submit" disabled={pending}>ログイン</button>
+    <button type="submit" disabled={pending}>{t.login.submit}</button>
   </form>
   <p class="aside">
-    アカウントがない場合は、登録を申し込んでください。
-    <button type="button" onclick={onregister}>登録の申し込みへ</button>
+    {t.login.toRequest}
+    <button type="button" onclick={onregister}>{t.login.toRequestButton}</button>
   </p>
 </section>

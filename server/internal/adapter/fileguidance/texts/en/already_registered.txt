@@ -1,0 +1,7 @@
+{{define "subject" -}}
+About your registration
+{{- end}}
+
+{{define "body" -}}
+This email address is already registered. You can log in from the login screen.
+{{end}}

@@ -1,12 +1,15 @@
 <script lang="ts">
   // 入力。改行は、Enter キーで入れ、送信は、ボタンで行う。
   import type { ChatState } from '../chat/types';
+  import type { Texts } from './texts';
 
   let {
+    t,
     inputError,
     onsend,
     oninput,
   }: {
+    t: Texts;
     inputError: ChatState['inputError'];
     // 受け付けた場合(入力欄を、空にしてよい場合)に、true を返す。
     onsend: (body: string) => boolean;
@@ -22,12 +25,12 @@
   }
 </script>
 
-<form onsubmit={submit} aria-label="入力">
-  <textarea aria-label="本文" rows="3" bind:value={body} {oninput}></textarea>
+<form onsubmit={submit} aria-label={t.composer.label}>
+  <textarea aria-label={t.composer.body} rows="3" bind:value={body} {oninput}></textarea>
   {#if inputError === 'body_too_long'}
-    <p role="alert">本文が、長さの上限(4,000文字)を超えています</p>
+    <p role="alert">{t.conversation.reject.body_too_long}</p>
   {/if}
-  <button type="submit">送信</button>
+  <button type="submit">{t.composer.submit}</button>
 </form>
 
 <style>

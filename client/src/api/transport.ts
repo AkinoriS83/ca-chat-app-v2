@@ -131,8 +131,8 @@ export function createTransport(): Transport {
       return request('POST', '/api/session/logout', parseEmpty, { json: {}, signal });
     },
 
-    requestRegistration(contact, signal) {
-      return request('POST', '/api/registrations', parseEmpty, { json: { contact }, signal });
+    requestRegistration(contact, language, signal) {
+      return request('POST', '/api/registrations', parseEmpty, { json: { contact, language }, signal });
     },
 
     checkRegistration(credential, signal) {

@@ -80,6 +80,8 @@ type Sweep interface {
 type RequestRegistrationInput struct {
 	Source  string
 	Contact string
+	// Language は、端末が添えた表示言語。対応する言語でなくてよい。ない場合と、文字列でない場合は、空とする。
+	Language string
 }
 
 // CheckRegistrationInput は、資格の確認の入力。

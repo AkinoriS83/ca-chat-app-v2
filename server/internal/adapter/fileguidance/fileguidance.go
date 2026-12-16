@@ -26,6 +26,9 @@ type Sender struct {
 	dir       string // 案内を書き出す場所
 	publicURL string // 行き先に含める、アプリの場所。末尾の「/」を除いたもの
 
+	// template は、言語と種類の雛形を返す。テストが、壊れた雛形に替えるためにある。
+	template func(language domain.Language, kind string) (string, error)
+
 	mu   sync.Mutex
 	last time.Time // 最後に、ファイルの名前に使った時刻
 }
@@ -36,33 +39,43 @@ var _ outport.GuidanceSender = (*Sender)(nil)
 //
 // publicURL は、起動時の指定で受け取る。要求が宛てた名前(Host)からは、作らない(ADR-0014)。
 func New(dir, publicURL string) *Sender {
-	return &Sender{dir: dir, publicURL: strings.TrimRight(publicURL, "/")}
+	return &Sender{dir: dir, publicURL: strings.TrimRight(publicURL, "/"), template: templateFor}
 }
-
-// expiryLayout は、有効期限を示す形。協定世界時で示す(宛先の、時刻の基準が、分からないため)。
-const expiryLayout = "2006-01-02 15:04"
 
 // SendRegistration は、登録を続けるための案内を書き出す。
 //
 // 行き先は、<アプリの場所>/#register=<資格> とする。資格を、場所の断片(「#」より後)に置くため、
 // ブラウザは、サーバーへの要求に、資格を含めない。
-func (s *Sender) SendRegistration(_ context.Context, to domain.Contact, credential domain.Credential, expiresAt time.Time) error {
-	return s.write("宛先: " + to.String() + "\n" +
-		"件名: 登録の手続きのご案内\n" +
-		"\n" +
-		"次の行き先を開いて、登録を続けてください。\n" +
-		s.publicURL + "/#register=" + credential.Reveal() + "\n" +
-		"\n" +
-		"有効期限: " + expiresAt.UTC().Format(expiryLayout) + "(協定世界時)\n" +
-		"この案内に、心当たりがない場合は、何もしなくて構いません。\n")
+func (s *Sender) SendRegistration(_ context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error {
+	expiry, err := formatExpiry(language, expiresAt)
+	if err != nil {
+		return fmt.Errorf("fileguidance: 案内を、組み立てられなかった(language=%s): %w", language, err)
+	}
+	return s.send(to, language, kindRegistration, registrationValues{
+		Link:      s.publicURL + "/#register=" + credential.Reveal(),
+		ExpiresAt: expiry,
+	})
 }
 
 // SendAlreadyRegistered は、登録済みであることを伝える案内を書き出す。行き先と、資格を、含めない(RL-03)。
-func (s *Sender) SendAlreadyRegistered(_ context.Context, to domain.Contact) error {
-	return s.write("宛先: " + to.String() + "\n" +
-		"件名: 登録についてのお知らせ\n" +
-		"\n" +
-		"この連絡先は、既に登録されています。ログインの画面から、ログインできます。\n")
+func (s *Sender) SendAlreadyRegistered(_ context.Context, to domain.Contact, language domain.Language) error {
+	return s.send(to, language, kindAlreadyRegistered, alreadyRegisteredValues{})
+}
+
+// send は、案内を組み立てて、書き出す。どちらの失敗にも、言語を添える(ML-16)。
+func (s *Sender) send(to domain.Contact, language domain.Language, kind string, values any) error {
+	tmpl, err := s.template(language, kind)
+	if err != nil {
+		return fmt.Errorf("fileguidance: 案内を、組み立てられなかった(language=%s, kind=%s): %w", language, kind, err)
+	}
+	subject, body, err := compose(tmpl, values)
+	if err != nil {
+		return fmt.Errorf("fileguidance: 案内を、組み立てられなかった(language=%s, kind=%s): %w", language, kind, err)
+	}
+	if err := s.write(to.String(), subject, body); err != nil {
+		return fmt.Errorf("fileguidance: 案内を、書き出せなかった(language=%s): %w", language, err)
+	}
+	return nil
 }
 
 // nameLayout は、ファイルの名前に使う、書いた時刻の形。名前の順が、書いた順になる。
@@ -81,23 +94,25 @@ func (s *Sender) stamp() time.Time {
 	return now
 }
 
-// write は、1通を、1つのファイルに書く。
+// write は、1通を、1つのファイルに書く。宛先、件名、本文だけを受け取り、言語と、案内の種類を知らない(ADR-0018)。
+// 見出し(To、Subject)は、ファイルの形の一部であり、どちらの言語の案内でも、同じである。
 //
 // ファイルの名前は、書いた時刻と、乱数から作り、宛先を含めない。名前に使う時刻は、置き場所の中での並びのためのものであり、
 // 判定には、使わない。エラーの文面に、案内の内容を含めない。
-func (s *Sender) write(content string) error {
+func (s *Sender) write(to, subject, body string) error {
+	content := "To: " + to + "\n" + "Subject: " + subject + "\n" + "\n" + body
 	suffix := make([]byte, 8)
 	_, _ = rand.Read(suffix)
 	name := s.stamp().Format(nameLayout) + "-" + hex.EncodeToString(suffix) + ".txt"
 	// 既にあるファイルを、書き換えない。読めるのは、所有者だけとする。
 	f, err := os.OpenFile(filepath.Join(s.dir, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return fmt.Errorf("fileguidance: 案内のファイルを、作れなかった: %w", err)
+		return fmt.Errorf("ファイルを、作れなかった: %w", err)
 	}
 	_, werr := f.WriteString(content)
 	cerr := f.Close()
 	if err := errors.Join(werr, cerr); err != nil {
-		return fmt.Errorf("fileguidance: 案内を、書き出せなかった: %w", err)
+		return fmt.Errorf("ファイルに、書けなかった: %w", err)
 	}
 	return nil
 }

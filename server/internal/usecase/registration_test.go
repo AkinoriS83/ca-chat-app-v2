@@ -72,6 +72,37 @@ func TestRequestRegistration_AlreadyRegistered(t *testing.T) {
 	}
 }
 
+// ML-13、ML-14: 案内は、添えられた表示言語で送る。対応する言語でない場合と、ない場合は、英語とし、拒否しない。
+// 登録済みの案内も、同じである。
+func TestRequestRegistration_GuidanceLanguage(t *testing.T) {
+	tests := []struct {
+		language string
+		want     domain.Language
+	}{
+		{language: "ja", want: domain.LanguageJapanese},
+		{language: "en", want: domain.LanguageEnglish},
+		{language: "", want: domain.LanguageEnglish},
+		{language: "fr", want: domain.LanguageEnglish},
+		{language: "JA", want: domain.LanguageEnglish},
+		{language: "ja-JP", want: domain.LanguageEnglish},
+	}
+	for _, tt := range tests {
+		for _, registered := range []bool{false, true} {
+			fx := newFixture()
+			if registered {
+				fx.addAccount(t, testUsers[0], "alice@example.com", "correct-secret")
+			}
+			err := fx.requestRegistration().Execute(ctx, inport.RequestRegistrationInput{Source: testSource, Contact: "alice@example.com", Language: tt.language})
+			if err != nil {
+				t.Fatalf("%q, 登録済み=%v: %v", tt.language, registered, err)
+			}
+			if len(fx.guidance.sent) != 1 || fx.guidance.sent[0].language != tt.want {
+				t.Errorf("%q, 登録済み=%v: 案内の言語が違う: %+v", tt.language, registered, fx.guidance.sent)
+			}
+		}
+	}
+}
+
 // RL-05: 正しくない連絡先は、数えずに、拒否する。
 func TestRequestRegistration_InvalidContact(t *testing.T) {
 	fx := newFixture()

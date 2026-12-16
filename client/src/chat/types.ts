@@ -1,5 +1,8 @@
 // 状態と手順が使う型。Svelte と、ブラウザの通信の機能に依らない。
 
+// 表示言語(R-7)。日本語と、英語の2つである。端末で保つ値と、登録の申し込みに添える値も、同じである。
+export type Language = 'ja' | 'en';
+
 // プロフィール。id は、相手を指定する値でもある。連絡先は、含まない。
 export type Profile = { id: string; handle: string; displayName: string };
 
@@ -80,7 +83,8 @@ export interface Transport {
   currentSession(signal: AbortSignal): Promise<Result<Profile | null>>;
   login(contact: string, secret: string, signal: AbortSignal): Promise<Result<Profile>>;
   logout(signal: AbortSignal): Promise<Result<null>>;
-  requestRegistration(contact: string, signal: AbortSignal): Promise<Result<null>>;
+  // language は、申し込む時点の表示言語である。案内の言語になる(ML-D3)。
+  requestRegistration(contact: string, language: Language, signal: AbortSignal): Promise<Result<null>>;
   checkRegistration(credential: string, signal: AbortSignal): Promise<Result<null>>;
   completeRegistration(
     credential: string,

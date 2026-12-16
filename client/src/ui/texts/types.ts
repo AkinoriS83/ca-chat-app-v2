@@ -1,0 +1,67 @@
+// 画面の文言の一覧(ADR-0017)。日本語と英語の対応表は、どちらも、この型の値として書く。
+// 一方の言語に、文言を欠くと、型の検査が失敗する(ML-10)。値を差し込む文言は、値を受け取る関数とする。
+
+import type { Field, FormError } from '../../chat/types';
+
+// 送信の拒否の、文言を区別する理由。RejectReason の残りの値は、other の文言を引く。
+export type RejectText = 'body_empty' | 'body_too_long' | 'body_invalid_char' | 'other';
+
+export type Texts = {
+  title: string; // タブの題と、見出し
+  languageChoice: string; // 表示言語を選ぶ操作の名前(読み上げ)
+  loading: string;
+  tryAgain: string;
+  login: {
+    heading: string;
+    contact: string;
+    secret: string;
+    submit: string;
+    toRequest: string; // 登録へ進む案内
+    toRequestButton: string;
+  };
+  request: {
+    heading: string;
+    contact: string;
+    submit: string;
+    accepted: string;
+    toLogin: string;
+  };
+  registration: {
+    heading: string;
+    handle: string;
+    displayName: string;
+    secret: string;
+    submit: string;
+    completed: string;
+    invalid: string;
+    toLogin: string;
+  };
+  formError: Record<FormError, string>;
+  fieldError: Record<Field, string>;
+  me: {
+    heading: string;
+    logout: string;
+  };
+  partner: {
+    heading: string; // 見出しと、入力の名前(読み上げ)
+    handle: string;
+    submit: string;
+  };
+  conversation: {
+    heading: (displayName: string) => string;
+    historyFailed: string;
+    empty: string;
+    messages: string; // 一覧の名前(読み上げ)
+    sending: string;
+    sendFailed: string;
+    sendRejected: (reason: string) => string;
+    reject: Record<RejectText, string>;
+    retry: string;
+    dismiss: string;
+  };
+  composer: {
+    label: string; // 入力の名前(読み上げ)
+    body: string; // 本文の入力欄の名前(読み上げ)
+    submit: string;
+  };
+};
