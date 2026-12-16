@@ -83,7 +83,8 @@ export interface Transport {
   currentSession(signal: AbortSignal): Promise<Result<Profile | null>>;
   login(contact: string, secret: string, signal: AbortSignal): Promise<Result<Profile>>;
   logout(signal: AbortSignal): Promise<Result<null>>;
-  requestRegistration(contact: string, signal: AbortSignal): Promise<Result<null>>;
+  // language は、申し込む時点の表示言語である。案内の言語になる(ML-D3)。
+  requestRegistration(contact: string, language: Language, signal: AbortSignal): Promise<Result<null>>;
   checkRegistration(credential: string, signal: AbortSignal): Promise<Result<null>>;
   completeRegistration(
     credential: string,

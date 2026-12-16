@@ -3,7 +3,8 @@
   // 本文と、表示名は、文字として示す機能だけで示す(WS-23)。
   import { untrack } from 'svelte';
   import type { Chat } from '../chat/chat';
-  import type { ChatState } from '../chat/types';
+  import type { DisplayLanguage } from '../chat/language';
+  import type { ChatState, Language } from '../chat/types';
   import Composer from './Composer.svelte';
   import LoginForm from './LoginForm.svelte';
   import MessageList from './MessageList.svelte';
@@ -12,7 +13,11 @@
   import RegistrationRequest from './RegistrationRequest.svelte';
   import { textsByLanguage } from './texts';
 
-  let { chat, ontologin }: { chat: Chat; ontologin: () => void } = $props();
+  let {
+    chat,
+    displayLanguage,
+    ontologin,
+  }: { chat: Chat; displayLanguage: DisplayLanguage; ontologin: () => void } = $props();
 
   // 状態は、変わるたびに、新しい値として受け取る。
   let view: ChatState = $state.raw(untrack(() => chat.getState()));
@@ -24,13 +29,44 @@
     return unsubscribe;
   });
 
-  // 表示言語。今は、日本語に固定している。
-  const language = 'ja';
-  const t = textsByLanguage[language];
+  // 表示言語。替わると、文言だけを描き直す。部品は、作り直さない(ADR-0017)。
+  let language: Language = $state(untrack(() => displayLanguage.get()));
+  $effect(() => {
+    const unsubscribe = displayLanguage.subscribe((next) => {
+      language = next;
+    });
+    language = displayLanguage.get();
+    return unsubscribe;
+  });
+  const t = $derived(textsByLanguage[language]);
+
+  // タブの題と、文言の言語として伝える値を、表示言語に合わせる。
+  $effect(() => {
+    document.title = t.title;
+    document.documentElement.lang = language;
+  });
+
+  // 選択肢。名前は、表示言語に依らず、それぞれの言語で示す。
+  const choices: { language: Language; name: string }[] = [
+    { language: 'ja', name: '日本語' },
+    { language: 'en', name: 'English' },
+  ];
 </script>
 
 <main>
-  <h1>{t.title}</h1>
+  <header>
+    <h1>{t.title}</h1>
+    <div role="group" aria-label={t.languageChoice} class="languages">
+      {#each choices as choice (choice.language)}
+        <button
+          type="button"
+          lang={choice.language}
+          aria-pressed={language === choice.language}
+          onclick={() => displayLanguage.choose(choice.language)}>{choice.name}</button
+        >
+      {/each}
+    </div>
+  </header>
 
   {#if view.screen === 'starting'}
     {#if view.startFailed}
@@ -53,7 +89,7 @@
       pending={view.pending}
       error={view.formError}
       accepted={view.requestAccepted}
-      onrequest={(contact) => chat.requestRegistration(contact)}
+      onrequest={(contact) => chat.requestRegistration(contact, language)}
       onback={() => chat.showLogin()}
     />
   {:else if view.screen === 'registration-form'}
@@ -126,9 +162,29 @@
     padding: 1rem;
   }
 
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: baseline;
+    justify-content: space-between;
+    margin: 0 0 0.5rem;
+  }
+
   h1 {
     font-size: 1.25rem;
-    margin: 0 0 0.5rem;
+    margin: 0;
+  }
+
+  .languages {
+    display: flex;
+    gap: 0.25rem;
+  }
+
+  .languages button[aria-pressed='true'] {
+    font-weight: 600;
+    border-color: #1f2328;
+    background: #eaeef2;
   }
 
   :global(:where(main) h2) {

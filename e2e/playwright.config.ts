@@ -17,5 +17,6 @@ export default defineConfig({
   use: {
     trace: 'off',
   },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // 表示言語ごとの組。ブラウザの言語の設定(locale)で、表示言語を決める(ML-D1)。
+  projects: [{ name: 'ja', use: { ...devices['Desktop Chrome'], locale: 'ja-JP' } }],
 });

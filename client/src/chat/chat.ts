@@ -4,6 +4,7 @@
 import type {
   ChatState,
   FormError,
+  Language,
   Message,
   Outgoing,
   Profile,
@@ -138,11 +139,12 @@ export class Chat {
   }
 
   // 登録を申し込む。応答は、連絡先が登録済みかどうかに依らない。
-  requestRegistration(contact: string): void {
+  // language は、操作した時点の表示言語である。状態には、持たない。
+  requestRegistration(contact: string, language: Language): void {
     if (this.state.screen !== 'registration-request' || this.state.pending) return;
     this.update({ requestAccepted: false });
     this.run(
-      (signal) => this.deps.transport.requestRegistration(contact, signal),
+      (signal) => this.deps.transport.requestRegistration(contact, language, signal),
       (result) =>
         result.kind === 'ok'
           ? { requestAccepted: true }
