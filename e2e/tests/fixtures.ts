@@ -57,12 +57,22 @@ export type App = {
 };
 
 type Fixtures = {
+  closeContexts: void; // すべてのテストに、自動で適用する
   app: App;
   t: Texts; // この組(project)の表示言語の文言
   ui: Ui; // この組の表示言語で、画面を操作する部品
 };
 
 export const test = base.extend<Fixtures>({
+  // テストが開いたブラウザコンテキストを、テストごとに、すべて閉じる。browser.newContext() で開いたものは、
+  // 閉じなければ、ブラウザが終わるまで残り、後のテストほど遅くなって、時間切れになるためである。
+  closeContexts: [
+    async ({ browser }, use) => {
+      await use();
+      await Promise.all(browser.contexts().map((context) => context.close()));
+    },
+    { auto: true },
+  ],
   // eslint-disable-next-line no-empty-pattern
   app: async ({}, use) => {
     const guidanceDir = await mkdtemp(join(tmpdir(), 'guidance-'));
@@ -164,11 +174,9 @@ export async function applyForRegistration(app: App, contact: string): Promise<s
 // 利用者を、登録する。画面を通さずに、操作の要求を送る。順に行う(最新の案内を、取り違えないため)。
 export async function registerUsers(app: App, ...users: User[]): Promise<void> {
   for (const user of users) {
-    await postJSON(app, '/api/registrations', { contact: user.contact });
-    const guidance = await latestGuidance(app);
-    if (!guidance.includes(`To: ${user.contact}\n`)) throw new Error(`最新の案内が、この連絡先のものでない:\n${guidance}`);
+    const fragment = await applyForRegistration(app, user.contact);
     await postJSON(app, '/api/registrations/complete', {
-      credential: registrationFragment(guidance).slice('#register='.length),
+      credential: fragment.slice('#register='.length),
       handle: user.handle,
       displayName: user.displayName,
       secret: user.secret,

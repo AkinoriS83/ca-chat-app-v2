@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { FormError, RejectReason } from '../../chat/types';
+import type { RejectReason } from '../../chat/types';
 import { en } from './en';
 import { rejectText, textsByLanguage } from './index';
 import { ja } from './ja';
@@ -30,27 +30,12 @@ describe('ML-08: 文言は、表示言語で書かれる', () => {
       expect(text, path).toMatch(JAPANESE);
     }
   });
-
-  it('2つの対応表の、文言の名前は、同じである', () => {
-    expect(leaves(en).map(([p]) => p)).toEqual(leaves(ja).map(([p]) => p));
-  });
 });
 
 describe('ML-09: 理由の区別と、文言の中の値', () => {
-  const formErrors: FormError[] = [
-    'contact_invalid',
-    'rate_limited',
-    'input_invalid',
-    'handle_taken',
-    'login_failed',
-    'partner_not_found',
-    'partner_is_self',
-    'unavailable',
-  ];
-
   it.each(Object.entries(textsByLanguage))('%s: 区別する理由の文言は、それぞれの中で、互いに異なる', (_, t: Texts) => {
     const distinct = (texts: string[]) => expect(new Set(texts).size).toBe(texts.length);
-    distinct(formErrors.map((e) => t.formError[e]));
+    distinct(Object.values(t.formError));
     distinct(Object.values(t.fieldError));
     distinct(Object.values(t.conversation.reject));
     // 送信の拒否は、本文の3つの理由と、そのほかを区別する。

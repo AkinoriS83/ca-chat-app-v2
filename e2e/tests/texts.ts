@@ -7,7 +7,6 @@ export type Texts = {
   lang: Lang;
   title: string; // タブの題と、見出し
   languageChoice: string; // 表示言語を選ぶ操作の名前
-  loading: string;
   login: string; // ログインの見出しと、ボタン
   contact: string;
   secret: string;
@@ -43,7 +42,6 @@ export type Texts = {
   dismiss: string;
   dateTime: RegExp; // 送信の日時の形(ML-D4)
   subjectRegistration: string; // 案内の件名
-  subjectAlreadyRegistered: string;
 };
 
 export const TEXTS: Record<Lang, Texts> = {
@@ -51,7 +49,6 @@ export const TEXTS: Record<Lang, Texts> = {
     lang: 'ja',
     title: 'チャット',
     languageChoice: '表示言語',
-    loading: '読み込んでいます',
     login: 'ログイン',
     contact: 'メールアドレス',
     secret: 'パスワード',
@@ -87,13 +84,11 @@ export const TEXTS: Record<Lang, Texts> = {
     dismiss: '消す',
     dateTime: /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
     subjectRegistration: '登録の手続きのご案内',
-    subjectAlreadyRegistered: '登録についてのお知らせ',
   },
   en: {
     lang: 'en',
     title: 'Chat',
     languageChoice: 'Display language',
-    loading: 'Loading',
     login: 'Log in',
     contact: 'Email address',
     secret: 'Password',
@@ -130,7 +125,6 @@ export const TEXTS: Record<Lang, Texts> = {
     // AM、PM の前の空白は、種類を問わない。
     dateTime: /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [1-9]\d?, \d{4}, (1[0-2]|[1-9]):\d{2}\s(AM|PM)$/u,
     subjectRegistration: 'Instructions for your registration',
-    subjectAlreadyRegistered: 'About your registration',
   },
 };
 

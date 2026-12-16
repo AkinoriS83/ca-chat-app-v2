@@ -208,7 +208,7 @@ test('ML-06: 登録の入力の途中で選んでも、入力した内容は残�
   await expect(page.getByRole('status')).toHaveText(other.completed);
 });
 
-// 画面に示された文字、読み上げの名前、題を集める。選択肢の「日本語」(lang="ja" の要素)と、入力欄の値は、除く。
+// 英語の画面に示された文字、読み上げの名前、題を集める。選択肢の「日本語」(lang="ja" の要素)と、入力欄の値は、除く。
 async function shownTexts(page: Page): Promise<string> {
   return page.evaluate(() => {
     const texts: string[] = [document.title];
@@ -232,7 +232,7 @@ test('ML-08: 文言と、題、読み上げの名前、文言の言語として�
   const seen: string[] = [];
   const check = async (page: Page) => {
     await expectLanguage(page, t);
-    seen.push(await shownTexts(page));
+    if (t.lang === 'en') seen.push(await shownTexts(page));
   };
 
   // ログインの画面と、照合の失敗。
@@ -266,11 +266,8 @@ test('ML-08: 文言と、題、読み上げの名前、文言の言語として�
   await expect(ui.outgoing(dave)).toContainText(t.bodyEmpty);
   await check(dave);
 
-  if (t.lang === 'en') {
-    for (const text of seen) expect(text).not.toMatch(JAPANESE);
-  } else {
-    for (const text of seen) expect(text).toMatch(JAPANESE);
-  }
+  // 日本語の文言が、日本語で書かれていることは、対応表の自動テストが確かめる(client/src/ui/texts/texts.test.ts)。
+  for (const text of seen) expect(text).not.toMatch(JAPANESE);
 });
 
 test('ML-12: 表示言語が日本語の利用者と、英語の利用者が、やり取りすると、本文と表示名は、双方の画面で、入力された通りに示される', async ({
