@@ -78,7 +78,7 @@
 ## 確かめたこと、確かめていないこと
 
 - 2026-12-16 に、リポジトリの外で、試しのコードを書いて、確かめたこと:
-  - 画面(Node 26.15.0 と、`client/package-lock.json` の版。`npm run check`): 日本語、英語のどちらの対応表から文言を除いても、svelte-check が失敗した。英語の側で、入れ子の中の文言を除いた場合と、余分な文言を加えた場合も、失敗した。差し替えは、Vitest と jsdom で確かめた。実際のブラウザでは、確かめていない(ML-06 のE2Eテストで確かめる)。
+  - 画面(Node 26.15.0 と、`client/package-lock.json` の版。`npm run check`): 日本語、英語のどちらの対応表から文言を除いても、svelte-check が失敗した。英語の側で、入れ子の中の文言を除いた場合と、余分な文言を加えた場合も、失敗した。差し替えは、Vitest と jsdom、E2Eテストのイメージの Chromium 159 で確かめた。Chromium では、ページの移動も、サーバーへの要求も、起きなかった。
   - 案内(Go 1.27.5、golangci-lint 2.16.0、既定の検査の組): どちらの言語の実装から操作を除いても、コンパイルが失敗した。英語の実装にだけ操作を加えると、golangci-lint の `unused` が報告した。構造体の項目を除いた場合は、`go vet` も golangci-lint も、報告しなかった。
 - 2026-12-16 に、npm のレジストリ(<https://registry.npmjs.org/>)で、最新の版の、公開日とライセンスを確かめた。`@inlang/paraglide-js` 3.5.1(2026-12-09)、`typesafe-i18n` 5.27.1(2026-02-11)、`svelte-i18n` 4.0.1(2024-10-21)、`i18next` 27.2.13(2026-12-15)、`@formatjs/intl` 6.2.1(2026-11-23)、`intl-messageformat` 12.2.1(2026-11-23。BSD-3-Clause)、`@lingui/core` 6.13.0(2026-12-11)である。
 - Paraglide JS(<https://paraglidejs.com/basics>、<https://paraglidejs.com/checking-translations>)、typesafe-i18n(<https://github.com/ivanhofer/typesafe-i18n>)、svelte-i18n(<https://github.com/kaisermann/svelte-i18n>)の振る舞いは、2026-12-16 に、公式の文書を、AIが、ページの要約を通して読んだものである。動かしては、確かめていない。
