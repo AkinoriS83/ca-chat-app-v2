@@ -15,6 +15,7 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/specs/registration-login.md](docs/specs/registration-login.md) | 登録とログインの仕様(フェーズ1の最初の機能スライス。UC-01〜UC-03、UC-08)。確定している |
 | [docs/specs/multilingual.md](docs/specs/multilingual.md) | 多言語対応の仕様(フェーズ1の機能スライス。UC-36、R-7)。確定している |
 | [docs/specs/conversation-list-history.md](docs/specs/conversation-list-history.md) | 会話の一覧と履歴の仕様(フェーズ1の機能スライス。UC-10、UC-11 基本フロー 3)。確定している |
+| [docs/design/conversation-list-history.md](docs/design/conversation-list-history.md) | 会話の一覧と履歴の詳細設計(これから、どう実装するか)。使い捨てであり、スライスの完了の処理で、削除する |
 | [docs/adr/index.md](docs/adr/index.md) | ADRの一覧(番号、題、スライス、状態、効力、探すための語) |
 | [docs/architecture.md](docs/architecture.md) | アーキテクチャ概要(今、コードが、どうなっているか)。配置、層とパッケージ、境界要素、経路、保管の定義、仮実装の箇所、レビューで確かめる事項 |
 | [docs/personal-data.md](docs/personal-data.md) | 取得する個人データの一覧(項目、用途、保管先)。雛形の利用者が、プライバシーポリシーを作る材料とする |
