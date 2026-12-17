@@ -345,6 +345,7 @@ func TestStaleTabAfterAnotherUserLogsIn(t *testing.T) {
 		"相手の特定":   aliceTab.findRaw("carol_01"),
 		"会話を開く操作": aliceTab.historyRaw(carol.me.ID),
 		"遡る操作":    aliceTab.olderRaw(carol.me.ID, "5"),
+		"一覧の取得":   aliceTab.conversationsRaw(nil),
 		"送信":      aliceTab.sendRaw(carol.me.ID, sendBody(t, id1, "アリスのつもりの送信")),
 		"ログアウト":   aliceTab.logout(),
 	}
@@ -406,6 +407,8 @@ func TestOperationsRequireSession(t *testing.T) {
 			"会話を開く操作(居ない)": b.do("GET", messagesPath(noSuchUser), at.mark, nil),
 			"遡る操作":         b.do("GET", messagesPath(bob.me.ID)+"?before=5", at.mark, nil),
 			"遡る操作(起点の形式)":  b.do("GET", messagesPath(bob.me.ID)+"?before=x", at.mark, nil),
+			"一覧の取得":        b.do("GET", "/api/conversations", at.mark, nil),
+			"一覧の続き(起点の形式)": b.do("GET", "/api/conversations?after=x", at.mark, nil),
 			"送信":           b.do("POST", messagesPath(bob.me.ID), at.mark, sendBody(t, id1, "a")),
 			"送信(居ない)":      b.do("POST", messagesPath(noSuchUser), at.mark, sendBody(t, id1, "a")),
 			"ログアウト":        b.do("POST", "/api/session/logout", at.mark, []byte(`{}`)),

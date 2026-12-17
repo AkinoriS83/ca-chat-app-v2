@@ -178,12 +178,13 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 
 // stores は、保管のアダプターを、出力ポートの型で受けたもの。
 type stores struct {
-	users        outport.UserDirectory
-	accounts     outport.AccountStore
-	applications outport.ApplicationStore
-	sessions     outport.SessionStore
-	messages     outport.MessageStore
-	close        func() error
+	users         outport.UserDirectory
+	accounts      outport.AccountStore
+	applications  outport.ApplicationStore
+	sessions      outport.SessionStore
+	messages      outport.MessageStore
+	conversations outport.ConversationDirectory
+	close         func() error
 }
 
 // openStores は、起動時の指定に応じて、2つの保管先の、どちらか一方だけを開く(ADR-0011)。
@@ -207,7 +208,7 @@ func openStores(ctx context.Context, opts options) (stores, error) {
 			return stores{}, err
 		}
 	}
-	return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), sessions: store.Sessions(), messages: store.Messages(), close: store.Close}, nil
+	return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), sessions: store.Sessions(), messages: store.Messages(), conversations: store.Conversations(), close: store.Close}, nil
 }
 
 // build は、部品を生成してつなぎ、要求を受け付ける口、定期的な処理の口、後始末の関数を返す。
@@ -239,6 +240,7 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		FindPartner:          usecase.NewFindPartner(st.sessions, st.users, limiter, events, now),
 		SendMessage:          usecase.NewSendMessage(st.sessions, events, st.users, st.messages, delivery, now),
 		ReadHistory:          usecase.NewReadHistory(st.sessions, events, st.users, st.messages, now),
+		ListConversations:    usecase.NewListConversations(st.sessions, events, st.conversations, now),
 		Subscribe:            usecase.NewSubscribe(st.sessions, events, delivery, now),
 		StaticDir:            opts.static,
 		AllowedHosts:         opts.allowedHosts,

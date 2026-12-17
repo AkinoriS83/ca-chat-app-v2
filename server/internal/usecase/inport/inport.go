@@ -64,6 +64,11 @@ type ReadHistory interface {
 	Execute(ctx context.Context, in ReadHistoryInput) (HistoryOutput, error)
 }
 
+// ListConversations は、会話の一覧を、並びの順に返す。起点を添えると、続きを返す(UC-10)。
+type ListConversations interface {
+	Execute(ctx context.Context, in ListConversationsInput) (ConversationListOutput, error)
+}
+
 // Subscribe は、配信を受け始める。
 type Subscribe interface {
 	// Execute は、sink を、操作している利用者の、配信の宛先として登録する。
@@ -143,6 +148,27 @@ type ReadHistoryInput struct {
 type HistoryOutput struct {
 	Messages []MessageOutput // 会話の順序(古いものが先)
 	Next     string          // より古いメッセージを求める起点。なければ、空
+}
+
+// ListConversationsInput は、会話の一覧を取得する操作の入力。
+type ListConversationsInput struct {
+	Caller Caller
+	// After は、起点。前の結果の Next を、そのまま渡す。最初の取得では、nil とする。
+	// nil と、空の文字列を、区別する。空の文字列は、形式が正しくない起点である。
+	After *string
+}
+
+// ConversationListOutput は、会話の一覧の結果。
+type ConversationListOutput struct {
+	Conversations []ConversationOutput // 並びの順
+	Next          string               // 続きを求める起点。続きがなければ、空
+}
+
+// ConversationOutput は、操作した利用者から見た、1つの会話。
+type ConversationOutput struct {
+	Partner      ProfileOutput
+	LastPosition int64     // 最後のメッセージの位置
+	LastSentAt   time.Time // 最後のメッセージの送信の日時
 }
 
 // SubscribeInput は、配信を受け始める操作の入力。

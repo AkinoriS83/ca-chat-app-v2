@@ -282,6 +282,23 @@ func (h *Handler) handleReadHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, historyResponse{Messages: messages, Next: nextJSON(out.Next)})
 }
 
+// handleListConversations は、会話の一覧を、並びの順に返す。問い合わせの引数 after に、起点を添えると、続きを返す。
+func (h *Handler) handleListConversations(w http.ResponseWriter, r *http.Request) {
+	out, err := h.cfg.ListConversations.Execute(r.Context(), inport.ListConversationsInput{
+		Caller: caller(r),
+		After:  cursorParam(r, "after"),
+	})
+	if err != nil {
+		h.writeUseCaseError(w, r, "list_conversations", err)
+		return
+	}
+	convs := make([]conversationJSON, 0, len(out.Conversations))
+	for _, c := range out.Conversations {
+		convs = append(convs, toConversationJSON(c))
+	}
+	writeJSON(w, http.StatusOK, conversationListResponse{Conversations: convs, Next: nextJSON(out.Next)})
+}
+
 // handleSendMessage は、メッセージを送る。成功の応答は、保管を終えた後の、送信の完了を表す(WS-01)。
 func (h *Handler) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	// sendId と body が、文字列であることを確かめる。項目がない場合と、文字列でない場合は、要求の形が正しくない。

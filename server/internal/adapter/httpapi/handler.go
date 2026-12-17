@@ -27,6 +27,7 @@ type Config struct {
 	FindPartner          inport.FindPartner
 	SendMessage          inport.SendMessage
 	ReadHistory          inport.ReadHistory
+	ListConversations    inport.ListConversations
 	Subscribe            inport.Subscribe
 
 	// StaticDir は、クライアントの配布物の置き場所。
@@ -66,7 +67,8 @@ func New(cfg Config) *Handler {
 	mux := http.NewServeMux()
 	// 状態を変える操作は、POST でだけ受け付ける(ADR-0005「送信元の確認」)。相手の特定も、上限を数えるため、これに含める。
 	// 資格を含む要求は、すべて、POST の本体で受ける。資格が、要求の場所に現れないようにするためである(RL-26)。
-	// 複数の利用者を返す経路と、識別名の完全一致のほかで、利用者を探せる経路は、ない(RL-24)。
+	// 複数の利用者を返す経路は、会話の一覧だけであり、返すのは、操作した利用者と会話を共有する相手に限る(RL-24、D-2)。
+	// 識別名の完全一致のほかで、利用者を探せる経路は、ない(RL-24)。
 	mux.HandleFunc("POST /api/registrations", h.handleRequestRegistration)
 	mux.HandleFunc("POST /api/registrations/check", h.handleCheckRegistration)
 	mux.HandleFunc("POST /api/registrations/complete", h.handleCompleteRegistration)
@@ -74,6 +76,7 @@ func New(cfg Config) *Handler {
 	mux.HandleFunc("POST /api/session/login", h.handleLogin)
 	mux.HandleFunc("POST /api/session/logout", h.handleLogout)
 	mux.HandleFunc("POST /api/partner-lookup", h.handleFindPartner)
+	mux.HandleFunc("GET /api/conversations", h.handleListConversations)
 	mux.HandleFunc("GET /api/partners/{partner}/messages", h.handleReadHistory)
 	mux.HandleFunc("POST /api/partners/{partner}/messages", h.handleSendMessage)
 	mux.HandleFunc("GET /api/stream", h.handleStream)

@@ -107,6 +107,19 @@ type historyResponse struct {
 	Next     *string       `json:"next"`
 }
 
+// conversationJSON は、一覧の1つの会話。本文を、含めない(CL-21)。lastSentAt は、sentAt と同じ形である。
+type conversationJSON struct {
+	Partner      profileJSON `json:"partner"`
+	LastPosition int64       `json:"lastPosition"`
+	LastSentAt   string      `json:"lastSentAt"`
+}
+
+// conversationListResponse は、一覧の応答。next は、続きを求める起点であり、なければ、null とする(項目を省かない)。
+type conversationListResponse struct {
+	Conversations []conversationJSON `json:"conversations"`
+	Next          *string            `json:"next"`
+}
+
 type sentResponse struct {
 	Message messageJSON `json:"message"`
 }
@@ -161,6 +174,14 @@ func toMessageJSON(out inport.MessageOutput) messageJSON {
 		Body:      out.Body,
 		SentAt:    out.SentAt.UTC().Format(sentAtLayout),
 		SendID:    out.SendID,
+	}
+}
+
+func toConversationJSON(out inport.ConversationOutput) conversationJSON {
+	return conversationJSON{
+		Partner:      toProfileJSON(out.Partner),
+		LastPosition: out.LastPosition,
+		LastSentAt:   out.LastSentAt.UTC().Format(sentAtLayout),
 	}
 }
 

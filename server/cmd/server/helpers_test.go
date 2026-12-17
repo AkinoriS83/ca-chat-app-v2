@@ -466,6 +466,50 @@ func historyPage(t *testing.T, resp response) (msgs []message, next *string) {
 	return v.Messages, v.Next
 }
 
+type conversation struct {
+	Partner      profile `json:"partner"`
+	LastPosition int64   `json:"lastPosition"`
+	LastSentAt   string  `json:"lastSentAt"`
+}
+
+func (tb *tab) conversationsRaw(after *string) response {
+	tb.b.a.t.Helper()
+	path := "/api/conversations"
+	if after != nil {
+		path += "?after=" + url.QueryEscape(*after)
+	}
+	return tb.do(http.MethodGet, path, nil)
+}
+
+// conversations は、会話の一覧を取得する。next は、続きがなければ、nil である。
+func (tb *tab) conversations(after *string) (convs []conversation, next *string) {
+	tb.b.a.t.Helper()
+	resp := tb.conversationsRaw(after)
+	if resp.status != http.StatusOK {
+		tb.b.a.t.Fatalf("一覧を、取得できなかった: %d %s", resp.status, resp.body)
+	}
+	var v struct {
+		Conversations []conversation `json:"conversations"`
+		Next          *string        `json:"next"`
+	}
+	if err := json.Unmarshal([]byte(resp.body), &v); err != nil {
+		tb.b.a.t.Fatal(err)
+	}
+	if !strings.Contains(resp.body, `"next":`) || v.Conversations == nil {
+		tb.b.a.t.Fatalf("一覧の応答の形が違う: %s", resp.body)
+	}
+	return v.Conversations, v.Next
+}
+
+// partnerIDs は、一覧の、相手のIDを、並びの順に返す。
+func partnerIDs(convs []conversation) []string {
+	ids := make([]string, len(convs))
+	for i, c := range convs {
+		ids[i] = c.Partner.ID
+	}
+	return ids
+}
+
 // sendMany は、n 件を送信する。送信の識別子は、seed と、番号から作る。
 func (tb *tab) sendMany(partner string, seed, n int) {
 	tb.b.a.t.Helper()

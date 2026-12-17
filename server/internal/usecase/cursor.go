@@ -1,6 +1,12 @@
 package usecase
 
-import "strconv"
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
+)
 
 // 起点の文字列(端末が、中身を解釈せずに、次の要求に添える値)と、出力ポートに渡す値の間の変換。
 //
@@ -20,4 +26,26 @@ func parsePositionCursor(raw string) (int64, bool) {
 		return 0, false
 	}
 	return position, true
+}
+
+// formatRankCursor は、一覧の起点を作る。形は、<日時>_<相手のID> であり、日時は、1970-01-01 00:00:00 からのミリ秒である。
+func formatRankCursor(rank domain.ConversationRank) string {
+	return strconv.FormatInt(rank.LastSentAt.UnixMilli(), 10) + "_" + string(rank.PartnerID)
+}
+
+// parseRankCursor は、一覧の起点を読み取る。日時は、0以上、相手のIDは、利用者のIDの形である。
+func parseRankCursor(raw string) (domain.ConversationRank, bool) {
+	rawMs, rawID, found := strings.Cut(raw, "_")
+	if !found {
+		return domain.ConversationRank{}, false
+	}
+	ms, err := strconv.ParseInt(rawMs, 10, 64)
+	if err != nil || ms < 0 || strconv.FormatInt(ms, 10) != rawMs {
+		return domain.ConversationRank{}, false
+	}
+	partner, ok := domain.ParseUserID(rawID)
+	if !ok {
+		return domain.ConversationRank{}, false
+	}
+	return domain.ConversationRank{LastSentAt: time.UnixMilli(ms).UTC(), PartnerID: partner}, true
 }
