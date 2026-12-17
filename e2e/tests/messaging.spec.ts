@@ -68,7 +68,7 @@ test('WS-04: アプリを開いていない間と、別の会話を開いてい�
   const bob = await ui.openConversation(await browser.newContext(), app, BOB, CAROL);
   await ui.send(alice, '別の会話を開いている間のメッセージ');
   await ui.expectBodies(alice, ['開いていない間のメッセージ', '別の会話を開いている間のメッセージ']);
-  // 別の会話を開いているタブは、届いたことを示さない(WS-D5)。
+  // 別の会話を開いているタブは、開いている会話に、加えない(一覧への反映は、会話の一覧と履歴の仕様 CL-07 で確かめる)。
   await expect(ui.messages(bob)).toHaveCount(0);
 
   await ui.openPartner(bob, ALICE);
