@@ -411,7 +411,7 @@ func (f *fakeStore) Save(_ context.Context, d domain.Draft) (domain.Message, boo
 	return msg, true, nil
 }
 
-func (f *fakeStore) Latest(_ context.Context, pair domain.Pair, limit int) ([]domain.Message, error) {
+func (f *fakeStore) Latest(_ context.Context, pair domain.Pair, _ *int64, limit int) ([]domain.Message, error) {
 	*f.events = append(*f.events, "latest")
 	f.latestPairs = append(f.latestPairs, pair)
 	f.latestLimit = limit

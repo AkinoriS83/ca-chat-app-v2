@@ -43,7 +43,7 @@ func (uc *ReadHistory) Execute(ctx context.Context, in inport.ReadHistoryInput) 
 	if err != nil {
 		return nil, err
 	}
-	msgs, err := uc.store.Latest(ctx, pair, historyLimit)
+	msgs, err := uc.store.Latest(ctx, pair, nil, historyLimit)
 	if err != nil {
 		return nil, fmt.Errorf("履歴を取得できなかった: %w", err)
 	}

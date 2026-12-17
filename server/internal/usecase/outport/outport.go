@@ -71,8 +71,20 @@ type MessageStore interface {
 	// 同じ送信を、既に保管していた場合は、新たに保管せず、最初に保管したメッセージを返し、created は false になる。
 	Save(ctx context.Context, draft domain.Draft) (msg domain.Message, created bool, err error)
 	// Latest は、会話の、最新のメッセージから遡って、limit 件までを、会話の順序(古いものが先)で返す。
-	// 会話が成立していない場合は、空を返す。
-	Latest(ctx context.Context, pair domain.Pair, limit int) ([]domain.Message, error)
+	// before を指定した場合は、位置が、before より小さいメッセージだけを、対象とする。その位置のメッセージは、なくてもよい。
+	// before が nil の場合は、起点がない。会話が成立していない場合は、空を返す。
+	Latest(ctx context.Context, pair domain.Pair, before *int64, limit int) ([]domain.Message, error)
+}
+
+// ConversationDirectory は、会話の一覧を引く。
+type ConversationDirectory interface {
+	// List は、user が含まれる、成立している会話だけを、user から見た形で返す。
+	//   - 並びは、最後のメッセージの送信の日時、相手のIDの順に比べ、どちらも、大きい方を先とする。
+	//     最後のメッセージは、位置が最も大きいものである。
+	//   - after を指定した場合は、並びの値が、after より後ろにあるものだけを返す。after と同じ値の会話は、含めない。
+	//     after が指す会話は、なくてもよい。after が nil の場合は、起点がない。
+	//   - limit 件までを返す。ない場合は、空を返す。
+	List(ctx context.Context, user domain.UserID, after *domain.ConversationRank, limit int) ([]domain.Conversation, error)
 }
 
 // SecretHasher は、秘密を、復元できない形に変換し、照合する(ADR-0012)。

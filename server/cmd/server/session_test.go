@@ -463,18 +463,18 @@ func TestFindPartner(t *testing.T) {
 	}
 }
 
-// RL-23: 相手の特定は、1時間の間に、60回目を受け付け、61回目を拒否する。居ない利用者と、形式が正しくない識別名も、数える。
+// RL-23、CL-16: 相手の特定は、1時間の間に、30回目を受け付け、31回目を拒否する。居ない利用者と、形式が正しくない識別名も、数える。
 func TestFindPartner_Limit(t *testing.T) {
 	a := startApp(t)
 	alice, bob := a.user("alice", "アリス"), a.user("bob", "ボブ")
 	handles := []string{"bob_01", "nobody_99", "bad-format", "alice_01"}
-	for i := 1; i <= 60; i++ {
+	for i := 1; i <= 30; i++ {
 		if resp := alice.findRaw(handles[i%len(handles)]); resp.status == 429 {
 			t.Fatalf("%d回目が、拒否された", i)
 		}
 	}
 	if resp := alice.findRaw("bob_01"); resp.status != 429 || resp.errorCode(t) != "rate_limited" {
-		t.Errorf("61回目が、拒否されていない: %d %s", resp.status, resp.body)
+		t.Errorf("31回目が、拒否されていない: %d %s", resp.status, resp.body)
 	}
 	// 利用者ごとに数える。ほかの利用者と、アリスの、ほかの操作は、影響を受けない。
 	bob.find("alice_01")
