@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Chat, MAX_BODY_LENGTH, WAIT_MS } from './chat';
-import type { ChatState, Language, Message, Profile, Result, Transport } from './types';
+import type { ChatState, Conversation, Language, Message, Page, Profile, Result, Transport } from './types';
 
 const ALICE: Profile = { id: 'id-alice', handle: 'alice_01', displayName: 'アリス' };
 const BOB: Profile = { id: 'id-bob', handle: 'bob_02', displayName: 'ボブ' };
@@ -21,7 +21,9 @@ function deferred<T>(): Deferred<T> {
 // 画面の操作の、1回の呼び出し。
 type OpCall<T> = { name: string; args: string[]; signal: AbortSignal; result: Deferred<Result<T>> };
 type SendCall = { partner: string; sendId: string; body: string; result: Deferred<Result<Message>> };
-type HistoryCall = { partner: string; signal: AbortSignal; result: Deferred<Result<Message[]>> };
+type HistoryCall = { partner: string; before: string | null; signal: AbortSignal; result: Deferred<Result<Page<Message>>> };
+// streamsOpened は、要求の時点で、開いていた配信の接続の数である。
+type ListCall = { after: string | null; signal: AbortSignal; streamsOpened: number; result: Deferred<Result<Page<Conversation>>> };
 type StreamCall = { onMessage: (m: Message) => void; onInvalidated: () => void; closed: boolean };
 
 class FakeTransport implements Transport {
@@ -29,6 +31,7 @@ class FakeTransport implements Transport {
   ops: OpCall<any>[] = [];
   sends: SendCall[] = [];
   histories: HistoryCall[] = [];
+  lists: ListCall[] = [];
   streams: StreamCall[] = [];
   forgotten = 0;
 
@@ -72,9 +75,15 @@ class FakeTransport implements Transport {
     return this.op('findPartner', [handle], signal);
   }
 
-  readHistory(partner: string, signal: AbortSignal): Promise<Result<Message[]>> {
-    const result = deferred<Result<Message[]>>();
-    this.histories.push({ partner, signal, result });
+  listConversations(after: string | null, signal: AbortSignal): Promise<Result<Page<Conversation>>> {
+    const result = deferred<Result<Page<Conversation>>>();
+    this.lists.push({ after, signal, streamsOpened: this.streams.length, result });
+    return result.promise;
+  }
+
+  readHistory(partner: string, before: string | null, signal: AbortSignal): Promise<Result<Page<Message>>> {
+    const result = deferred<Result<Page<Message>>>();
+    this.histories.push({ partner, before, signal, result });
     return result.promise;
   }
 
@@ -115,6 +124,12 @@ class FakeTransport implements Transport {
     return call;
   }
 
+  lastList(): ListCall {
+    const call = this.lists.at(-1);
+    if (!call) throw new Error('一覧の要求がない');
+    return call;
+  }
+
   lastStream(): StreamCall {
     const call = this.streams.at(-1);
     if (!call) throw new Error('配信の接続がない');
@@ -131,6 +146,10 @@ function message(position: number, overrides: Partial<Message> = {}): Message {
     sentAt: '2026-12-10T04:05:06.000Z',
     ...overrides,
   };
+}
+
+function page<T>(items: T[], next: string | null = null): Page<T> {
+  return { items, next };
 }
 
 // 約束の結果が、状態に反映されるまで、待つ。
@@ -171,7 +190,7 @@ async function findPartner(partner: Profile): Promise<void> {
 async function openConversation(): Promise<void> {
   await loginAsAlice();
   await findPartner(BOB);
-  transport.lastHistory().result.resolve({ kind: 'ok', value: [] });
+  transport.lastHistory().result.resolve({ kind: 'ok', value: page([]) });
   await settle();
 }
 
@@ -182,11 +201,16 @@ function expectLoggedOut(state: ChatState): void {
     me: null,
     partner: null,
     history: 'none',
+    older: 'unknown',
     messages: [],
     outgoing: [],
     inputError: null,
     pending: false,
+    loggingOut: false,
     formError: null,
+    conversations: [],
+    conversationList: 'none',
+    moreConversations: 'none',
   });
 }
 
@@ -604,7 +628,7 @@ describe('ログイン状態を失ったとき(RL-18、RL-38)', () => {
 
     // 閉じた接続から届いたメッセージは、捨てる。
     await findPartner(ALICE);
-    transport.lastHistory().result.resolve({ kind: 'ok', value: [] });
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([]) });
     await settle();
     oldStream.onMessage(message(2, { partnerId: ALICE.id, senderId: ALICE.id }));
     expect(chat.getState().messages).toEqual([]);
@@ -618,7 +642,7 @@ describe('履歴', () => {
     expect(chat.getState()).toMatchObject({ partner: BOB, history: 'loading' });
     expect(transport.lastHistory()).toMatchObject({ partner: BOB.id });
 
-    transport.lastHistory().result.resolve({ kind: 'ok', value: [message(2), message(1), message(3)] });
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([message(2), message(1), message(3)]) });
     await settle();
     expect(chat.getState().history).toBe('loaded');
     expect(chat.getState().messages.map((m) => m.position)).toEqual([1, 2, 3]);
@@ -649,7 +673,7 @@ describe('履歴', () => {
     expect(call.signal.aborted).toBe(true);
 
     // 待ちが尽きた後に届いた結果は、捨てる。
-    call.result.resolve({ kind: 'ok', value: [message(1)] });
+    call.result.resolve({ kind: 'ok', value: page([message(1)]) });
     await settle();
     expect(chat.getState().history).toBe('failed');
     expect(chat.getState().messages).toEqual([]);
@@ -668,11 +692,11 @@ describe('履歴', () => {
     await findPartner(CAROL);
     const carolHistory = transport.lastHistory();
 
-    bobHistory.result.resolve({ kind: 'ok', value: [message(1)] });
+    bobHistory.result.resolve({ kind: 'ok', value: page([message(1)]) });
     await settle();
     expect(chat.getState()).toMatchObject({ history: 'loading', messages: [] });
 
-    carolHistory.result.resolve({ kind: 'ok', value: [message(1, { partnerId: CAROL.id, senderId: CAROL.id })] });
+    carolHistory.result.resolve({ kind: 'ok', value: page([message(1, { partnerId: CAROL.id, senderId: CAROL.id })]) });
     await settle();
     expect(chat.getState().history).toBe('loaded');
     expect(chat.getState().messages).toEqual([message(1, { partnerId: CAROL.id, senderId: CAROL.id })]);
@@ -690,7 +714,7 @@ describe('履歴', () => {
     await loginAsAlice();
     await findPartner(BOB);
     transport.lastStream().onMessage(message(3));
-    transport.lastHistory().result.resolve({ kind: 'ok', value: [message(1), message(2), message(3)] });
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([message(1), message(2), message(3)]) });
     await settle();
     expect(chat.getState().messages.map((m) => m.position)).toEqual([1, 2, 3]);
   });
@@ -715,14 +739,14 @@ describe('配信', () => {
     expect(chat.getState().messages).toHaveLength(1);
   });
 
-  it('別の会話のメッセージと、会話を開いていないときのメッセージは、捨てる(WS-D5)', async () => {
+  it('別の会話のメッセージと、会話を開いていないときのメッセージは、開いている会話に加えない', async () => {
     await loginAsAlice();
     const stream = transport.lastStream();
     stream.onMessage(message(1));
     expect(chat.getState().messages).toEqual([]);
 
     await findPartner(BOB);
-    transport.lastHistory().result.resolve({ kind: 'ok', value: [] });
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([]) });
     await settle();
     stream.onMessage(message(1, { partnerId: CAROL.id, senderId: CAROL.id }));
     expect(chat.getState().messages).toEqual([]);
@@ -924,7 +948,7 @@ describe('送信', () => {
     chat.send('ボブへ');
     const toBob = transport.lastSend();
     await findPartner(CAROL);
-    transport.lastHistory().result.resolve({ kind: 'ok', value: [] });
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([]) });
     await settle();
 
     toBob.result.resolve({ kind: 'ok', value: message(1, { senderId: ALICE.id, body: 'ボブへ', sendId: 'send-1' }) });
@@ -962,5 +986,637 @@ describe('状態の知らせ', () => {
     const count = seen.length;
     chat.findPartner('bob_02');
     expect(seen).toHaveLength(count);
+  });
+});
+
+// --- 会話の一覧と履歴(CL)
+
+// 相手のIDが、実際と同じ形(16進の小文字)の、利用者。並びの、相手のIDの順を確かめるために使う。
+function user(id: string, name = id): Profile {
+  return { id, handle: `h_${id}`, displayName: name };
+}
+
+const T1 = '2026-12-10T04:05:01.000Z';
+const T2 = '2026-12-10T04:05:02.000Z';
+const T3 = '2026-12-10T04:05:03.000Z';
+const T4 = '2026-12-10T04:05:04.000Z';
+const T5 = '2026-12-10T04:05:05.000Z';
+
+function conv(partner: Profile, lastPosition: number, lastSentAt: string): Conversation {
+  return { partner, lastPosition, lastSentAt };
+}
+
+// partner から届いた(または、partner へ送った)メッセージ。
+function messageWith(partner: Profile, position: number, sentAt: string, overrides: Partial<Message> = {}): Message {
+  return { partnerId: partner.id, position, senderId: partner.id, body: `本文${position}`, sentAt, ...overrides };
+}
+
+function listedIds(): string[] {
+  return chat.getState().conversations.map((c) => c.partner.id);
+}
+
+// 一覧の取得の結果を返して、状態に反映されるまで、待つ。
+async function resolveList(call: ListCall, result: Result<Page<Conversation>>): Promise<void> {
+  call.result.resolve(result);
+  await settle();
+}
+
+// アリスとしてログインし、一覧の最初の取得を、items と next で終えた状態にする。
+async function loginWithList(items: Conversation[], next: string | null = null): Promise<void> {
+  await loginAsAlice();
+  await resolveList(transport.lastList(), { kind: 'ok', value: page(items, next) });
+}
+
+describe('会話の一覧(CL-01、CL-03、CL-04、CL-10、CL-23)', () => {
+  it('ログインすると、配信の接続を開いた後に、一覧を、先頭から取得し、並びの順に示す', async () => {
+    await loginAsAlice();
+    expect(transport.lists).toHaveLength(1);
+    expect(transport.lastList()).toMatchObject({ after: null, streamsOpened: 1 });
+    expect(chat.getState()).toMatchObject({ conversationList: 'loading', moreConversations: 'none', conversations: [] });
+
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(CAROL, 1, T2), conv(BOB, 3, T1)]) });
+    expect(chat.getState()).toMatchObject({ conversationList: 'loaded', moreConversations: 'none' });
+    expect(chat.getState().conversations).toEqual([conv(CAROL, 1, T2), conv(BOB, 3, T1)]);
+  });
+
+  it('ログイン状態がある端末で開いた場合も、一覧を取得する', async () => {
+    chat.start('');
+    await resolveOp('currentSession', { kind: 'ok', value: ALICE });
+    expect(transport.lastList()).toMatchObject({ after: null, streamsOpened: 1 });
+  });
+
+  it('会話がない場合は、ないことを示せる状態にする(CL-10)', async () => {
+    await loginWithList([]);
+    expect(chat.getState()).toMatchObject({ conversationList: 'loaded', conversations: [], moreConversations: 'none' });
+  });
+
+  it('日時が同じ会話は、相手のIDの大きい順に並べる(サーバーの並びと揃える。CL-04)', async () => {
+    const low = user('0a0a'), digit = user('9f00'), letter = user('a000');
+    await loginWithList([conv(low, 1, T1), conv(letter, 1, T1), conv(digit, 1, T1), conv(BOB, 1, T2)]);
+    expect(listedIds()).toEqual([BOB.id, letter.id, digit.id, low.id]);
+  });
+
+  it.each([{ kind: 'failed' }, { kind: 'unreachable' }, { kind: 'rejected', reason: 'internal' }] as const)(
+    '取得できなかった場合($kind)は、会話がない場合と区別して示し、やり直せる(CL-23)',
+    async (result) => {
+      await loginAsAlice();
+      await resolveList(transport.lastList(), result);
+      expect(chat.getState()).toMatchObject({ conversationList: 'failed', conversations: [] });
+      // 相手の特定は、妨げない。
+      chat.findPartner('bob_02');
+      expect(transport.lastOp('findPartner').args).toEqual(['bob_02']);
+
+      chat.retryConversations();
+      expect(transport.lists).toHaveLength(2);
+      expect(chat.getState().conversationList).toBe('loading');
+      chat.retryConversations();
+      expect(transport.lists).toHaveLength(2);
+      await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T1)]) });
+      expect(chat.getState()).toMatchObject({ conversationList: 'loaded', conversations: [conv(BOB, 1, T1)] });
+    },
+  );
+
+  it('取得できた後は、やり直さない', async () => {
+    await loginWithList([]);
+    chat.retryConversations();
+    expect(transport.lists).toHaveLength(1);
+  });
+
+  it('10秒のうちに、結果が届かない場合は、取得できなかったものとし、要求を取り消す。後から届いた結果は、捨てる', async () => {
+    await loginAsAlice();
+    const call = transport.lastList();
+    await vi.advanceTimersByTimeAsync(WAIT_MS - 1);
+    expect(chat.getState().conversationList).toBe('loading');
+    expect(call.signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(chat.getState().conversationList).toBe('failed');
+    expect(call.signal.aborted).toBe(true);
+    await resolveList(call, { kind: 'ok', value: page([conv(BOB, 1, T1)]) });
+    expect(chat.getState()).toMatchObject({ conversationList: 'failed', conversations: [] });
+  });
+
+  it('続きがある場合は、求めるたびに、前の起点を添えて取得し、加える。続きがなくなると、求められない(CL-03)', async () => {
+    await loginWithList([conv(BOB, 1, T3)], 'c1');
+    expect(chat.getState().moreConversations).toBe('available');
+
+    chat.loadMoreConversations();
+    expect(transport.lastList().after).toBe('c1');
+    expect(chat.getState().moreConversations).toBe('loading');
+    // 待つ間に、重ねて求めても、要求は1つである。
+    chat.loadMoreConversations();
+    expect(transport.lists).toHaveLength(2);
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(CAROL, 1, T2)], 'c2') });
+    expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+    expect(chat.getState().moreConversations).toBe('available');
+
+    chat.loadMoreConversations();
+    expect(transport.lastList().after).toBe('c2');
+    const dave = user('dddd');
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(dave, 1, T1)]) });
+    expect(listedIds()).toEqual([BOB.id, CAROL.id, dave.id]);
+    expect(chat.getState().moreConversations).toBe('none');
+    chat.loadMoreConversations();
+    expect(transport.lists).toHaveLength(3);
+  });
+
+  it('続きを取得できなかった場合は、示しているものを残し、同じ起点で、やり直せる(CL-23)', async () => {
+    await loginWithList([conv(BOB, 1, T3)], 'c1');
+    chat.loadMoreConversations();
+    await resolveList(transport.lastList(), { kind: 'failed' });
+    expect(chat.getState()).toMatchObject({ moreConversations: 'failed', conversations: [conv(BOB, 1, T3)] });
+    chat.loadMoreConversations();
+    expect(transport.lastList().after).toBe('c1');
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(chat.getState().moreConversations).toBe('failed');
+    expect(transport.lastList().signal.aborted).toBe(true);
+    chat.loadMoreConversations();
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(CAROL, 1, T2)]) });
+    expect(chat.getState()).toMatchObject({ moreConversations: 'none' });
+    expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+  });
+
+  it('続きがない場合と、最初の取得の前は、求めても、取得しない', async () => {
+    await loginAsAlice();
+    chat.loadMoreConversations();
+    expect(transport.lists).toHaveLength(1);
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([]) });
+    chat.loadMoreConversations();
+    expect(transport.lists).toHaveLength(1);
+  });
+
+  it('会話を替えても、一覧の取得の結果は、捨てない', async () => {
+    await loginWithList([conv(BOB, 1, T3)], 'c1');
+    chat.loadMoreConversations();
+    await findPartner(CAROL);
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(CAROL, 1, T2)]) });
+    expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+  });
+});
+
+describe('一覧から会話を開く(CL-05)', () => {
+  it('一覧のプロフィールを相手として、相手の特定を呼ばずに、会話を開く', async () => {
+    await loginWithList([conv(BOB, 2, T1)]);
+    chat.openFromList(BOB.id);
+    expect(transport.ops.filter((o) => o.name === 'findPartner')).toHaveLength(0);
+    expect(chat.getState()).toMatchObject({ partner: BOB, history: 'loading' });
+    expect(transport.lastHistory()).toMatchObject({ partner: BOB.id, before: null });
+  });
+
+  it('一覧にない相手は、開かない', async () => {
+    await loginWithList([conv(BOB, 2, T1)]);
+    chat.openFromList(CAROL.id);
+    expect(chat.getState().partner).toBeNull();
+  });
+
+  it('相手の特定の失敗の表示を、消す', async () => {
+    await loginWithList([conv(BOB, 2, T1)]);
+    chat.findPartner('nobody');
+    await resolveOp('findPartner', { kind: 'rejected', reason: 'partner_not_found' });
+    chat.openFromList(BOB.id);
+    expect(chat.getState()).toMatchObject({ formError: null, partner: BOB });
+  });
+
+  it.each<Result<Profile>>([
+    { kind: 'ok', value: CAROL },
+    { kind: 'rejected', reason: 'partner_not_found' },
+    { kind: 'failed' },
+  ])('相手の特定を待つ間に開くと、待ちを終え、後から届いた結果($kind)で、会話も、失敗の表示も、替わらない', async (result) => {
+    await loginWithList([conv(BOB, 2, T1)]);
+    chat.findPartner('carol_03');
+    const call = transport.lastOp('findPartner');
+    expect(chat.getState().pending).toBe(true);
+    chat.openFromList(BOB.id);
+    expect(chat.getState()).toMatchObject({ pending: false, partner: BOB });
+    call.result.resolve(result);
+    await settle();
+    expect(chat.getState()).toMatchObject({ pending: false, partner: BOB, formError: null });
+    expect(transport.histories).toHaveLength(1);
+    // 待ちが尽きる時点でも、替わらない。
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(chat.getState()).toMatchObject({ partner: BOB, formError: null });
+  });
+
+  it('ログアウトの完了を待つ間は、開けない', async () => {
+    await loginWithList([conv(BOB, 2, T1)]);
+    chat.logout();
+    expect(chat.getState()).toMatchObject({ pending: true, loggingOut: true });
+    chat.openFromList(BOB.id);
+    expect(chat.getState().partner).toBeNull();
+    // ログアウトが、完了しなかった場合は、開ける。
+    await resolveOp('logout', { kind: 'failed' });
+    expect(chat.getState()).toMatchObject({ pending: false, loggingOut: false, formError: 'unavailable' });
+    chat.openFromList(BOB.id);
+    expect(chat.getState().partner).toEqual(BOB);
+  });
+});
+
+describe('一覧への反映(CL-06〜CL-09)', () => {
+  it('一覧にない相手から届くと、先頭から取得し直し、加える。会話を開いていない場合(CL-06)', async () => {
+    await loginWithList([conv(CAROL, 1, T1)], 'c1');
+    transport.lastStream().onMessage(messageWith(BOB, 1, T2));
+    expect(transport.lists).toHaveLength(2);
+    expect(transport.lastList().after).toBeNull();
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T2), conv(CAROL, 1, T1)], 'other') });
+    expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+    // 取得し直した結果で、続きの有無と、起点を、変えない。
+    expect(chat.getState().moreConversations).toBe('available');
+    chat.loadMoreConversations();
+    expect(transport.lastList().after).toBe('c1');
+  });
+
+  it('一覧にない相手から届くと、別の会話を開いている場合も、取得し直す(CL-06)', async () => {
+    await loginWithList([conv(CAROL, 1, T1)]);
+    chat.openFromList(CAROL.id);
+    transport.lastStream().onMessage(messageWith(BOB, 1, T2));
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T2), conv(CAROL, 1, T1)]) });
+    expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+    expect(chat.getState().messages).toEqual([]);
+  });
+
+  it('最初の送信の完了の応答でも、取得し直して、加える。開いている会話の相手でも、取得の結果で加える(CL-06)', async () => {
+    await loginWithList([]);
+    await findPartner(BOB);
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([]) });
+    await settle();
+    chat.send('はじめまして');
+    transport.lastSend().result.resolve({
+      kind: 'ok',
+      value: messageWith(BOB, 1, T1, { senderId: ALICE.id, sendId: 'send-1' }),
+    });
+    await settle();
+    expect(listedIds()).toEqual([]);
+    expect(transport.lists).toHaveLength(2);
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T1)]) });
+    expect(listedIds()).toEqual([BOB.id]);
+  });
+
+  it('一覧にある相手から届くと、取得せずに、並べ替える。別の会話を開いている間も、同じである(CL-07)', async () => {
+    await loginWithList([conv(CAROL, 1, T2), conv(BOB, 4, T1)]);
+    chat.openFromList(CAROL.id);
+    transport.lastStream().onMessage(messageWith(BOB, 5, T3));
+    expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+    expect(chat.getState().conversations[0]).toEqual(conv(BOB, 5, T3));
+    expect(transport.lists).toHaveLength(1);
+  });
+
+  it('送信は、完了の応答で、並べ替える。完了の前、失敗、拒否では、替わらない(CL-07)', async () => {
+    await loginWithList([conv(CAROL, 1, T2), conv(BOB, 4, T1)]);
+    chat.openFromList(BOB.id);
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([]) });
+    await settle();
+
+    chat.send('送信中');
+    expect(listedIds()).toEqual([CAROL.id, BOB.id]);
+    transport.lastSend().result.resolve({ kind: 'failed' });
+    await settle();
+    chat.send('拒否される');
+    transport.lastSend().result.resolve({ kind: 'rejected', reason: 'body_invalid_char' });
+    await settle();
+    expect(listedIds()).toEqual([CAROL.id, BOB.id]);
+
+    chat.send('完了する');
+    transport.lastSend().result.resolve({ kind: 'ok', value: messageWith(BOB, 5, T3, { senderId: ALICE.id, sendId: 'send-3' }) });
+    await settle();
+    expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+  });
+
+  it('会話を替えた後に届いた、送信の完了の応答では、替えない。同じ送信の配信で、替える', async () => {
+    await loginWithList([conv(CAROL, 1, T2), conv(BOB, 4, T1)]);
+    chat.openFromList(BOB.id);
+    chat.send('送る');
+    chat.openFromList(CAROL.id);
+    const sent = messageWith(BOB, 5, T3, { senderId: ALICE.id, sendId: 'send-1' });
+    transport.lastSend().result.resolve({ kind: 'ok', value: sent });
+    await settle();
+    expect(listedIds()).toEqual([CAROL.id, BOB.id]);
+    transport.lastStream().onMessage(sent);
+    expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+  });
+
+  it('取得した履歴では、一覧を変えない', async () => {
+    await loginWithList([conv(CAROL, 1, T2), conv(BOB, 4, T1)]);
+    chat.openFromList(BOB.id);
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([messageWith(BOB, 9, T5)]) });
+    await settle();
+    expect(listedIds()).toEqual([CAROL.id, BOB.id]);
+  });
+
+  it('2つの会話のメッセージと、1つの会話の2つのメッセージが、逆の順に届いても、並びは、開き直したときと同じである(CL-08)', async () => {
+    await loginWithList([conv(CAROL, 1, T1), conv(BOB, 1, T1)]);
+    const stream = transport.lastStream();
+    // 保管した順: ボブ 2(T2)、キャロル 2(T3)、キャロル 3(T4)。逆の順に届ける。
+    stream.onMessage(messageWith(CAROL, 3, T4));
+    stream.onMessage(messageWith(CAROL, 2, T3));
+    stream.onMessage(messageWith(BOB, 2, T2));
+    expect(chat.getState().conversations).toEqual([conv(CAROL, 3, T4), conv(BOB, 2, T2)]);
+  });
+
+  it('取得し直しの結果と、届いたメッセージは、位置の大きい方を採る。届く順に依らない', async () => {
+    await loginWithList([conv(CAROL, 1, T1)]);
+    const stream = transport.lastStream();
+    stream.onMessage(messageWith(BOB, 2, T3));
+    const refetch = transport.lastList();
+    // 取得の間に、ボブから、もう1通届く。
+    stream.onMessage(messageWith(BOB, 3, T4));
+    await resolveList(refetch, { kind: 'ok', value: page([conv(BOB, 2, T3), conv(CAROL, 1, T1)]) });
+    expect(chat.getState().conversations[0]).toEqual(conv(BOB, 3, T4));
+    expect(transport.lists).toHaveLength(2);
+  });
+
+  it('取得し直しは、重ねて行わない。取得の間に届き、結果にない相手がある場合に限り、終わった後に、もう一度取得し直す(CL-09)', async () => {
+    const dave = user('dddd');
+    await loginWithList([conv(CAROL, 1, T1)]);
+    const stream = transport.lastStream();
+    stream.onMessage(messageWith(BOB, 1, T2));
+    expect(transport.lists).toHaveLength(2);
+    stream.onMessage(messageWith(dave, 1, T3));
+    expect(transport.lists).toHaveLength(2);
+    // 結果は、デイブを含まない(取得の後に保管された)。もう一度取得し直す。
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T2), conv(CAROL, 1, T1)]) });
+    expect(transport.lists).toHaveLength(3);
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(dave, 1, T3), conv(BOB, 1, T2), conv(CAROL, 1, T1)]) });
+    expect(listedIds()).toEqual([dave.id, BOB.id, CAROL.id]);
+    expect(transport.lists).toHaveLength(3);
+  });
+
+  it('取得を始める前に届いた相手が、結果にない場合は、取得し直さない(取得し直しを、繰り返さない)', async () => {
+    await loginWithList([conv(CAROL, 1, T1)]);
+    transport.lastStream().onMessage(messageWith(BOB, 1, T2));
+    // サーバーの時計が戻り、届いた会話が、先頭の50件に入らなかった。
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(CAROL, 1, T1)]) });
+    expect(transport.lists).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(WAIT_MS * 2);
+    expect(transport.lists).toHaveLength(2);
+  });
+
+  it('最初の取得の間に届いたメッセージも、同じ手順で扱う(取得し直しは、重ねない)', async () => {
+    await loginAsAlice();
+    const initial = transport.lastList();
+    transport.lastStream().onMessage(messageWith(BOB, 2, T3));
+    expect(transport.lists).toHaveLength(1);
+    // 結果は、届いたメッセージより前の、ボブとの会話を含む。
+    await resolveList(initial, { kind: 'ok', value: page([conv(CAROL, 1, T2), conv(BOB, 1, T1)]) });
+    expect(chat.getState().conversations).toEqual([conv(BOB, 2, T3), conv(CAROL, 1, T2)]);
+    expect(transport.lists).toHaveLength(1);
+    // 結果にない場合は、取得し直す。
+    const dave = user('dddd');
+    chat.logout();
+    await resolveOp('logout', { kind: 'ok', value: null });
+    chat.login('alice@example.com', 'correct-horse');
+    await resolveOp('login', { kind: 'ok', value: ALICE });
+    transport.lastStream().onMessage(messageWith(dave, 1, T4));
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(CAROL, 1, T2)]) });
+    expect(transport.lastList().after).toBeNull();
+    expect(transport.lists).toHaveLength(3);
+  });
+
+  it('最初の取得に失敗している間に届いたメッセージでは、取得し直さない。やり直した結果に、届いた位置を当てる', async () => {
+    await loginAsAlice();
+    await resolveList(transport.lastList(), { kind: 'failed' });
+    transport.lastStream().onMessage(messageWith(BOB, 2, T3));
+    expect(transport.lists).toHaveLength(1);
+    expect(chat.getState().conversationList).toBe('failed');
+    chat.retryConversations();
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T1)]) });
+    expect(chat.getState().conversations).toEqual([conv(BOB, 2, T3)]);
+  });
+
+  it('取得し直しに失敗しても、示さない。自動では、やり直さない', async () => {
+    await loginWithList([conv(CAROL, 1, T1)]);
+    transport.lastStream().onMessage(messageWith(BOB, 1, T2));
+    await resolveList(transport.lastList(), { kind: 'failed' });
+    expect(chat.getState()).toMatchObject({ conversationList: 'loaded', moreConversations: 'none' });
+    expect(listedIds()).toEqual([CAROL.id]);
+    await vi.advanceTimersByTimeAsync(WAIT_MS * 2);
+    expect(transport.lists).toHaveLength(2);
+  });
+
+  describe('まだ示していない会話に届いた場合(CL-09)', () => {
+    // 3件の会話のうち、2件を示している(起点 c1)。続きには、デイブ(T1)がある。
+    const dave = user('dddd');
+    const shown = [conv(CAROL, 1, T3), conv(BOB, 1, T2)];
+
+    it('先頭に現れ、その後に続きを求めても、2つ示さない', async () => {
+      await loginWithList(shown, 'c1');
+      transport.lastStream().onMessage(messageWith(dave, 2, T5));
+      await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(dave, 2, T5), conv(CAROL, 1, T3)], 'x') });
+      expect(listedIds()).toEqual([dave.id, CAROL.id, BOB.id]);
+      // 続きの結果が、古い位置のデイブを含んでも、先頭に留まり、1つである。
+      chat.loadMoreConversations();
+      expect(transport.lastList().after).toBe('c1');
+      await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(dave, 1, T1)]) });
+      expect(chat.getState().conversations).toEqual([conv(dave, 2, T5), conv(CAROL, 1, T3), conv(BOB, 1, T2)]);
+    });
+
+    it('示している末尾の会話が、先頭に移った場合も、続きに、欠けと重複がない', async () => {
+      await loginWithList(shown, 'c1');
+      transport.lastStream().onMessage(messageWith(BOB, 2, T5));
+      expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+      chat.loadMoreConversations();
+      await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(dave, 1, T1)]) });
+      expect(listedIds()).toEqual([BOB.id, CAROL.id, dave.id]);
+    });
+
+    it.each(['取得し直しが先', '続きが先'])('続きを待つ間に、続きの会話に届いた場合も、先頭に留まる(%s)', async (order) => {
+      await loginWithList(shown, 'c1');
+      chat.loadMoreConversations();
+      const more = transport.lastList();
+      // 重ねて求めても、要求は1つである。
+      chat.loadMoreConversations();
+      transport.lastStream().onMessage(messageWith(dave, 2, T5));
+      const refetch = transport.lastList();
+      expect(transport.lists).toHaveLength(3);
+      const refetched: Result<Page<Conversation>> = { kind: 'ok', value: page([conv(dave, 2, T5), conv(CAROL, 1, T3)], 'x') };
+      // 続きの結果は、メッセージが届く前の、デイブを含む。
+      const continued: Result<Page<Conversation>> = { kind: 'ok', value: page([conv(dave, 1, T1)]) };
+      if (order === '取得し直しが先') {
+        await resolveList(refetch, refetched);
+        await resolveList(more, continued);
+      } else {
+        await resolveList(more, continued);
+        await resolveList(refetch, refetched);
+      }
+      expect(chat.getState().conversations).toEqual([conv(dave, 2, T5), conv(CAROL, 1, T3), conv(BOB, 1, T2)]);
+      expect(chat.getState().moreConversations).toBe('none');
+      expect(transport.lists).toHaveLength(3);
+    });
+  });
+});
+
+describe('一覧と、ログイン状態(CL-17)', () => {
+  it('最初の取得、続きの取得、取得し直しが、session_invalid で拒否されると、ログインの画面に替え、一覧を消す', async () => {
+    await loginAsAlice();
+    await resolveList(transport.lastList(), { kind: 'rejected', reason: 'session_invalid' });
+    expectLoggedOut(chat.getState());
+
+    chat.login('alice@example.com', 'correct-horse');
+    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T1)], 'c1') });
+    chat.loadMoreConversations();
+    await resolveList(transport.lastList(), { kind: 'rejected', reason: 'session_invalid' });
+    expectLoggedOut(chat.getState());
+
+    chat.login('alice@example.com', 'correct-horse');
+    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T1)]) });
+    transport.lastStream().onMessage(messageWith(CAROL, 1, T2));
+    await resolveList(transport.lastList(), { kind: 'rejected', reason: 'session_invalid' });
+    expectLoggedOut(chat.getState());
+  });
+
+  it('ログアウトすると、一覧を消す。替わる前の取得の結果は、捨てる', async () => {
+    await loginWithList([conv(BOB, 1, T1)], 'c1');
+    chat.loadMoreConversations();
+    const more = transport.lastList();
+    chat.logout();
+    await resolveOp('logout', { kind: 'ok', value: null });
+    expectLoggedOut(chat.getState());
+    await resolveList(more, { kind: 'ok', value: page([conv(CAROL, 1, T1)]) });
+    expectLoggedOut(chat.getState());
+
+    // 別の利用者でログインしても、前の取得の結果は、加わらない。
+    chat.login('alice@example.com', 'correct-horse');
+    await resolveOp('login', { kind: 'ok', value: ALICE });
+    const initial = transport.lastList();
+    await resolveList(more, { kind: 'ok', value: page([conv(CAROL, 1, T1)]) });
+    expect(chat.getState().conversations).toEqual([]);
+    await resolveList(initial, { kind: 'ok', value: page([]) });
+    expect(chat.getState()).toMatchObject({ conversationList: 'loaded', conversations: [] });
+  });
+});
+
+describe('履歴を遡る(CL-11〜CL-15、CL-23)', () => {
+  // ボブとの会話を開き、最新の2件(位置 51、52)と、起点 '51' を、取得した状態にする。
+  async function openWithOlder(): Promise<void> {
+    await loginWithList([conv(BOB, 52, T1)]);
+    chat.openFromList(BOB.id);
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([message(51), message(52)], '51') });
+    await settle();
+  }
+
+  it('続きがなければ、それ以上ないことを示せる状態にする。あれば、遡れる(CL-12)', async () => {
+    await openConversation();
+    expect(chat.getState().older).toBe('none');
+    await openWithOlder();
+    expect(chat.getState().older).toBe('available');
+  });
+
+  it('会話を開く取得の、途中と、失敗の後は、配信が届いても、「ない」にならず、遡らない(CL-12)', async () => {
+    await loginWithList([conv(BOB, 1, T1)]);
+    chat.openFromList(BOB.id);
+    transport.lastStream().onMessage(message(2));
+    expect(chat.getState()).toMatchObject({ older: 'unknown', messages: [message(2)] });
+    chat.loadOlder();
+    expect(transport.histories).toHaveLength(1);
+    transport.lastHistory().result.resolve({ kind: 'failed' });
+    await settle();
+    transport.lastStream().onMessage(message(3));
+    expect(chat.getState()).toMatchObject({ history: 'failed', older: 'unknown' });
+    chat.loadOlder();
+    expect(transport.histories).toHaveLength(1);
+  });
+
+  it('遡るたびに、前の起点を添えて取得し、会話の順序で加える。最も古いものに達すると、ないことを示す(CL-11)', async () => {
+    await openWithOlder();
+    chat.loadOlder();
+    expect(transport.lastHistory()).toMatchObject({ partner: BOB.id, before: '51' });
+    expect(chat.getState().older).toBe('loading');
+    const older = Array.from({ length: 50 }, (_, i) => message(i + 1));
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page(older.slice(1), '2') });
+    await settle();
+    expect(chat.getState().older).toBe('available');
+    chat.loadOlder();
+    expect(transport.lastHistory().before).toBe('2');
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page(older.slice(0, 1)) });
+    await settle();
+    expect(chat.getState().older).toBe('none');
+    expect(chat.getState().messages.map((m) => m.position)).toEqual(Array.from({ length: 52 }, (_, i) => i + 1));
+    chat.loadOlder();
+    expect(transport.histories).toHaveLength(3);
+  });
+
+  it('待つ間に、配信と、完了が届いても、重ねて求めても、欠けも重複もない(CL-13)', async () => {
+    await openWithOlder();
+    chat.loadOlder();
+    chat.loadOlder();
+    expect(transport.histories).toHaveLength(2);
+    const call = transport.lastHistory();
+    transport.lastStream().onMessage(message(53));
+    chat.send('送る');
+    transport.lastSend().result.resolve({ kind: 'ok', value: message(54, { senderId: ALICE.id, sendId: 'send-1' }) });
+    await settle();
+    call.result.resolve({ kind: 'ok', value: page([message(49), message(50)], '49') });
+    await settle();
+    expect(chat.getState().messages.map((m) => m.position)).toEqual([49, 50, 51, 52, 53, 54]);
+    expect(chat.getState().outgoing).toEqual([]);
+  });
+
+  it('結果が届く前に、別の会話を開くと、前の会話のメッセージは、示されない(CL-15)', async () => {
+    await loginWithList([conv(BOB, 52, T2), conv(CAROL, 1, T1)]);
+    chat.openFromList(BOB.id);
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([message(52)], '52') });
+    await settle();
+    chat.loadOlder();
+    const older = transport.lastHistory();
+    chat.openFromList(CAROL.id);
+    older.result.resolve({ kind: 'ok', value: page([message(51)]) });
+    await settle();
+    expect(chat.getState()).toMatchObject({ partner: CAROL, messages: [] });
+  });
+
+  it.each(['別の会話を開いて戻った', '続けて開き直した'])(
+    '同じ会話を開き直した場合(%s)も、開き直す前に求めた結果は、加わらない(CL-15)',
+    async (how) => {
+      await openWithOlder();
+      chat.loadOlder();
+      const older = transport.lastHistory();
+      if (how === '別の会話を開いて戻った') {
+        await findPartner(CAROL);
+      }
+      chat.openFromList(BOB.id);
+      expect(chat.getState()).toMatchObject({ older: 'unknown', messages: [] });
+      older.result.resolve({ kind: 'ok', value: page([message(50)]) });
+      await settle();
+      expect(chat.getState().messages).toEqual([]);
+      transport.lastHistory().result.resolve({ kind: 'ok', value: page([message(51), message(52)], '51') });
+      await settle();
+      expect(chat.getState().messages.map((m) => m.position)).toEqual([51, 52]);
+      expect(chat.getState().older).toBe('available');
+    },
+  );
+
+  it.each(UNAVAILABLE)('取得できなかった場合($kind)は、示しているものを残し、同じ起点で、やり直せる(CL-23)', async (result) => {
+    await openWithOlder();
+    chat.loadOlder();
+    transport.lastHistory().result.resolve(result);
+    await settle();
+    expect(chat.getState()).toMatchObject({ older: 'failed' });
+    expect(chat.getState().messages.map((m) => m.position)).toEqual([51, 52]);
+    chat.loadOlder();
+    expect(transport.lastHistory().before).toBe('51');
+    transport.lastHistory().result.resolve({ kind: 'ok', value: page([message(50)]) });
+    await settle();
+    expect(chat.getState().older).toBe('none');
+    expect(chat.getState().messages.map((m) => m.position)).toEqual([50, 51, 52]);
+  });
+
+  it('10秒のうちに、結果が届かない場合は、取得できなかったものとし、要求を取り消す。後から届いた結果は、捨てる', async () => {
+    await openWithOlder();
+    chat.loadOlder();
+    const call = transport.lastHistory();
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(chat.getState().older).toBe('failed');
+    expect(call.signal.aborted).toBe(true);
+    call.result.resolve({ kind: 'ok', value: page([message(50)]) });
+    await settle();
+    expect(chat.getState().messages.map((m) => m.position)).toEqual([51, 52]);
+  });
+
+  it('session_invalid で拒否されると、ログインの画面に替える(CL-17)', async () => {
+    await openWithOlder();
+    chat.loadOlder();
+    transport.lastHistory().result.resolve({ kind: 'rejected', reason: 'session_invalid' });
+    await settle();
+    expectLoggedOut(chat.getState());
   });
 });

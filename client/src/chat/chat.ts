@@ -3,6 +3,7 @@
 
 import type {
   ChatState,
+  Conversation,
   FormError,
   Language,
   Message,
@@ -45,9 +46,17 @@ type Listener = (state: ChatState) => void;
 const noConversation = {
   partner: null,
   history: 'none',
+  older: 'unknown',
   messages: [],
   outgoing: [],
   inputError: null,
+} satisfies Partial<ChatState>;
+
+// 会話の一覧についての状態の、空の値。
+const noList = {
+  conversations: [],
+  conversationList: 'none',
+  moreConversations: 'none',
 } satisfies Partial<ChatState>;
 
 const initialState: ChatState = {
@@ -59,6 +68,8 @@ const initialState: ChatState = {
   invalidFields: [],
   requestAccepted: false,
   registration: 'input',
+  loggingOut: false,
+  ...noList,
   ...noConversation,
 };
 
@@ -79,6 +90,17 @@ export class Chat {
   private streamToken: object | null = null;
   // 送信の識別子ごとの、送信を求めた回数。送り直す前の要求の、失敗の結果を、捨てるためである。
   private readonly attempts = new Map<string, number>();
+  // ログイン状態が替わるたびに、進める。替わる前の、一覧の取得の結果を、捨てるためである。会話を替えても、進めない。
+  private session = 0;
+  // 一覧の続きを求める起点と、より古いメッセージを求める起点。状態には、含めない(画面に示さないため)。
+  private moreAfter: string | null = null;
+  private olderBefore: string | null = null;
+  // 先頭からの取得(最初の取得と、取得し直し)を、待っている。重ねては、取得しない。
+  private headFetching = false;
+  // 先頭からの取得の間に、一覧にない相手から届いた、相手のID。
+  private arrivedDuringHead = new Set<string>();
+  // 一覧にない相手から届いた、最も大きい位置のメッセージ。その相手が、どの取得の結果で一覧に加わっても、当てる。
+  private readonly arrived = new Map<string, Message>();
 
   constructor(private readonly deps: ChatDeps) {}
 
@@ -197,9 +219,10 @@ export class Chat {
           this.sessionLost();
           return null;
         }
-        return { formError: 'unavailable' };
+        return { formError: 'unavailable', loggingOut: false };
       },
     );
+    this.update({ loggingOut: true });
   }
 
   // 相手を特定して、会話を開く。同じ相手を特定し直すと、会話を開き直す。
@@ -218,6 +241,79 @@ export class Chat {
           return null;
         }
         return { formError: toFormError(result, ['partner_not_found', 'partner_is_self', 'rate_limited']) };
+      },
+    );
+  }
+
+  // 一覧から、会話を開く。一覧が持つプロフィールを相手として、相手の特定の成功と、同じ手順で開く(相手の特定を、呼ばない)。
+  //
+  // 相手の特定の完了を待つ間も、開ける。待ちを終え、後から届いた特定の結果は、捨てる。特定の失敗の表示は、消す。
+  // ログアウトの完了を待つ間は、開けない(仕様「会話の一覧を見る」5)。
+  openFromList(partnerId: string): void {
+    if (this.state.screen !== 'chat' || this.state.loggingOut) return;
+    const conversation = this.state.conversations.find((c) => c.partner.id === partnerId);
+    if (!conversation) return;
+    // 待っている画面の操作(相手の特定)の結果を、捨てる。
+    this.op++;
+    this.update({ pending: false, formError: null, invalidFields: [] });
+    this.openConversation(conversation.partner);
+  }
+
+  // 一覧の最初の取得を、やり直す。取得できなかった場合にだけ、行う。
+  retryConversations(): void {
+    if (this.state.screen !== 'chat' || this.state.conversationList !== 'failed') return;
+    this.fetchHead(true);
+  }
+
+  // 一覧の続きを、取得する。続きが求められる場合と、取得できなかった場合にだけ、行う。重ねては、取得しない。
+  loadMoreConversations(): void {
+    const { screen, moreConversations } = this.state;
+    if (screen !== 'chat' || (moreConversations !== 'available' && moreConversations !== 'failed')) return;
+    const session = this.session;
+    this.update({ moreConversations: 'loading' });
+    this.fetchWithin(
+      (signal) => this.deps.transport.listConversations(this.moreAfter, signal),
+      (result) => {
+        // ログイン状態が替わった後に届いた結果は、捨てる。会話を替えても、捨てない。
+        if (this.session !== session) return;
+        if (isSessionInvalid(result)) {
+          this.sessionLost();
+          return;
+        }
+        if (result.kind !== 'ok') {
+          this.update({ moreConversations: 'failed' });
+          return;
+        }
+        this.moreAfter = result.value.next;
+        this.mergeConversations(result.value.items, {
+          moreConversations: result.value.next === null ? 'none' : 'available',
+        });
+      },
+    );
+  }
+
+  // より古いメッセージへ遡る。遡れる場合と、取得できなかった場合にだけ、行う。重ねては、取得しない。
+  loadOlder(): void {
+    const { partner, older } = this.state;
+    if (!partner || (older !== 'available' && older !== 'failed')) return;
+    const epoch = this.epoch;
+    this.update({ older: 'loading' });
+    this.fetchWithin(
+      (signal) => this.deps.transport.readHistory(partner.id, this.olderBefore, signal),
+      (result) => {
+        // 会話を開き直した後(同じ会話を含む)と、ログイン状態を失った後に届いた結果は、捨てる(CL-15)。
+        if (this.epoch !== epoch) return;
+        if (isSessionInvalid(result)) {
+          this.sessionLost();
+          return;
+        }
+        if (result.kind !== 'ok') {
+          this.update({ older: 'failed' });
+          return;
+        }
+        this.olderBefore = result.value.next;
+        for (const message of result.value.items) this.merge(message);
+        this.update({ older: result.value.next === null ? 'none' : 'available' });
       },
     );
   }
@@ -254,17 +350,21 @@ export class Chat {
     this.update({ screen, pending: false, formError: null, invalidFields: [], requestAccepted: false });
   }
 
-  // チャットの画面に替え、配信の接続を開く。
+  // チャットの画面に替え、配信の接続を開き、続けて、会話の一覧を、先頭から取得する。
+  // 配信の接続が、受け付けられるのを、待たない。
   private enterChat(me: Profile): void {
     this.closeStream?.();
     this.epoch++;
+    this.resetList();
     this.attempts.clear();
     this.update({
       screen: 'chat',
       me,
       pending: false,
+      loggingOut: false,
       formError: null,
       invalidFields: [],
+      ...noList,
       ...noConversation,
     });
 
@@ -275,17 +375,131 @@ export class Chat {
         // 閉じた接続から届いたメッセージは、捨てる。
         if (this.streamToken !== token) return;
         this.merge(message);
+        this.mergeIntoList(message);
       },
       () => {
         if (this.streamToken !== token) return;
         this.sessionLost();
       },
     );
+    this.fetchHead(true);
+  }
+
+  // 一覧についての、状態に含めない値を、消す。前の取得の結果を、捨てるようにする。
+  private resetList(): void {
+    this.session++;
+    this.moreAfter = null;
+    this.headFetching = false;
+    this.arrivedDuringHead = new Set();
+    this.arrived.clear();
+  }
+
+  // 会話の一覧を、先頭から取得する。initial は、最初の取得(やり直しを含む)であり、そのほかは、取得し直しである(ADR-0020)。
+  //
+  // 取得し直しでは、続きの有無と、起点を、変えず、失敗を示さない。
+  // 取得の間に、一覧にない相手から届き、その相手が、結果にもない場合に限り、終わった後に、もう一度取得し直す。
+  // 取得を始める前に届いた相手が、結果にない場合は、取得し直さない(サーバーの時計が戻った場合に、繰り返さないため)。
+  private fetchHead(initial: boolean): void {
+    const session = this.session;
+    this.headFetching = true;
+    this.arrivedDuringHead = new Set();
+    if (initial) this.update({ conversationList: 'loading', moreConversations: 'none' });
+    this.fetchWithin(
+      (signal) => this.deps.transport.listConversations(null, signal),
+      (result) => {
+        if (this.session !== session) return;
+        this.headFetching = false;
+        if (isSessionInvalid(result)) {
+          this.sessionLost();
+          return;
+        }
+        if (result.kind !== 'ok') {
+          if (initial) this.update({ conversationList: 'failed' });
+          return;
+        }
+        if (initial) this.moreAfter = result.value.next;
+        this.mergeConversations(
+          result.value.items,
+          initial
+            ? { conversationList: 'loaded', moreConversations: result.value.next === null ? 'none' : 'available' }
+            : {},
+        );
+        const missing = [...this.arrivedDuringHead].some((id) => !this.inList(id));
+        if (missing) this.fetchHead(false);
+      },
+    );
+  }
+
+  // 加える取得(一覧の、先頭からの取得と、続きの取得、遡る取得)を、行う。
+  // 10秒のうちに、結果が届かない場合は、取得できなかったものとし、要求を取り消す。待ちが尽きた後の結果は、捨てる。
+  private fetchWithin<T>(call: (signal: AbortSignal) => Promise<Result<T>>, done: (result: Result<T>) => void): void {
+    const controller = new AbortController();
+    let finished = false;
+    const timer = setTimeout(() => {
+      finished = true;
+      controller.abort();
+      done({ kind: 'unreachable' });
+    }, WAIT_MS);
+    void call(controller.signal).then((result) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      done(result);
+    });
+  }
+
+  private inList(partnerId: string): boolean {
+    return this.state.conversations.some((c) => c.partner.id === partnerId);
+  }
+
+  // 取得の結果を、一覧に合わせる。相手ごとに、位置の大きい方を採り、並べ直す。結果の届く順には、依らない。
+  // 一覧にない相手から届いて、覚えていたメッセージは、その相手が加わるときに、当てる。
+  private mergeConversations(incoming: Conversation[], patch: Partial<ChatState>): void {
+    const byPartner = new Map(this.state.conversations.map((c) => [c.partner.id, c]));
+    for (const conversation of incoming) {
+      let next = conversation;
+      const pending = this.arrived.get(conversation.partner.id);
+      if (pending) {
+        this.arrived.delete(conversation.partner.id);
+        if (pending.position > next.lastPosition) {
+          next = { ...next, lastPosition: pending.position, lastSentAt: pending.sentAt };
+        }
+      }
+      const current = byPartner.get(conversation.partner.id);
+      if (!current || next.lastPosition > current.lastPosition) byPartner.set(conversation.partner.id, next);
+    }
+    this.update({ conversations: [...byPartner.values()].sort(compareConversations), ...patch });
+  }
+
+  // 届いたメッセージ(配信と、送信の完了の応答)を、一覧に合わせる。開いている会話のものに、限らない。
+  //
+  // 一覧にある相手であれば、位置の大きい方を採り、並べ直す。
+  // 一覧にない相手であれば、覚えておき、先頭から取得し直す。開いている会話の相手でも、同じである。
+  // 最初の取得が、取得できなかった間は、取得し直さない。利用者がやり直せば、結果に含まれる。
+  private mergeIntoList(message: Message): void {
+    if (this.state.screen !== 'chat') return;
+    const id = message.partnerId;
+    const current = this.state.conversations.find((c) => c.partner.id === id);
+    if (current) {
+      if (message.position <= current.lastPosition) return;
+      const updated = { ...current, lastPosition: message.position, lastSentAt: message.sentAt };
+      this.update({
+        conversations: this.state.conversations.map((c) => (c === current ? updated : c)).sort(compareConversations),
+      });
+      return;
+    }
+    const known = this.arrived.get(id);
+    if (!known || message.position > known.position) this.arrived.set(id, message);
+    if (this.headFetching) {
+      this.arrivedDuringHead.add(id);
+      return;
+    }
+    if (this.state.conversationList === 'loaded') this.fetchHead(false);
   }
 
   // ログイン状態を失ったとき(ログアウト、操作の拒否、配信の知らせ。RL-18、RL-38)。
   //
-  // 配信の接続を閉じ、見分ける値と、会話についての状態を、すべて消して、ログインの画面に替える。
+  // 配信の接続を閉じ、見分ける値と、会話の一覧と、会話についての状態を、すべて消して、ログインの画面に替える。
   // この後に届いた、前の要求の結果は、捨てる。
   private sessionLost(): void {
     this.closeStream?.();
@@ -295,14 +509,17 @@ export class Chat {
 
     this.op++;
     this.epoch++;
+    this.resetList();
     this.attempts.clear();
     this.update({
       screen: 'login',
       me: null,
       pending: false,
+      loggingOut: false,
       formError: null,
       invalidFields: [],
       requestAccepted: false,
+      ...noList,
       ...noConversation,
     });
   }
@@ -312,7 +529,8 @@ export class Chat {
     this.epoch++;
     const epoch = this.epoch;
     this.attempts.clear();
-    this.update({ partner, history: 'loading', messages: [], outgoing: [], inputError: null });
+    this.olderBefore = null;
+    this.update({ partner, history: 'loading', older: 'unknown', messages: [], outgoing: [], inputError: null });
 
     const controller = new AbortController();
     // 10秒のうちに、結果が届かない場合は、取得できなかったことを示し、要求を取り消す(WS-38)。
@@ -322,7 +540,7 @@ export class Chat {
       controller.abort();
     }, WAIT_MS);
 
-    void this.deps.transport.readHistory(partner.id, controller.signal).then((result) => {
+    void this.deps.transport.readHistory(partner.id, null, controller.signal).then((result) => {
       clearTimeout(timer);
       // 替える前の要求の結果は、捨てる。
       if (this.epoch !== epoch) return;
@@ -336,8 +554,9 @@ export class Chat {
         this.update({ history: 'failed' });
         return;
       }
-      for (const message of result.value) this.merge(message);
-      this.update({ history: 'loaded' });
+      for (const message of result.value.items) this.merge(message);
+      this.olderBefore = result.value.next;
+      this.update({ history: 'loaded', older: result.value.next === null ? 'none' : 'available' });
     });
   }
 
@@ -412,6 +631,7 @@ export class Chat {
         // 完了。送信できなかったことを示した後に届いた場合も、完了として扱う。
         this.merge(result.value);
         this.removeOutgoing(sendId);
+        this.mergeIntoList(result.value);
         return;
       case 'rejected':
         if (!this.state.outgoing.some((o) => o.sendId === sendId)) return;
@@ -437,10 +657,11 @@ export class Chat {
     this.replaceOutgoing(sendId, { sendId, body: target.body, status: 'failed' });
   }
 
-  // メッセージを合わせる(完了の応答、履歴、配信に、共通の手順)。
+  // 開いている会話に、メッセージを合わせる(完了の応答、履歴、配信に、共通の手順)。
+  // 一覧への反映は、別の手順(mergeIntoList)で行う。
   private merge(message: Message): void {
     const partner = this.state.partner;
-    // 開いている会話のものでないメッセージは、捨てる(WS-D5)。
+    // 開いている会話のものでないメッセージは、開いている会話には、加えない。
     if (!partner || message.partnerId !== partner.id) return;
 
     let messages = this.state.messages;
@@ -483,6 +704,14 @@ export class Chat {
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener(this.state);
   }
+}
+
+// 一覧の並び(ADR-0019)。最後のメッセージの送信の日時、相手のIDの順に、文字列のまま比べ、どちらも、大きい方を先とする。
+// サーバーの問い合わせと、同じ規則である。変える場合は、両方を直す。
+function compareConversations(a: Conversation, b: Conversation): number {
+  if (a.lastSentAt !== b.lastSentAt) return a.lastSentAt > b.lastSentAt ? -1 : 1;
+  if (a.partner.id !== b.partner.id) return a.partner.id > b.partner.id ? -1 : 1;
+  return 0;
 }
 
 function isSessionInvalid(result: Result<unknown>): boolean {

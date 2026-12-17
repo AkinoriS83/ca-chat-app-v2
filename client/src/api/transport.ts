@@ -2,7 +2,7 @@
 // 要求は、同じオリジンの、相対の経路へ送る(ADR-0005)。ログイン状態を示す資格(Cookie)は、ブラウザが付ける。
 // このプログラムは、資格を読めず、扱わない(ADR-0013)。
 
-import type { Field, Message, Profile, Result, Transport } from '../chat/types';
+import type { Conversation, Field, Message, Page, Profile, Result, Transport } from '../chat/types';
 
 // ログイン状態を見分ける値を、要求に入れる場所。操作の要求は、ヘッダーに、配信の接続の要求は、問い合わせの引数に入れる。
 // ブラウザは、WebSocket の接続の要求に、ヘッダーを加えられないためである。
@@ -40,6 +40,25 @@ function isMessage(value: unknown): value is Message {
     typeof value.sentAt === 'string' &&
     (value.sendId === undefined || typeof value.sendId === 'string')
   );
+}
+
+function isConversation(value: unknown): value is Conversation {
+  return (
+    isRecord(value) &&
+    isProfile(value.partner) &&
+    typeof value.lastPosition === 'number' &&
+    typeof value.lastSentAt === 'string'
+  );
+}
+
+// 分けて取得する応答。items は、key の項目の配列であり、要素は、すべて isItem を満たす。
+// next は、文字列か null でなければ、処理の失敗とする(項目がない場合を含む)。
+function parsePage<T>(body: unknown, key: string, isItem: (value: unknown) => value is T): Page<T> | undefined {
+  if (!isRecord(body)) return undefined;
+  const items = body[key];
+  if (!Array.isArray(items) || !items.every(isItem)) return undefined;
+  if (body.next !== null && typeof body.next !== 'string') return undefined;
+  return { items, next: body.next };
 }
 
 // 成功の応答のうち、内容を使わないもの(本体は、空のオブジェクト)。
@@ -155,16 +174,18 @@ export function createTransport(): Transport {
       );
     },
 
-    readHistory(partner, signal) {
-      return request(
-        'GET',
-        messagesPath(partner),
-        (body) =>
-          isRecord(body) && Array.isArray(body.messages) && body.messages.every(isMessage)
-            ? (body.messages as Message[])
-            : undefined,
-        { signal },
-      );
+    listConversations(after, signal) {
+      const query = after === null ? '' : `?after=${encodeURIComponent(after)}`;
+      return request('GET', `/api/conversations${query}`, (body) => parsePage(body, 'conversations', isConversation), {
+        signal,
+      });
+    },
+
+    readHistory(partner, before, signal) {
+      const query = before === null ? '' : `?before=${encodeURIComponent(before)}`;
+      return request('GET', messagesPath(partner) + query, (body) => parsePage(body, 'messages', isMessage), {
+        signal,
+      });
     },
 
     sendMessage(partner, sendId, body) {
