@@ -47,10 +47,20 @@ export type Texts = {
     handle: string;
     submit: string;
   };
+  conversations: {
+    heading: string; // 一覧の見出しと、名前(読み上げ)
+    empty: string;
+    failed: string;
+    more: string; // 続きを求める操作
+    moreFailed: string;
+  };
   conversation: {
     heading: (displayName: string) => string;
     historyFailed: string;
     empty: string;
+    older: string; // 遡る操作
+    olderFailed: string;
+    noOlder: string; // それ以上ない
     messages: string; // 一覧の名前(読み上げ)
     sending: string;
     sendFailed: string;
