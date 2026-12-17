@@ -47,7 +47,7 @@ func rejection(reason inport.Reason) (status int, code string) {
 		return http.StatusUnprocessableEntity, codeInputInvalid
 	case inport.ReasonRateLimited:
 		return http.StatusTooManyRequests, codeRateLimited
-	case inport.ReasonSendID:
+	case inport.ReasonSendID, inport.ReasonCursorInvalid:
 		return http.StatusBadRequest, codeInvalidRequest
 	case inport.ReasonPartnerIsSelf:
 		return http.StatusUnprocessableEntity, codePartnerIsSelf
@@ -101,8 +101,10 @@ type messageJSON struct {
 	SendID    string `json:"sendId,omitempty"`
 }
 
+// historyResponse は、履歴の応答。next は、より古いメッセージを求める起点であり、なければ、null とする(項目を省かない)。
 type historyResponse struct {
 	Messages []messageJSON `json:"messages"`
+	Next     *string       `json:"next"`
 }
 
 type sentResponse struct {

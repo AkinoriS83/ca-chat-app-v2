@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -438,6 +439,39 @@ func (tb *tab) send(partner, sendID, body string) message {
 func (tb *tab) historyRaw(partner string) response {
 	tb.b.a.t.Helper()
 	return tb.do(http.MethodGet, messagesPath(partner), nil)
+}
+
+// olderRaw は、起点 before を添えて、より古いメッセージを求める。before は、問い合わせの値として、符号化して添える。
+func (tb *tab) olderRaw(partner, before string) response {
+	tb.b.a.t.Helper()
+	return tb.do(http.MethodGet, messagesPath(partner)+"?before="+url.QueryEscape(before), nil)
+}
+
+// historyPage は、履歴の応答を読む。next は、続きがなければ、nil である。
+func historyPage(t *testing.T, resp response) (msgs []message, next *string) {
+	t.Helper()
+	if resp.status != http.StatusOK {
+		t.Fatalf("履歴を、取得できなかった: %d %s", resp.status, resp.body)
+	}
+	var v struct {
+		Messages []message `json:"messages"`
+		Next     *string   `json:"next"`
+	}
+	if err := json.Unmarshal([]byte(resp.body), &v); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(resp.body, `"next":`) {
+		t.Fatalf("next の項目がない: %s", resp.body)
+	}
+	return v.Messages, v.Next
+}
+
+// sendMany は、n 件を送信する。送信の識別子は、seed と、番号から作る。
+func (tb *tab) sendMany(partner string, seed, n int) {
+	tb.b.a.t.Helper()
+	for i := 1; i <= n; i++ {
+		tb.send(partner, fmt.Sprintf("%08d-0000-4000-8000-%012d", seed, i), fmt.Sprintf("本文%d", i))
+	}
 }
 
 // history は、会話を開いて、履歴を取得する。

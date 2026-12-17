@@ -59,9 +59,9 @@ type SendMessage interface {
 	Execute(ctx context.Context, in SendMessageInput) (MessageOutput, error)
 }
 
-// ReadHistory は、会話を開いて、履歴を読む(UC-11)。
+// ReadHistory は、会話を開いて、履歴を読む。起点を添えると、より古いメッセージへ遡る(UC-11)。
 type ReadHistory interface {
-	Execute(ctx context.Context, in ReadHistoryInput) ([]MessageOutput, error)
+	Execute(ctx context.Context, in ReadHistoryInput) (HistoryOutput, error)
 }
 
 // Subscribe は、配信を受け始める。
@@ -134,6 +134,15 @@ type SendMessageInput struct {
 type ReadHistoryInput struct {
 	Caller    Caller
 	PartnerID string
+	// Before は、起点。前の結果の Next を、そのまま渡す。会話を開くときは、nil とする。
+	// nil と、空の文字列を、区別する。空の文字列は、形式が正しくない起点である。
+	Before *string
+}
+
+// HistoryOutput は、履歴を読む操作の結果。
+type HistoryOutput struct {
+	Messages []MessageOutput // 会話の順序(古いものが先)
+	Next     string          // より古いメッセージを求める起点。なければ、空
 }
 
 // SubscribeInput は、配信を受け始める操作の入力。
@@ -219,6 +228,7 @@ const (
 	ReasonHandleTaken                           // 識別名が、使われている(RL-07)
 	ReasonLoginFailed                           // 照合の失敗。理由を、区別しない(RL-15)
 	ReasonRateLimited                           // 上限を超えた。ログインの、連続した失敗を含む(RL-09、RL-16、RL-23)
+	ReasonCursorInvalid                         // 起点の形式が、正しくない(CL-19)
 )
 
 // RejectedError は、拒否を表すエラー。ユースケースが返す、これ以外のエラーは、すべて、処理の失敗である。
@@ -256,6 +266,8 @@ func (e *RejectedError) Error() string {
 		return "拒否: 照合に失敗した"
 	case ReasonRateLimited:
 		return "拒否: 上限を超えた"
+	case ReasonCursorInvalid:
+		return "拒否: 起点の形式が、正しくない"
 	default:
 		return "拒否"
 	}

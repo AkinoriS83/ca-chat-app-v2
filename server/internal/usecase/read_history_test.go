@@ -2,7 +2,11 @@ package usecase
 
 import (
 	"errors"
+	"fmt"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
@@ -19,11 +23,12 @@ func TestReadHistory_ReturnsMessagesFromViewersSide(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("bob"), PartnerID: "alice"})
+	out, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("bob"), PartnerID: "alice"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(outs) != 2 {
+	outs := out.Messages
+	if len(outs) != 2 || out.Next != "" {
 		t.Fatalf("件数が違う: %d", len(outs))
 	}
 	// 相手(アリス)が送ったメッセージには、送信の識別子を入れない。自分(ボブ)が送ったものには、入れる。
@@ -33,20 +38,21 @@ func TestReadHistory_ReturnsMessagesFromViewersSide(t *testing.T) {
 	if outs[1].PartnerID != "alice" || outs[1].SenderID != "bob" || outs[1].SendID != sendID2 || outs[1].Body != "2" || outs[1].Position != 2 {
 		t.Errorf("2件目が違う: %+v", outs[1])
 	}
-	if fx.store.latestLimit != 50 {
-		t.Errorf("取得する件数が違う: %d", fx.store.latestLimit)
+	// 続きの有無を知るために、上限より1件多く求める。会話を開く取得には、起点がない。
+	if fx.store.latestLimit != 51 || fx.store.latestBefore != nil {
+		t.Errorf("取得する件数か、起点が違う: %d %v", fx.store.latestLimit, fx.store.latestBefore)
 	}
 }
 
 // WS-05: 履歴の取得は、保管を呼ばない(会話を、成立させない)。会話が成立していない場合は、空を返す。
 func TestReadHistory_DoesNotSave(t *testing.T) {
 	fx := newFixture()
-	outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "bob"})
+	out, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "bob"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if outs == nil || len(outs) != 0 {
-		t.Errorf("空の結果ではない: %#v", outs)
+	if out.Messages == nil || len(out.Messages) != 0 || out.Next != "" {
+		t.Errorf("空の結果ではない: %#v", out)
 	}
 	if want := []string{"latest"}; !slices.Equal(fx.events, want) {
 		t.Errorf("呼び出しが違う: got %v, want %v", fx.events, want)
@@ -68,9 +74,9 @@ func TestReadHistory_Rejections(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fx := newFixture()
-			outs, err := fx.readHistory().Execute(ctx, tt.in)
+			out, err := fx.readHistory().Execute(ctx, tt.in)
 			wantRejected(t, err, tt.want)
-			if outs != nil {
+			if out.Messages != nil || out.Next != "" {
 				t.Error("拒否したのに、メッセージを返した")
 			}
 			if len(fx.events) != 0 {
@@ -106,12 +112,12 @@ func TestReadHistory_PairAlwaysIncludesActor(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, partner := range []string{"alice", "bob"} {
-		outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("carol"), PartnerID: partner})
+		out, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("carol"), PartnerID: partner})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(outs) != 0 {
-			t.Errorf("キャロルの履歴に、アリスとボブの会話のメッセージが含まれた: %+v", outs)
+		if len(out.Messages) != 0 {
+			t.Errorf("キャロルの履歴に、アリスとボブの会話のメッセージが含まれた: %+v", out)
 		}
 	}
 	for _, p := range fx.store.latestPairs {
@@ -126,9 +132,108 @@ func TestReadHistory_RefusesMessagesOfOtherConversation(t *testing.T) {
 	fx := newFixture()
 	other := domain.Message{Pair: mustPair(t, "alice", "bob"), Sender: "alice", Body: domain.RestoreBody("x"), Position: 1}
 	fx.store.byPair[mustPair(t, "carol", "alice")] = []domain.Message{other}
-	outs, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("carol"), PartnerID: "alice"})
+	out, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("carol"), PartnerID: "alice"})
 	wantFailure(t, err)
-	if outs != nil {
+	if out.Messages != nil {
 		t.Error("ほかの会話のメッセージを返した")
 	}
+}
+
+// fillHistory は、アリスとボブの会話に、n 件のメッセージを用意する。
+func fillHistory(t *testing.T, fx *fixture, n int) {
+	t.Helper()
+	p := mustPair(t, "alice", "bob")
+	for i := 1; i <= n; i++ {
+		fx.store.byPair[p] = append(fx.store.byPair[p], domain.Message{
+			Pair: p, Sender: "alice", Body: domain.RestoreBody(fmt.Sprint(i)), Position: int64(i), SentAt: t0,
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// CL-11、CL-12、CL-20: 1回に返すのは、50件までである。続きがある場合だけ、Next に、返した最も古いメッセージの位置を入れる。
+// Next を、そのまま添えると、そのすぐ前から遡る。
+func TestReadHistory_Next(t *testing.T) {
+	tests := []struct {
+		total     int
+		wantCount int
+		wantNext  string
+	}{
+		{1, 1, ""},
+		{50, 50, ""},
+		{51, 50, "2"},
+		{100, 50, "51"},
+	}
+	for _, tt := range tests {
+		t.Run(strconv.Itoa(tt.total), func(t *testing.T) {
+			fx := newFixture()
+			fillHistory(t, fx, tt.total)
+			out, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("bob"), PartnerID: "alice"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(out.Messages) != tt.wantCount || out.Next != tt.wantNext {
+				t.Fatalf("件数か、起点が違う: %d %q", len(out.Messages), out.Next)
+			}
+			if last := out.Messages[len(out.Messages)-1]; last.Position != int64(tt.total) {
+				t.Errorf("最新のメッセージが、含まれていない: %+v", last)
+			}
+			if out.Next == "" {
+				return
+			}
+			// 遡る。
+			older, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("bob"), PartnerID: "alice", Before: ptr(out.Next)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fx.store.latestBefore == nil || *fx.store.latestBefore != out.Messages[0].Position || fx.store.latestLimit != 51 {
+				t.Errorf("出力ポートに渡す起点が違う: %v %d", fx.store.latestBefore, fx.store.latestLimit)
+			}
+			wantOlder := tt.total - tt.wantCount
+			if len(older.Messages) != wantOlder || older.Next != "" || older.Messages[wantOlder-1].Position != out.Messages[0].Position-1 {
+				t.Errorf("遡った結果が違う: %d %q", len(older.Messages), older.Next)
+			}
+		})
+	}
+}
+
+// CL-19: 形式が正しくない起点は、拒否し、保管先を呼ばない。
+func TestReadHistory_InvalidCursor(t *testing.T) {
+	for _, raw := range []string{
+		"", "0", "-1", "+1", "01", " 1", "1 ", "1.0", "1e3", "0x10", "abc",
+		"1' OR '1'='1", "1; DROP TABLE messages", strings.Repeat("1", 1000),
+		"9223372036854775808", "99999999999999999999",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			fx := newFixture()
+			out, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("bob"), PartnerID: "alice", Before: ptr(raw)})
+			wantRejected(t, err, inport.ReasonCursorInvalid)
+			if out.Messages != nil || len(fx.events) != 0 {
+				t.Errorf("拒否したのに、取得した: %+v %v", out, fx.events)
+			}
+		})
+	}
+	// 扱える最大の位置は、正しい形式である。
+	fx := newFixture()
+	if _, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("bob"), PartnerID: "alice", Before: ptr(strconv.FormatInt(math.MaxInt64, 10))}); err != nil {
+		t.Errorf("最大の位置を、拒否した: %v", err)
+	}
+}
+
+// 仕様「判定の順序」: ログイン状態、起点の形式、相手の順に判定する。
+func TestReadHistory_RejectionOrder(t *testing.T) {
+	bad := ptr("x")
+	fx := newFixture()
+	_, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf(""), PartnerID: "dave", Before: bad})
+	wantRejected(t, err, inport.ReasonSessionInvalid)
+	_, err = fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "dave", Before: bad})
+	wantRejected(t, err, inport.ReasonCursorInvalid)
+	_, err = fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "alice", Before: bad})
+	wantRejected(t, err, inport.ReasonCursorInvalid)
+	// 正しい起点では、相手の判定に進む。会話を開く操作と、同じ理由である(CL-18)。
+	_, err = fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "dave", Before: ptr("5")})
+	wantRejected(t, err, inport.ReasonPartnerNotFound)
+	_, err = fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "alice", Before: ptr("5")})
+	wantRejected(t, err, inport.ReasonPartnerIsSelf)
 }

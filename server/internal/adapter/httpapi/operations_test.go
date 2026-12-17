@@ -137,6 +137,7 @@ func TestRejections_SameResponseForSendAndHistory(t *testing.T) {
 		{inport.ReasonRegistrationInvalid, http.StatusUnprocessableEntity, "registration_invalid"},
 		{inport.ReasonRateLimited, http.StatusTooManyRequests, "rate_limited"},
 		{inport.ReasonSendID, http.StatusBadRequest, "invalid_request"},
+		{inport.ReasonCursorInvalid, http.StatusBadRequest, "invalid_request"},
 		{inport.ReasonPartnerIsSelf, http.StatusUnprocessableEntity, "partner_is_self"},
 		{inport.ReasonPartnerNotFound, http.StatusNotFound, "partner_not_found"},
 		{inport.ReasonBodyInvalidChar, http.StatusUnprocessableEntity, "body_invalid_char"},
@@ -167,10 +168,10 @@ func TestRejections_SameResponseForSendAndHistory(t *testing.T) {
 // 履歴の応答の項目(WS-14)。呼び出した側と、相手を、要求から取り出して、入力に入れる(RL-25)。
 func TestHistory_ResponseShape(t *testing.T) {
 	fx := newFixture(t)
-	fx.history.out = []inport.MessageOutput{
+	fx.history.out = inport.HistoryOutput{Next: "1", Messages: []inport.MessageOutput{
 		{PartnerID: "bob", Position: 1, SenderID: "bob", Body: "1行目\n2行目", SentAt: time.Date(2026, 12, 10, 4, 5, 6, 0, time.UTC)},
 		{PartnerID: "bob", Position: 2, SenderID: "alice", Body: "<b>x</b>", SentAt: time.Date(2026, 12, 10, 4, 5, 7, 999_000_000, time.UTC), SendID: validSendID},
-	}
+	}}
 	req := newRequest(http.MethodGet, "/api/partners/bob/messages", "")
 	asAlice(req)
 	rec := fx.do(req)
@@ -183,9 +184,13 @@ func TestHistory_ResponseShape(t *testing.T) {
 
 	var got struct {
 		Messages []map[string]any `json:"messages"`
+		Next     any              `json:"next"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
+	}
+	if got.Next != "1" {
+		t.Errorf("起点が違う: %v", got.Next)
 	}
 	if len(got.Messages) != 2 {
 		t.Fatalf("件数が違う: %d", len(got.Messages))
@@ -208,14 +213,49 @@ func TestHistory_ResponseShape(t *testing.T) {
 	}
 }
 
-// 成立していない会話の履歴は、空の配列で返す(null にしない)。
+// 成立していない会話の履歴は、空の配列で返す(null にしない)。続きがない場合の起点は、項目を省かずに、null とする。
 func TestHistory_EmptyIsArray(t *testing.T) {
 	fx := newFixture(t)
 	rec := fx.do(newRequest(http.MethodGet, "/api/partners/bob/messages", ""))
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"messages":[]}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"messages":[],"next":null}` {
 		t.Errorf("応答の本体が違う: %s", got)
 	}
 }
+
+// 起点の読み取り。引数がなければ、起点なし、空の値と、読めない問い合わせは、空の起点、重なる場合は、最初の値である。
+// 形式は、判定せずに、そのまま渡す。
+func TestHistory_BeforeParam(t *testing.T) {
+	tests := []struct {
+		query string
+		want  *string
+	}{
+		{"", nil},
+		{"?other=1", nil},
+		{"?before=12", ptr("12")},
+		{"?before=", ptr("")},
+		{"?before", ptr("")},
+		{"?before=%zz", ptr("")},
+		{"?before=1;x", ptr("")},
+		{"?other=%zz", ptr("")},
+		{"?before=3&before=4", ptr("3")},
+		{"?before=%27%20OR%20%271%27%3D%271", ptr("' OR '1'='1")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			fx := newFixture(t)
+			fx.do(asAlice(newRequest(http.MethodGet, "/api/partners/bob/messages"+tt.query, "")))
+			if len(fx.history.calls) != 1 {
+				t.Fatalf("呼び出しの数が違う: %d", len(fx.history.calls))
+			}
+			got := fx.history.calls[0].Before
+			if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
+				t.Errorf("起点が違う: %v", got)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
 
 // 相手のIDは、経路の中の値を、そのまま、入力に入れる。
 func TestHistory_PartnerFromPathIsPassedAsIs(t *testing.T) {

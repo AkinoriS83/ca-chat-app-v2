@@ -366,11 +366,12 @@ type sendKey struct {
 type fakeStore struct {
 	events *[]string
 
-	saved       map[sendKey]domain.Message
-	byPair      map[domain.Pair][]domain.Message
-	savedDrafts []domain.Draft
-	latestPairs []domain.Pair
-	latestLimit int
+	saved        map[sendKey]domain.Message
+	byPair       map[domain.Pair][]domain.Message
+	savedDrafts  []domain.Draft
+	latestPairs  []domain.Pair
+	latestBefore *int64
+	latestLimit  int
 
 	findErr   error
 	saveErr   error
@@ -411,14 +412,25 @@ func (f *fakeStore) Save(_ context.Context, d domain.Draft) (domain.Message, boo
 	return msg, true, nil
 }
 
-func (f *fakeStore) Latest(_ context.Context, pair domain.Pair, _ *int64, limit int) ([]domain.Message, error) {
+// Latest は、出力ポートの約束の通りに、起点より前の、最新の limit 件までを返す。
+func (f *fakeStore) Latest(_ context.Context, pair domain.Pair, before *int64, limit int) ([]domain.Message, error) {
 	*f.events = append(*f.events, "latest")
 	f.latestPairs = append(f.latestPairs, pair)
+	f.latestBefore = before
 	f.latestLimit = limit
 	if f.latestErr != nil {
 		return nil, f.latestErr
 	}
-	return f.byPair[pair], nil
+	msgs := []domain.Message{}
+	for _, msg := range f.byPair[pair] {
+		if before == nil || msg.Position < *before {
+			msgs = append(msgs, msg)
+		}
+	}
+	if len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+	}
+	return msgs, nil
 }
 
 type delivered struct {

@@ -119,11 +119,11 @@ func (f *fakeSendMessage) callCount() int {
 
 type fakeReadHistory struct {
 	calls []inport.ReadHistoryInput
-	out   []inport.MessageOutput
+	out   inport.HistoryOutput
 	err   error
 }
 
-func (f *fakeReadHistory) Execute(_ context.Context, in inport.ReadHistoryInput) ([]inport.MessageOutput, error) {
+func (f *fakeReadHistory) Execute(_ context.Context, in inport.ReadHistoryInput) (inport.HistoryOutput, error) {
 	f.calls = append(f.calls, in)
 	return f.out, f.err
 }
