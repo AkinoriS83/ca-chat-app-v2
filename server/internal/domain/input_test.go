@@ -1,6 +1,9 @@
 package domain
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 )
@@ -133,6 +136,36 @@ func TestNewSecret(t *testing.T) {
 	for _, raw := range []string{"", strings.Repeat("a", 9), strings.Repeat("a", 129), "パスワードは日本語です", "aaaaaaaaa\n", "aaaaaaaaa\x7f", "aaaaaaaaaé"} {
 		if _, err := NewSecret(raw); err != ErrSecretInvalid {
 			t.Errorf("%q が、受け付けられた: %v", raw, err)
+		}
+	}
+}
+
+// RL-26: 秘密を、書式の指定と、ログに、誤って渡しても、中身が現れない。
+func TestSecret_FormattingHidesValue(t *testing.T) {
+	const raw = "my-password-1"
+	secret, err := NewSecret(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHidden(t, raw, secret)
+}
+
+// wantHidden は、value を、書式の指定と、ログに渡しても、中身(raw)が現れないことを確かめる。
+func wantHidden(t *testing.T, raw string, value any) {
+	t.Helper()
+	outputs := map[string]string{}
+	for _, format := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
+		outputs[format] = fmt.Sprintf(format, value)
+	}
+	var text, json bytes.Buffer
+	slog.New(slog.NewTextHandler(&text, nil)).Info("x", "value", value)
+	slog.New(slog.NewJSONHandler(&json, nil)).Info("x", "value", value)
+	outputs["slog(TextHandler)"] = text.String()
+	outputs["slog(JSONHandler)"] = json.String()
+
+	for name, got := range outputs {
+		if strings.Contains(got, raw) || strings.Contains(got, fmt.Sprintf("%x", raw)) {
+			t.Errorf("%s で、中身が現れた: %s", name, got)
 		}
 	}
 }

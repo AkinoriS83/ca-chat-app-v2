@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
+	"io"
 	"time"
 )
 
@@ -19,9 +21,13 @@ const (
 //
 // サーバーが作る資格は、256ビットの乱数を、URL に使える Base64(詰め物なし、43文字)で表す。
 // 保管先には、資格そのものを置かず、変換した値(Digest)だけを置く(ADR-0013「保管する形」)。
+// 中身を取り出す操作は、Reveal だけである。ログと、書式の指定に、誤って渡した場合の扱いは、Secret と同じである(RL-26)。
 type Credential struct {
 	value string
 }
+
+// maskedCredential は、資格の代わりに書く文字列。
+const maskedCredential = "(資格)"
 
 // NewCredential は、乱数から、資格を作る。
 func NewCredential(entropy [32]byte) Credential {
@@ -34,6 +40,9 @@ func PresentedCredential(raw string) Credential { return Credential{value: raw} 
 
 // Reveal は、資格を、文字列で返す。渡してよいのは、Cookie と、案内の行き先だけである(RL-26)。
 func (c Credential) Reveal() string { return c.value }
+
+// Format は、どの書式でも、中身ではなく、決まった文字列を書く(fmt.Formatter の実装)。
+func (c Credential) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, maskedCredential) }
 
 // Digest は、資格を、一方向に変換する(SHA-256、16進の64文字)。
 func (c Credential) Digest() CredentialDigest {
