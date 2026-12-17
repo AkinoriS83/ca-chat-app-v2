@@ -2,6 +2,8 @@ package domain
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -132,10 +134,15 @@ func (d DisplayName) String() string { return d.value }
 
 // Secret は、検証を通った秘密。揃えない。
 //
-// 文字列に直す操作を、String としないのは、ログと、書式の指定に、誤って渡した場合に、中身が現れないようにするためである(RL-26)。
+// 中身を取り出す操作は、Reveal だけである。ログと、書式の指定に、誤って渡した場合は、Format が、決まった文字列を書く(RL-26)。
+// Format がなければ、fmt と slog は、公開しない項目の中身を、そのまま書く。
+// ほかの構造体の、公開しない項目に入れて、その構造体ごと渡した場合は、Format が呼ばれず、中身が現れる。
 type Secret struct {
 	value string
 }
+
+// maskedSecret は、秘密の代わりに書く文字列。
+const maskedSecret = "(秘密)"
 
 // NewSecret は、検証する(RL-D3)。
 func NewSecret(raw string) (Secret, error) {
@@ -153,6 +160,9 @@ func NewSecret(raw string) (Secret, error) {
 
 // Reveal は、秘密を、文字列で返す。使うのは、秘密のアダプターの、変換だけである。
 func (s Secret) Reveal() string { return s.value }
+
+// Format は、どの書式でも、中身ではなく、決まった文字列を書く(fmt.Formatter の実装)。
+func (s Secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, maskedSecret) }
 
 // lowerASCII は、英字の大文字(U+0041〜U+005A)だけを、小文字にする。ほかの文字は、変えない。
 func lowerASCII(s string) string {

@@ -40,6 +40,12 @@ func TestCredential(t *testing.T) {
 	}
 }
 
+// RL-26: 資格を、書式の指定と、ログに、誤って渡しても、中身が現れない。
+func TestCredential_FormattingHidesValue(t *testing.T) {
+	const raw = "my-credential-1"
+	wantHidden(t, raw, PresentedCredential(raw))
+}
+
 func TestIDs(t *testing.T) {
 	var entropy [16]byte
 	entropy[0], entropy[15] = 0xAB, 0x01
