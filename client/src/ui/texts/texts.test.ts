@@ -41,6 +41,15 @@ describe('ML-09: 理由の区別と、文言の中の値', () => {
     // 送信の拒否は、本文の3つの理由と、そのほかを区別する。
     const reasons: RejectReason[] = ['body_empty', 'body_too_long', 'body_invalid_char', 'other'];
     distinct(reasons.map((r) => t.conversation.reject[rejectText(r)]));
+    // 一覧がない場合と、取得できなかった場合。履歴の5つの文言(CL-24)。
+    distinct([t.conversations.empty, t.conversations.failed]);
+    distinct([
+      t.conversation.historyFailed,
+      t.conversation.empty,
+      t.conversation.older,
+      t.conversation.olderFailed,
+      t.conversation.noOlder,
+    ]);
   });
 
   it('送信の拒否の、本文の3つのほかの理由は、そのほかの文言を引く', () => {

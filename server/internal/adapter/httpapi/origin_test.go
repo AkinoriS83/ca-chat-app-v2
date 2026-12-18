@@ -118,6 +118,10 @@ func TestNoCORSHeaders(t *testing.T) {
 			return newRequest(http.MethodPost, "/api/session/login", `{"contact":"a@example.com","secret":"s"}`)
 		},
 		func() *http.Request { return newRequest(http.MethodGet, "/api/partners/bob/messages", "") },
+		func() *http.Request { return newRequest(http.MethodGet, "/api/partners/bob/messages?before=5", "") },
+		func() *http.Request { return newRequest(http.MethodGet, "/api/conversations", "") },
+		func() *http.Request { return newRequest(http.MethodGet, "/api/conversations?after=1_x", "") },
+		func() *http.Request { return newRequest(http.MethodOptions, "/api/conversations", "") },
 		func() *http.Request { return sendRequest(validSendBody()) },
 		func() *http.Request { return newRequest(http.MethodOptions, "/api/partners/bob/messages", "") },
 		func() *http.Request { return newRequest(http.MethodGet, "/api/unknown", "") },

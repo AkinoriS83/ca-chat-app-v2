@@ -33,6 +33,10 @@ export type Texts = {
   openConversation: string;
   conversationWith: (displayName: string) => string;
   empty: string;
+  conversations: string; // 会話の一覧の見出しと、名前
+  noConversations: string;
+  older: string; // 遡る操作
+  noOlder: string;
   messages: string;
   body: string;
   send: string;
@@ -75,6 +79,10 @@ export const TEXTS: Record<Lang, Texts> = {
     openConversation: '会話を開く',
     conversationWith: (displayName) => `${displayName} との会話`,
     empty: 'メッセージは、まだありません',
+    conversations: '会話の一覧',
+    noConversations: '会話は、まだありません。相手を特定すると、始められます',
+    older: '以前のメッセージを表示',
+    noOlder: 'これより古いメッセージは、ありません',
     messages: 'メッセージ',
     body: '本文',
     send: '送信',
@@ -115,6 +123,10 @@ export const TEXTS: Record<Lang, Texts> = {
     openConversation: 'Open conversation',
     conversationWith: (displayName) => `Conversation with ${displayName}`,
     empty: 'No messages yet',
+    conversations: 'Conversations',
+    noConversations: 'No conversations yet. Find a user to start one',
+    older: 'Show older messages',
+    noOlder: 'There are no older messages',
     messages: 'Messages',
     body: 'Message',
     send: 'Send',

@@ -258,10 +258,12 @@ test('ML-08: 文言と、題、読み上げの名前、文言の言語として�
   await expect(form.getByRole('alert').first()).toBeVisible();
   await check(form);
 
-  // チャットの画面。メッセージと、送信の拒否。
+  // チャットの画面。メッセージと、送信の拒否。会話のある一覧と、それ以上古いメッセージがないことの表示(CL-24)。
   const dave = await ui.openConversation(await browser.newContext(), app, DAVE, ERIN);
   await ui.send(dave, 'hello');
   await ui.expectBodies(dave, ['hello']);
+  await ui.expectConversations(dave, [ERIN]);
+  await expect(dave.getByText(t.noOlder)).toBeVisible();
   await ui.send(dave, '');
   await expect(ui.outgoing(dave)).toContainText(t.bodyEmpty);
   await check(dave);

@@ -270,13 +270,15 @@ test('RL-29: 画面の記述として解釈されうる表示名が、文字と�
       throw new Error('表示名が、プログラムとして実行された');
     });
   }
-  // 本人の表示、会話の見出し、送信者の表示の、どれでも、入力された通りの文字として示される。
+  // 本人の表示、会話の見出し、送信者の表示、会話の一覧の、どれでも、入力された通りの文字として示される。
   await expect(ui.meSection(malloryPage).locator('.display-name')).toHaveText(mallory.displayName);
   await ui.openPartner(alice, mallory);
   await ui.openPartner(malloryPage, ALICE);
   await ui.send(malloryPage, 'こんにちは');
   await ui.expectBodies(alice, ['こんにちは']);
   await expect(ui.messages(alice).nth(0).locator('.sender')).toHaveText(mallory.displayName);
+  // 会話の一覧でも、同じである(CL-22)。
+  await expect(ui.conversationList(alice).locator('.display-name')).toHaveText([mallory.displayName]);
 
   for (const page of [malloryPage, alice]) {
     // 表示名から、要素が作られていない。

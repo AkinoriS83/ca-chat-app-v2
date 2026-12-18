@@ -6,6 +6,7 @@
   import type { DisplayLanguage } from '../chat/language';
   import type { ChatState, Language } from '../chat/types';
   import Composer from './Composer.svelte';
+  import ConversationList from './ConversationList.svelte';
   import LoginForm from './LoginForm.svelte';
   import MessageList from './MessageList.svelte';
   import PartnerFinder from './PartnerFinder.svelte';
@@ -53,7 +54,7 @@
   ];
 </script>
 
-<main>
+<main class:wide={view.screen === 'chat'}>
   <header>
     <h1>{t.title}</h1>
     <div role="group" aria-label={t.languageChoice} class="languages">
@@ -112,38 +113,64 @@
       <button type="button" disabled={view.pending} onclick={() => chat.logout()}>{t.me.logout}</button>
     </section>
 
-    <section aria-labelledby="partner-heading">
-      <h2 id="partner-heading">{t.partner.heading}</h2>
-      <PartnerFinder {t} pending={view.pending} error={view.formError} onfind={(handle) => chat.findPartner(handle)} />
-    </section>
+    <!-- 幅が足りる画面では、左に、相手の特定と、会話の一覧を、右に、会話を置く。足りない画面では、縦に並べる。 -->
+    <div class="columns">
+      <div class="side">
+        <section aria-labelledby="partner-heading">
+          <h2 id="partner-heading">{t.partner.heading}</h2>
+          <PartnerFinder
+            {t}
+            pending={view.pending}
+            error={view.formError}
+            onfind={(handle) => chat.findPartner(handle)}
+          />
+        </section>
 
-    {#if view.partner}
-      <section aria-labelledby="conversation-heading">
-        <h2 id="conversation-heading">{t.conversation.heading(view.partner.displayName)}</h2>
-        <p class="handle">{view.partner.handle}</p>
-        <MessageList
+        <ConversationList
           {t}
-          {language}
-          me={view.me}
-          partner={view.partner}
-          history={view.history}
-          messages={view.messages}
-          outgoing={view.outgoing}
-          onretry={(sendId) => chat.retry(sendId)}
-          ondismiss={(sendId) => chat.dismiss(sendId)}
+          conversations={view.conversations}
+          status={view.conversationList}
+          more={view.moreConversations}
+          currentPartnerId={view.partner?.id ?? null}
+          openDisabled={view.loggingOut}
+          onopen={(partnerId) => chat.openFromList(partnerId)}
+          onretry={() => chat.retryConversations()}
+          onmore={() => chat.loadMoreConversations()}
         />
-      </section>
+      </div>
 
-      <!-- 相手を替えたときに、入力欄を、作り直す -->
-      {#key view.partner.id}
-        <Composer
-          {t}
-          inputError={view.inputError}
-          onsend={(body) => chat.send(body)}
-          oninput={() => chat.inputChanged()}
-        />
-      {/key}
-    {/if}
+      <div class="conversation">
+        {#if view.partner}
+          <section aria-labelledby="conversation-heading">
+            <h2 id="conversation-heading">{t.conversation.heading(view.partner.displayName)}</h2>
+            <p class="handle">{view.partner.handle}</p>
+            <MessageList
+              {t}
+              {language}
+              me={view.me}
+              partner={view.partner}
+              history={view.history}
+              older={view.older}
+              messages={view.messages}
+              outgoing={view.outgoing}
+              onolder={() => chat.loadOlder()}
+              onretry={(sendId) => chat.retry(sendId)}
+              ondismiss={(sendId) => chat.dismiss(sendId)}
+            />
+          </section>
+
+          <!-- 相手を替えたときに、入力欄を、作り直す -->
+          {#key view.partner.id}
+            <Composer
+              {t}
+              inputError={view.inputError}
+              onsend={(body) => chat.send(body)}
+              oninput={() => chat.inputChanged()}
+            />
+          {/key}
+        {/if}
+      </div>
+    </div>
   {/if}
 </main>
 
@@ -160,6 +187,37 @@
     max-width: 44rem;
     margin: 0 auto;
     padding: 1rem;
+  }
+
+  main.wide {
+    max-width: 68rem;
+  }
+
+  .columns {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .conversation {
+    min-width: 0;
+  }
+
+  /* 幅が足りる画面。一覧の列は、ページを送っても、見える位置に留め、一覧が長い場合は、列の中で送る。 */
+  @media (min-width: 48rem) {
+    .columns {
+      display: grid;
+      grid-template-columns: 18rem minmax(0, 1fr);
+      gap: 2rem;
+      align-items: start;
+    }
+
+    .side {
+      position: sticky;
+      top: 0;
+      max-height: 100vh;
+      overflow-y: auto;
+      padding-bottom: 1rem;
+    }
   }
 
   header {

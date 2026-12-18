@@ -119,11 +119,22 @@ func (f *fakeSendMessage) callCount() int {
 
 type fakeReadHistory struct {
 	calls []inport.ReadHistoryInput
-	out   []inport.MessageOutput
+	out   inport.HistoryOutput
 	err   error
 }
 
-func (f *fakeReadHistory) Execute(_ context.Context, in inport.ReadHistoryInput) ([]inport.MessageOutput, error) {
+func (f *fakeReadHistory) Execute(_ context.Context, in inport.ReadHistoryInput) (inport.HistoryOutput, error) {
+	f.calls = append(f.calls, in)
+	return f.out, f.err
+}
+
+type fakeListConversations struct {
+	calls []inport.ListConversationsInput
+	out   inport.ConversationListOutput
+	err   error
+}
+
+func (f *fakeListConversations) Execute(_ context.Context, in inport.ListConversationsInput) (inport.ConversationListOutput, error) {
 	f.calls = append(f.calls, in)
 	return f.out, f.err
 }
@@ -184,6 +195,7 @@ type fixture struct {
 	find      *fakeFindPartner
 	send      *fakeSendMessage
 	history   *fakeReadHistory
+	list      *fakeListConversations
 	subscribe *fakeSubscribe
 	logs      *syncBuffer
 	staticDir string
@@ -222,6 +234,7 @@ func newFixture(t *testing.T) *fixture {
 		find:      &fakeFindPartner{},
 		send:      &fakeSendMessage{},
 		history:   &fakeReadHistory{},
+		list:      &fakeListConversations{},
 		subscribe: &fakeSubscribe{cancelled: make(chan struct{}, 16)},
 		logs:      &syncBuffer{},
 		staticDir: t.TempDir(),
@@ -239,6 +252,7 @@ func newFixture(t *testing.T) *fixture {
 		FindPartner:          fx.find,
 		SendMessage:          fx.send,
 		ReadHistory:          fx.history,
+		ListConversations:    fx.list,
 		Subscribe:            fx.subscribe,
 		StaticDir:            fx.staticDir,
 		AllowedHosts:         []string{"localhost", "127.0.0.1"},

@@ -22,5 +22,5 @@ var (
 	LimitRegistrationCompletePerSource = RateLimit{Name: "registration_complete_per_source", Max: 30, Window: time.Hour}
 	LimitLoginFailurePerContact        = RateLimit{Name: "login_failure_per_contact", Max: 10, Window: 15 * time.Minute}
 	LimitLoginFailurePerSource         = RateLimit{Name: "login_failure_per_source", Max: 30, Window: 15 * time.Minute}
-	LimitPartnerLookupPerUser          = RateLimit{Name: "partner_lookup_per_user", Max: 60, Window: time.Hour}
+	LimitPartnerLookupPerUser          = RateLimit{Name: "partner_lookup_per_user", Max: 30, Window: time.Hour}
 )

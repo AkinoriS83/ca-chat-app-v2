@@ -344,6 +344,8 @@ func TestStaleTabAfterAnotherUserLogsIn(t *testing.T) {
 	responses := map[string]response{
 		"相手の特定":   aliceTab.findRaw("carol_01"),
 		"会話を開く操作": aliceTab.historyRaw(carol.me.ID),
+		"遡る操作":    aliceTab.olderRaw(carol.me.ID, "5"),
+		"一覧の取得":   aliceTab.conversationsRaw(nil),
 		"送信":      aliceTab.sendRaw(carol.me.ID, sendBody(t, id1, "アリスのつもりの送信")),
 		"ログアウト":   aliceTab.logout(),
 	}
@@ -403,6 +405,10 @@ func TestOperationsRequireSession(t *testing.T) {
 			"相手の特定":        b.post("/api/partner-lookup", at.mark, map[string]string{"handle": "bob_01"}),
 			"会話を開く操作":      b.do("GET", messagesPath(bob.me.ID), at.mark, nil),
 			"会話を開く操作(居ない)": b.do("GET", messagesPath(noSuchUser), at.mark, nil),
+			"遡る操作":         b.do("GET", messagesPath(bob.me.ID)+"?before=5", at.mark, nil),
+			"遡る操作(起点の形式)":  b.do("GET", messagesPath(bob.me.ID)+"?before=x", at.mark, nil),
+			"一覧の取得":        b.do("GET", "/api/conversations", at.mark, nil),
+			"一覧の続き(起点の形式)": b.do("GET", "/api/conversations?after=x", at.mark, nil),
 			"送信":           b.do("POST", messagesPath(bob.me.ID), at.mark, sendBody(t, id1, "a")),
 			"送信(居ない)":      b.do("POST", messagesPath(noSuchUser), at.mark, sendBody(t, id1, "a")),
 			"ログアウト":        b.do("POST", "/api/session/logout", at.mark, []byte(`{}`)),
@@ -463,18 +469,18 @@ func TestFindPartner(t *testing.T) {
 	}
 }
 
-// RL-23: 相手の特定は、1時間の間に、60回目を受け付け、61回目を拒否する。居ない利用者と、形式が正しくない識別名も、数える。
+// RL-23、CL-16: 相手の特定は、1時間の間に、30回目を受け付け、31回目を拒否する。居ない利用者と、形式が正しくない識別名も、数える。
 func TestFindPartner_Limit(t *testing.T) {
 	a := startApp(t)
 	alice, bob := a.user("alice", "アリス"), a.user("bob", "ボブ")
 	handles := []string{"bob_01", "nobody_99", "bad-format", "alice_01"}
-	for i := 1; i <= 60; i++ {
+	for i := 1; i <= 30; i++ {
 		if resp := alice.findRaw(handles[i%len(handles)]); resp.status == 429 {
 			t.Fatalf("%d回目が、拒否された", i)
 		}
 	}
 	if resp := alice.findRaw("bob_01"); resp.status != 429 || resp.errorCode(t) != "rate_limited" {
-		t.Errorf("61回目が、拒否されていない: %d %s", resp.status, resp.body)
+		t.Errorf("31回目が、拒否されていない: %d %s", resp.status, resp.body)
 	}
 	// 利用者ごとに数える。ほかの利用者と、アリスの、ほかの操作は、影響を受けない。
 	bob.find("alice_01")

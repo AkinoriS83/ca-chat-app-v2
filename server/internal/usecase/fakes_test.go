@@ -366,11 +366,12 @@ type sendKey struct {
 type fakeStore struct {
 	events *[]string
 
-	saved       map[sendKey]domain.Message
-	byPair      map[domain.Pair][]domain.Message
-	savedDrafts []domain.Draft
-	latestPairs []domain.Pair
-	latestLimit int
+	saved        map[sendKey]domain.Message
+	byPair       map[domain.Pair][]domain.Message
+	savedDrafts  []domain.Draft
+	latestPairs  []domain.Pair
+	latestBefore *int64
+	latestLimit  int
 
 	findErr   error
 	saveErr   error
@@ -411,14 +412,62 @@ func (f *fakeStore) Save(_ context.Context, d domain.Draft) (domain.Message, boo
 	return msg, true, nil
 }
 
-func (f *fakeStore) Latest(_ context.Context, pair domain.Pair, limit int) ([]domain.Message, error) {
+// Latest は、出力ポートの約束の通りに、起点より前の、最新の limit 件までを返す。
+func (f *fakeStore) Latest(_ context.Context, pair domain.Pair, before *int64, limit int) ([]domain.Message, error) {
 	*f.events = append(*f.events, "latest")
 	f.latestPairs = append(f.latestPairs, pair)
+	f.latestBefore = before
 	f.latestLimit = limit
 	if f.latestErr != nil {
 		return nil, f.latestErr
 	}
-	return f.byPair[pair], nil
+	msgs := []domain.Message{}
+	for _, msg := range f.byPair[pair] {
+		if before == nil || msg.Position < *before {
+			msgs = append(msgs, msg)
+		}
+	}
+	if len(msgs) > limit {
+		msgs = msgs[len(msgs)-limit:]
+	}
+	return msgs, nil
+}
+
+// fakeConversations は、出力ポートの約束の通りに、convs(並びの順に置く)から、起点の後ろを、limit 件まで返す。
+type fakeConversations struct {
+	calls *[]string
+
+	convs     map[domain.UserID][]domain.Conversation
+	lastAfter *domain.ConversationRank
+	lastLimit int
+	err       error
+}
+
+// behind は、a が、並びで、b より後ろにあるかを返す。
+func behind(a, b domain.ConversationRank) bool {
+	if !a.LastSentAt.Equal(b.LastSentAt) {
+		return a.LastSentAt.Before(b.LastSentAt)
+	}
+	return a.PartnerID < b.PartnerID
+}
+
+func (f *fakeConversations) List(_ context.Context, user domain.UserID, after *domain.ConversationRank, limit int) ([]domain.Conversation, error) {
+	*f.calls = append(*f.calls, "conversations.list:"+string(user))
+	f.lastAfter, f.lastLimit = after, limit
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := []domain.Conversation{}
+	for _, c := range f.convs[user] {
+		if after != nil && !behind(c.Rank(), *after) {
+			continue
+		}
+		if len(out) == limit {
+			break
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 type delivered struct {
@@ -472,22 +521,24 @@ type fixture struct {
 	calls  []string // 本スライスで加えた出力ポートの、呼ばれた順
 	clock  *clock
 
-	users        *fakeUsers
-	store        *fakeStore
-	delivery     *fakeDelivery
-	sessions     *fakeSessions
-	accounts     *fakeAccounts
-	applications *fakeApplications
-	limiter      *fakeLimiter
-	hasher       *fakeHasher
-	guidance     *fakeGuidance
-	recorder     *fakeRecorder
+	users         *fakeUsers
+	store         *fakeStore
+	conversations *fakeConversations
+	delivery      *fakeDelivery
+	sessions      *fakeSessions
+	accounts      *fakeAccounts
+	applications  *fakeApplications
+	limiter       *fakeLimiter
+	hasher        *fakeHasher
+	guidance      *fakeGuidance
+	recorder      *fakeRecorder
 }
 
 func newFixture() *fixture {
 	fx := &fixture{clock: &clock{at: t0}}
 	fx.users = &fakeUsers{calls: &fx.calls}
 	fx.store = newFakeStore(&fx.events)
+	fx.conversations = &fakeConversations{calls: &fx.calls, convs: map[domain.UserID][]domain.Conversation{}}
 	fx.delivery = newFakeDelivery(&fx.events, &fx.calls)
 	fx.sessions = newFakeSessions(&fx.calls)
 	fx.accounts = &fakeAccounts{calls: &fx.calls, byContact: map[domain.Contact]domain.Account{}}
@@ -505,6 +556,10 @@ func (fx *fixture) sendMessage() *SendMessage {
 
 func (fx *fixture) readHistory() *ReadHistory {
 	return NewReadHistory(fx.sessions, fx.recorder, fx.users, fx.store, fx.clock.now)
+}
+
+func (fx *fixture) listConversations() *ListConversations {
+	return NewListConversations(fx.sessions, fx.recorder, fx.conversations, fx.clock.now)
 }
 
 func (fx *fixture) subscribe() *Subscribe {

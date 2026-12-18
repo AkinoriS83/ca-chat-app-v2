@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
 )
@@ -236,21 +237,66 @@ func (h *Handler) handleFindPartner(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, partnerResponse{Partner: toProfileJSON(out)})
 }
 
+// cursorParam は、問い合わせの引数 name から、起点を取り出す。形式は、判定しない(ユースケースが、ログイン状態の後に判定する)。
+//
+//   - 引数がない場合は、nil(起点なし)を返す。同じ名前が重なる場合は、最初の値を使う。
+//   - 問い合わせの全体を読めない場合(読めない百分率の符号、区切りの「;」など)は、空の起点を返し、拒否させる。
+//     読めない引数を除いて読むと、起点がないものとして扱われるためである(仕様「拒否と失敗」)。
+func cursorParam(r *http.Request, name string) *string {
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		empty := ""
+		return &empty
+	}
+	v, ok := values[name]
+	if !ok {
+		return nil
+	}
+	return &v[0]
+}
+
+// nextJSON は、続きの起点を、応答の形に直す。続きがない場合(空)は、null とする。
+func nextJSON(next string) *string {
+	if next == "" {
+		return nil
+	}
+	return &next
+}
+
 // handleReadHistory は、会話を開いて、履歴を返す。会話は、経路の中の、相手を指定する値で指定する(WS-D8、RL-D6)。
+// 問い合わせの引数 before に、起点を添えると、より古いメッセージへ遡る。
 func (h *Handler) handleReadHistory(w http.ResponseWriter, r *http.Request) {
-	outs, err := h.cfg.ReadHistory.Execute(r.Context(), inport.ReadHistoryInput{
+	out, err := h.cfg.ReadHistory.Execute(r.Context(), inport.ReadHistoryInput{
 		Caller:    caller(r),
 		PartnerID: r.PathValue("partner"),
+		Before:    cursorParam(r, "before"),
 	})
 	if err != nil {
 		h.writeUseCaseError(w, r, "read_history", err)
 		return
 	}
-	messages := make([]messageJSON, 0, len(outs))
-	for _, out := range outs {
-		messages = append(messages, toMessageJSON(out))
+	messages := make([]messageJSON, 0, len(out.Messages))
+	for _, msg := range out.Messages {
+		messages = append(messages, toMessageJSON(msg))
 	}
-	writeJSON(w, http.StatusOK, historyResponse{Messages: messages})
+	writeJSON(w, http.StatusOK, historyResponse{Messages: messages, Next: nextJSON(out.Next)})
+}
+
+// handleListConversations は、会話の一覧を、並びの順に返す。問い合わせの引数 after に、起点を添えると、続きを返す。
+func (h *Handler) handleListConversations(w http.ResponseWriter, r *http.Request) {
+	out, err := h.cfg.ListConversations.Execute(r.Context(), inport.ListConversationsInput{
+		Caller: caller(r),
+		After:  cursorParam(r, "after"),
+	})
+	if err != nil {
+		h.writeUseCaseError(w, r, "list_conversations", err)
+		return
+	}
+	convs := make([]conversationJSON, 0, len(out.Conversations))
+	for _, c := range out.Conversations {
+		convs = append(convs, toConversationJSON(c))
+	}
+	writeJSON(w, http.StatusOK, conversationListResponse{Conversations: convs, Next: nextJSON(out.Next)})
 }
 
 // handleSendMessage は、メッセージを送る。成功の応答は、保管を終えた後の、送信の完了を表す(WS-01)。

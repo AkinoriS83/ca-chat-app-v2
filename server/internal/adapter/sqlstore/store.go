@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/sqlstore/sqldb"
@@ -25,7 +26,7 @@ import (
 
 // Store は、開いた保管先。出力ポートを、自身では、実装しない。
 //
-// 出力ポートごとに、実装する型を、1つ置く(Users、Accounts、Applications、Sessions、Messages)。
+// 出力ポートごとに、実装する型を、1つ置く(Users、Accounts、Applications、Sessions、Messages、Conversations)。
 // 1つの型が、複数の出力ポートを実装する形にしない。出力ポートが、同じ名前の操作を持つと、実装できなくなるためである。
 // どの型も、Store と、同じ保管先を指す。
 type Store struct {
@@ -185,7 +186,14 @@ ON CONFLICT (sender_id, send_id) DO NOTHING`,
 }
 
 // Latest は、会話の、最新のメッセージから遡って、limit 件までを、会話の順序(古いものが先)で返す。
-func (s Messages) Latest(ctx context.Context, pair domain.Pair, limit int) ([]domain.Message, error) {
+// before を指定した場合は、位置が、before より小さいメッセージだけを、対象とする。
+//
+// 文は、起点の有無で、分けない。起点がない場合は、どの位置よりも大きい値を渡す。
+func (s Messages) Latest(ctx context.Context, pair domain.Pair, before *int64, limit int) ([]domain.Message, error) {
+	bound := int64(math.MaxInt64)
+	if before != nil {
+		bound = *before
+	}
 	msgs := []domain.Message{}
 	err := s.db.Query(ctx, func(scan func(dest ...any) error) error {
 		var row messageRow
@@ -202,9 +210,9 @@ func (s Messages) Latest(ctx context.Context, pair domain.Pair, limit int) ([]do
 SELECT c.user_low, c.user_high, m.position, m.sender_id, m.send_id, m.body, m.sent_at_ms
 FROM messages AS m
 JOIN conversations AS c ON c.id = m.conversation_id
-WHERE c.user_low = $1 AND c.user_high = $2
+WHERE c.user_low = $1 AND c.user_high = $2 AND m.position < $3
 ORDER BY m.position DESC
-LIMIT $3`, string(pair.Low()), string(pair.High()), limit)
+LIMIT $4`, string(pair.Low()), string(pair.High()), bound, limit)
 	if err != nil {
 		return nil, fmt.Errorf("sqlstore: 履歴を引けなかった: %w", err)
 	}

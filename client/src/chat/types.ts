@@ -15,6 +15,16 @@ export type Message = {
   sendId?: string; // 自分が送信者である場合にだけ、入る
 };
 
+// 会話の一覧の、1つの会話。この端末の利用者から見た形である。
+export type Conversation = {
+  partner: Profile;
+  lastPosition: number; // 最後のメッセージの位置
+  lastSentAt: string; // 最後のメッセージの送信の日時。Message の sentAt と同じ形(桁が揃い、文字列の順が、日時の順と一致する)
+};
+
+// 分けて取得した結果。next は、続きを求める起点であり、続きがなければ、null である。端末は、中身を解釈しない。
+export type Page<T> = { items: T[]; next: string | null };
+
 export type RejectReason =
   | 'body_empty'
   | 'body_too_long'
@@ -61,8 +71,14 @@ export type ChatState = {
   invalidFields: Field[]; // formError が input_invalid の場合の、正しくない項目
   requestAccepted: boolean; // 登録の申し込みが、受け付けられた
   registration: RegistrationStep; // screen が registration-form の場合に、示すもの
+  loggingOut: boolean; // pending のうち、ログアウトの完了を待っている
+  conversations: Conversation[]; // 会話の一覧。並びの順
+  conversationList: 'none' | 'loading' | 'loaded' | 'failed'; // 一覧の、最初の取得
+  moreConversations: 'none' | 'available' | 'loading' | 'failed'; // 一覧の続き(ない、求められる、待っている、取得できなかった)
   partner: Profile | null; // 開いている会話の相手
   history: 'none' | 'loading' | 'loaded' | 'failed';
+  // より古いメッセージ。unknown は、会話を開く取得が、まだ成功していないこと(続きの有無が、分からない)を表す。
+  older: 'unknown' | 'none' | 'available' | 'loading' | 'failed';
   messages: Message[]; // 開いている会話の、完了したメッセージ。position の昇順
   outgoing: Outgoing[]; // 送信を求めた順
   inputError: 'body_too_long' | null; // 送る前に、端末が示す理由
@@ -94,7 +110,10 @@ export interface Transport {
     signal: AbortSignal,
   ): Promise<Result<null>>;
   findPartner(handle: string, signal: AbortSignal): Promise<Result<Profile>>;
-  readHistory(partner: string, signal: AbortSignal): Promise<Result<Message[]>>;
+  // 会話の一覧を、並びの順に取得する。after は、前の結果の next であり、先頭から取得する場合は、null である。
+  listConversations(after: string | null, signal: AbortSignal): Promise<Result<Page<Conversation>>>;
+  // 会話を開いて、履歴を取得する。before は、前の結果の next であり、会話を開く場合は、null である。
+  readHistory(partner: string, before: string | null, signal: AbortSignal): Promise<Result<Page<Message>>>;
   sendMessage(partner: string, sendId: string, body: string): Promise<Result<Message>>;
   // 配信の接続を開く。onInvalidated は、ログイン状態が無効になった知らせを受ける。戻り値は、接続を閉じる関数。
   openStream(onMessage: (m: Message) => void, onInvalidated: () => void): () => void;

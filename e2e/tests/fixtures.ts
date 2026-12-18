@@ -311,6 +311,41 @@ export function uiFor(t: Texts) {
     await expect.poll(() => bodies(page)).toEqual(expected);
   }
 
+  // 会話の一覧の部分(見出しで探す)と、会話の並び。
+  function conversationSection(page: Page): Locator {
+    return page.getByRole('region', { name: t.conversations });
+  }
+
+  function conversationList(page: Page): Locator {
+    return page.getByRole('list', { name: t.conversations });
+  }
+
+  // 一覧の会話の、表示名と識別名を、並びの順に返す。
+  async function listed(page: Page): Promise<string[]> {
+    return conversationList(page)
+      .getByRole('button')
+      .evaluateAll((buttons) =>
+        buttons.map(
+          (b) => `${b.querySelector('.display-name')?.textContent ?? ''} ${b.querySelector('.handle')?.textContent ?? ''}`,
+        ),
+      );
+  }
+
+  // 一覧に、partners が、この順に示されるまで待つ。表示名と識別名を、確かめる。
+  async function expectConversations(page: Page, partners: User[]): Promise<void> {
+    await expect.poll(() => listed(page)).toEqual(partners.map((p) => `${p.displayName} ${p.handle}`));
+  }
+
+  // 一覧から、会話を開く。履歴の応答が、届くまで待つ。
+  async function openFromList(page: Page, partner: User): Promise<void> {
+    const history = page.waitForResponse(
+      (response) => response.request().method() === 'GET' && /\/api\/partners\/[^/]+\/messages$/.test(response.url()),
+    );
+    await conversationList(page).getByRole('button').filter({ hasText: partner.handle }).click();
+    await history;
+    await expect(page.getByRole('heading', { name: t.conversationWith(partner.displayName) })).toBeVisible();
+  }
+
   return {
     loginHeading,
     meSection,
@@ -329,6 +364,11 @@ export function uiFor(t: Texts) {
     send,
     bodies,
     expectBodies,
+    conversationSection,
+    conversationList,
+    listed,
+    expectConversations,
+    openFromList,
   };
 }
 
@@ -343,4 +383,23 @@ export function recordStreamFrames(page: Page): string[] {
     });
   });
   return frames;
+}
+
+// 動作検証の手順(README「101件のメッセージを用意する」)と同じ要求を、ページの中から送る。
+// ログインしたタブの、一覧の先頭の会話の相手へ、count 件を、アプリの通常の送信の要求で送る。
+export async function sendFromPage(page: Page, count: number): Promise<void> {
+  await page.evaluate(async (count) => {
+    const { session } = await (await fetch('/api/session')).json();
+    const headers = { 'Content-Type': 'application/json', 'X-Session-Mark': session.mark };
+    const { conversations } = await (await fetch('/api/conversations', { headers })).json();
+    const partner = conversations[0].partner.id;
+    for (let i = 1; i <= count; i++) {
+      const response = await fetch(`/api/partners/${partner}/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ sendId: crypto.randomUUID(), body: `メッセージ ${i}` }),
+      });
+      if (!response.ok) throw new Error(`${i}件目: ${response.status}`);
+    }
+  }, count);
 }

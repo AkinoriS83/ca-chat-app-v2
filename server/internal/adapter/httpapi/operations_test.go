@@ -137,6 +137,7 @@ func TestRejections_SameResponseForSendAndHistory(t *testing.T) {
 		{inport.ReasonRegistrationInvalid, http.StatusUnprocessableEntity, "registration_invalid"},
 		{inport.ReasonRateLimited, http.StatusTooManyRequests, "rate_limited"},
 		{inport.ReasonSendID, http.StatusBadRequest, "invalid_request"},
+		{inport.ReasonCursorInvalid, http.StatusBadRequest, "invalid_request"},
 		{inport.ReasonPartnerIsSelf, http.StatusUnprocessableEntity, "partner_is_self"},
 		{inport.ReasonPartnerNotFound, http.StatusNotFound, "partner_not_found"},
 		{inport.ReasonBodyInvalidChar, http.StatusUnprocessableEntity, "body_invalid_char"},
@@ -167,10 +168,10 @@ func TestRejections_SameResponseForSendAndHistory(t *testing.T) {
 // 履歴の応答の項目(WS-14)。呼び出した側と、相手を、要求から取り出して、入力に入れる(RL-25)。
 func TestHistory_ResponseShape(t *testing.T) {
 	fx := newFixture(t)
-	fx.history.out = []inport.MessageOutput{
+	fx.history.out = inport.HistoryOutput{Next: "1", Messages: []inport.MessageOutput{
 		{PartnerID: "bob", Position: 1, SenderID: "bob", Body: "1行目\n2行目", SentAt: time.Date(2026, 12, 10, 4, 5, 6, 0, time.UTC)},
 		{PartnerID: "bob", Position: 2, SenderID: "alice", Body: "<b>x</b>", SentAt: time.Date(2026, 12, 10, 4, 5, 7, 999_000_000, time.UTC), SendID: validSendID},
-	}
+	}}
 	req := newRequest(http.MethodGet, "/api/partners/bob/messages", "")
 	asAlice(req)
 	rec := fx.do(req)
@@ -183,9 +184,13 @@ func TestHistory_ResponseShape(t *testing.T) {
 
 	var got struct {
 		Messages []map[string]any `json:"messages"`
+		Next     any              `json:"next"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
+	}
+	if got.Next != "1" {
+		t.Errorf("起点が違う: %v", got.Next)
 	}
 	if len(got.Messages) != 2 {
 		t.Fatalf("件数が違う: %d", len(got.Messages))
@@ -208,12 +213,92 @@ func TestHistory_ResponseShape(t *testing.T) {
 	}
 }
 
-// 成立していない会話の履歴は、空の配列で返す(null にしない)。
+// 成立していない会話の履歴は、空の配列で返す(null にしない)。続きがない場合の起点は、項目を省かずに、null とする。
 func TestHistory_EmptyIsArray(t *testing.T) {
 	fx := newFixture(t)
 	rec := fx.do(newRequest(http.MethodGet, "/api/partners/bob/messages", ""))
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"messages":[]}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"messages":[],"next":null}` {
 		t.Errorf("応答の本体が違う: %s", got)
+	}
+}
+
+// 起点の読み取り。引数がなければ、起点なし、空の値と、読めない問い合わせは、空の起点、重なる場合は、最初の値である。
+// 形式は、判定せずに、そのまま渡す。
+func TestHistory_BeforeParam(t *testing.T) {
+	tests := []struct {
+		query string
+		want  *string
+	}{
+		{"", nil},
+		{"?other=1", nil},
+		{"?before=12", ptr("12")},
+		{"?before=", ptr("")},
+		{"?before", ptr("")},
+		{"?before=%zz", ptr("")},
+		{"?before=1;x", ptr("")},
+		{"?other=%zz", ptr("")},
+		{"?before=3&before=4", ptr("3")},
+		{"?before=%27%20OR%20%271%27%3D%271", ptr("' OR '1'='1")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.query, func(t *testing.T) {
+			fx := newFixture(t)
+			fx.do(asAlice(newRequest(http.MethodGet, "/api/partners/bob/messages"+tt.query, "")))
+			if len(fx.history.calls) != 1 {
+				t.Fatalf("呼び出しの数が違う: %d", len(fx.history.calls))
+			}
+			got := fx.history.calls[0].Before
+			if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
+				t.Errorf("起点が違う: %v", got)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+// 一覧の応答の項目。本文を含めない(CL-21)。lastSentAt は、sentAt と同じ形である。
+// 呼び出した側を、要求から取り出して、入力に入れる。起点の読み取りは、履歴と同じ関数である。
+func TestConversations_ResponseShape(t *testing.T) {
+	fx := newFixture(t)
+	fx.list.out = inport.ConversationListOutput{Next: "1765339506123_" + strings.Repeat("a", 32), Conversations: []inport.ConversationOutput{
+		{Partner: inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "<b>ボブ</b>"}, LastPosition: 12,
+			LastSentAt: time.Date(2026, 12, 10, 13, 5, 6, 123_000_000, time.FixedZone("JST", 9*60*60))},
+	}}
+	rec := fx.do(asAlice(newRequest(http.MethodGet, "/api/conversations?after=x&after=y", "")))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("状態コードが違う: %d", rec.Code)
+	}
+	if len(fx.list.calls) != 1 || fx.list.calls[0].Caller != aliceCaller || fx.list.calls[0].After == nil || *fx.list.calls[0].After != "x" {
+		t.Errorf("入力が違う: %+v", fx.list.calls)
+	}
+	want := `{"conversations":[{"partner":{"id":"bob","handle":"bob_02","displayName":"\u003cb\u003eボブ\u003c/b\u003e"},` +
+		`"lastPosition":12,"lastSentAt":"2026-12-10T04:05:06.123Z"}],"next":"1765339506123_` + strings.Repeat("a", 32) + `"}`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("応答の本体が違う:\n got %s\nwant %s", got, want)
+	}
+}
+
+// 会話がない場合は、空の配列で返す。続きがない場合の起点は、null とする。引数がなければ、起点なしで呼ぶ。
+// 読めない問い合わせは、空の起点として渡す。
+func TestConversations_EmptyAndAfterParam(t *testing.T) {
+	fx := newFixture(t)
+	rec := fx.do(asAlice(newRequest(http.MethodGet, "/api/conversations", "")))
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"conversations":[],"next":null}` {
+		t.Errorf("応答の本体が違う: %s", got)
+	}
+	fx.do(asAlice(newRequest(http.MethodGet, "/api/conversations?after=%zz", "")))
+	if len(fx.list.calls) != 2 || fx.list.calls[0].After != nil || fx.list.calls[1].After == nil || *fx.list.calls[1].After != "" {
+		t.Errorf("起点が違う: %+v", fx.list.calls)
+	}
+}
+
+// 一覧は、GET でだけ受け付ける。
+func TestConversations_OnlyGET(t *testing.T) {
+	fx := newFixture(t)
+	rec := fx.do(asAlice(newRequest(http.MethodPost, "/api/conversations", `{}`)))
+	if rec.Code == http.StatusOK || len(fx.list.calls) != 0 {
+		t.Errorf("POST を受け付けた: %d", rec.Code)
 	}
 }
 
@@ -236,6 +321,7 @@ func TestFailure_ResponseHasCodeOnly(t *testing.T) {
 	fx.login.err, fx.logout.err, fx.current.err, fx.find.err = internal, internal, internal, internal
 	fx.send.err = internal
 	fx.history.err = internal
+	fx.list.err = internal
 	fx.subscribe.err = internal
 
 	requests := map[string]*http.Request{
@@ -248,6 +334,7 @@ func TestFailure_ResponseHasCodeOnly(t *testing.T) {
 		"find_partner":          newRequest(http.MethodPost, "/api/partner-lookup", `{"handle":"bob_02"}`),
 		"send_message":          sendRequest(validSendBody()),
 		"read_history":          newRequest(http.MethodGet, "/api/partners/bob/messages", ""),
+		"list_conversations":    newRequest(http.MethodGet, "/api/conversations", ""),
 		"stream":                newRequest(http.MethodGet, "/api/stream?mark=mark-alice", ""),
 	}
 	for route, req := range requests {

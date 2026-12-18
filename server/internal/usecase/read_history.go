@@ -10,10 +10,10 @@ import (
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
 )
 
-// historyLimit は、会話を開いたときに返す、メッセージの件数(仕様「値」)。
+// historyLimit は、1回に返す、メッセージの件数(仕様「値」)。
 const historyLimit = 50
 
-// ReadHistory は、会話を開いて、履歴を読む(UC-11)。
+// ReadHistory は、会話を開いて、履歴を読む。起点があれば、より古いメッセージへ遡る(UC-11)。
 type ReadHistory struct {
 	sessions outport.SessionStore
 	events   outport.EventRecorder
@@ -30,31 +30,50 @@ func NewReadHistory(sessions outport.SessionStore, events outport.EventRecorder,
 	return &ReadHistory{sessions: sessions, events: events, users: users, store: store, now: now}
 }
 
-// Execute は、操作している利用者と、相手の間の会話の、最新のメッセージを、会話の順序で返す。
+// Execute は、操作している利用者と、相手の間の会話の、最新の(起点があれば、起点より前の)メッセージを、会話の順序で返す。
 //
+// 判定は、ログイン状態、起点の形式、相手の順に行う(仕様「判定の順序」)。
 // 会話が成立していない場合は、空の結果を返す。会話は、成立させない(WS-05)。
-func (uc *ReadHistory) Execute(ctx context.Context, in inport.ReadHistoryInput) ([]inport.MessageOutput, error) {
+// 続きの有無を知るために、上限より1件多く求め、多い1件(最も古いもの)は、返さない。
+func (uc *ReadHistory) Execute(ctx context.Context, in inport.ReadHistoryInput) (inport.HistoryOutput, error) {
 	session, _, err := resolveSession(ctx, uc.sessions, uc.events, uc.now(), in.Caller)
 	if err != nil {
-		return nil, err
+		return inport.HistoryOutput{}, err
 	}
 	actor := session.User
+	var before *int64
+	if in.Before != nil {
+		position, ok := parsePositionCursor(*in.Before)
+		if !ok {
+			return inport.HistoryOutput{}, rejected(inport.ReasonCursorInvalid)
+		}
+		before = &position
+	}
 	pair, err := resolveConversation(ctx, uc.users, actor, in.PartnerID)
 	if err != nil {
-		return nil, err
+		return inport.HistoryOutput{}, err
 	}
-	msgs, err := uc.store.Latest(ctx, pair, historyLimit)
+	msgs, err := uc.store.Latest(ctx, pair, before, historyLimit+1)
 	if err != nil {
-		return nil, fmt.Errorf("履歴を取得できなかった: %w", err)
+		return inport.HistoryOutput{}, fmt.Errorf("履歴を取得できなかった: %w", err)
+	}
+	more := len(msgs) > historyLimit
+	if more {
+		msgs = msgs[len(msgs)-historyLimit:]
 	}
 	outs := make([]inport.MessageOutput, 0, len(msgs))
 	for _, msg := range msgs {
 		out, ok := toMessageOutput(msg, actor.ID)
 		if !ok {
 			// 保管が、操作している利用者を含まない会話のメッセージを返した。渡さずに、失敗とする(WS-30)。
-			return nil, errors.New("取得したメッセージの会話に、操作している利用者が含まれていない")
+			return inport.HistoryOutput{}, errors.New("取得したメッセージの会話に、操作している利用者が含まれていない")
 		}
 		outs = append(outs, out)
 	}
-	return outs, nil
+	result := inport.HistoryOutput{Messages: outs}
+	if more {
+		// 次の起点は、返すものの、最も古いメッセージの位置である。
+		result.Next = formatPositionCursor(outs[0].Position)
+	}
+	return result, nil
 }
