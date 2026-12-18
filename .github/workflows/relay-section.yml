@@ -1,0 +1,190 @@
+# 開発の流れの、1つのセクションを行う。relay.yml が、セクションごとに呼ぶ(README「セクションをつなぐ仕組み(リレー)」)。
+#
+# セクションの内容は、ここには書かない。Claude Code のセッションを起こし、スキル(.claude/skills/slice/)の
+# セクションを、1つ行わせる。手順は、.github/relay/relay.sh にある。
+#
+# 手順と設定(.github/relay/)は、ワークフローを起こしたコミットから取る。スライスのブランチ(セッションが
+# 書き込む先)のものは、使わない。
+# セッションには、リポジトリへ書き込む資格を、渡さない。プッシュは、セッションの後に、別のステップで行う。
+# アクションの版は、コミットで固定する。
+name: Relay section
+
+on:
+  workflow_call:
+    inputs:
+      section:
+        description: "design、implement、review、revise、pr の、いずれか"
+        type: string
+        required: true
+      stage:
+        description: "section が review、revise の場合の、対象の工程(design、implement)"
+        type: string
+        default: ""
+      branch:
+        description: "スライスのブランチ"
+        type: string
+        required: true
+      review_report:
+        description: "section が revise の場合の、レビューの報告"
+        type: string
+        default: ""
+      gate:
+        description: "始める前に、開発者の承認を待つ(section が revise の場合は、指定に依らず、待つ)"
+        type: boolean
+        default: false
+      models:
+        description: "モデルと effort の上書き"
+        type: string
+        default: ""
+      artifact:
+        description: "セッションの流れを、artifact として保存する"
+        type: boolean
+        default: false
+      timeout:
+        description: "ジョブの時間の上限(分)"
+        type: number
+        default: 120
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+    outputs:
+      committed:
+        description: "セクションが、コミットを作ったか(true、false)"
+        value: ${{ jobs.section.outputs.committed }}
+      report:
+        description: "レビューの報告"
+        value: ${{ jobs.section.outputs.report }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # 開発者の承認を待つ。承認の設定があることは、relay.yml の prepare が確かめる。
+  #   止めるモードの、セクションの前: 環境 relay-step
+  #   指摘の反映の前(モードに依らない): 環境 relay-revise-<工程>。承認のコメントが、開発者の判断になる
+  gate:
+    if: ${{ inputs.gate || inputs.section == 'revise' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    environment: ${{ inputs.section == 'revise' && format('relay-revise-{0}', inputs.stage) || 'relay-step' }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      revise: ${{ steps.comment.outputs.revise }}
+      approver: ${{ steps.comment.outputs.approver }}
+    steps:
+      - run: echo "承認されました。"
+      - name: リレーの手順を取得する(ワークフローを起こしたコミット)
+        if: ${{ inputs.section == 'revise' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/relay
+          persist-credentials: false
+      - name: 承認のコメント(開発者の判断)を取得する
+        id: comment
+        if: ${{ inputs.section == 'revise' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_STAGE: ${{ inputs.stage }}
+        run: .github/relay/relay.sh comment
+
+  section:
+    needs: gate
+    # gate を行わない場合(スキップ)にも、進む。承認が退けられた場合は、進まない。
+    # 指摘の反映は、承認にコメントがない場合には、行わない(反映する指摘が、選ばれていない)。
+    if: ${{ !failure() && !cancelled() && (inputs.section != 'revise' || needs.gate.outputs.revise != '') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: ${{ inputs.timeout }}
+    outputs:
+      committed: ${{ steps.run.outputs.committed }}
+      report: ${{ steps.run.outputs.report }}
+    env:
+      RELAY_REPO: ${{ github.workspace }}/repo
+    steps:
+      - name: リレーの手順と設定を取得する(ワークフローを起こしたコミット)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: relay-tools
+          sparse-checkout: .github/relay
+          persist-credentials: false
+      - name: スライスのブランチを取得する
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.branch }}
+          path: repo
+          # セクションは、対象を、履歴から求める。秘密を含めないことの確認(make secrets)は、履歴の全体を検査する。
+          fetch-depth: 0
+          persist-credentials: false
+      # Claude Code を導入する npm のためである。アプリの検査とテストは、コンテナの中の道具を使う。
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+      - name: Claude Code を導入する
+        run: relay-tools/.github/relay/relay.sh install
+
+      # 端末と同じ形を、その実行に限る値で作る(check.yml と、同じ手順)。
+      - name: パスワードのファイルと、環境ファイルを作る
+        working-directory: repo
+        run: |
+          sh scripts/new-pg-password.sh "$RUNNER_TEMP/ca-chat-app-v2/pg-password"
+          echo "CHAT_PG_PASSWORD_FILE=$RUNNER_TEMP/ca-chat-app-v2/pg-password" > .env
+
+      - name: セクションを行う
+        id: run
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DISABLE_AUTOUPDATER: "1"
+          # 背景の実行(Bash の背景の実行など)を、使わせない。終了の通知で、報告の後に会話が続き、
+          # 最後の結果が、報告でなくなるためである。
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+          # gh を使うのは、PRのセクションだけである。
+          GH_TOKEN: ${{ inputs.section == 'pr' && github.token || '' }}
+          RELAY_SECTION: ${{ inputs.section }}
+          RELAY_STAGE: ${{ inputs.stage }}
+          RELAY_BRANCH: ${{ inputs.branch }}
+          RELAY_REVIEW_REPORT: ${{ inputs.review_report }}
+          RELAY_REVISE: ${{ needs.gate.outputs.revise }}
+          RELAY_APPROVER: ${{ needs.gate.outputs.approver }}
+          RELAY_MODELS: ${{ inputs.models }}
+        run: relay-tools/.github/relay/relay.sh run
+
+      # セッションの流れと報告(relay.sh が、ランナーの一時のディレクトリに置く)を、保存する。起こすときに、
+      # 求めた場合に限る。消費の量を、確かめるためである。取り消した場合にも、保存する。
+      # 留意点: 公開リポジトリの artifact は、GitHub のアカウントがあれば、誰でも取得できる。GitHub は、ログの
+      # 中の秘密を伏せるが、artifact の中は、伏せない。セッションが、環境変数(CLAUDE_CODE_OAUTH_TOKEN を含む)を
+      # 出力した場合、その値が、そのまま残る。
+      - name: セッションの流れを保存する
+        if: ${{ always() && inputs.artifact }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relay-${{ inputs.section }}${{ inputs.stage && format('-{0}', inputs.stage) || '' }}-attempt${{ github.run_attempt }}
+          path: ${{ runner.temp }}/relay
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # 進めない場合にも、作られたコミットは、プッシュする(開発者が、状態を確かめられるようにする)。
+      # 実装のセクションは、手順ごとにコミットする。セクションのステップが、終わらなかった場合(取り消した、
+      # 時間の上限に達した)にも、済んだ手順のコミットを、プッシュする。続きは、implement から起こし直す。
+      # この場合は、relay.sh run の確かめ(ブランチ、履歴)を経ていない。push が、ブランチの名前と、現在の
+      # ブランチを確かめ、強制しないプッシュにとどめる。
+      - name: コミットをプッシュする
+        if: ${{ always() && (steps.run.outputs.push == 'true' || (inputs.section == 'implement' && steps.run.conclusion != 'skipped' && steps.run.outputs.push == '')) }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELAY_PUSH_BRANCH: ${{ inputs.branch }}
+        run: relay-tools/.github/relay/relay.sh push
+
+      - name: 進めない場合は、ここで止める
+        if: ${{ steps.run.outputs.status != 'continue' }}
+        run: |
+          echo "::error::セクションが、次に進めないと報告しました。実行の記録(ジョブの要約)の報告を、確かめてください。"
+          exit 1
+
+      # 実装と、コードに及びうる、実装のレビューの指摘の反映の後は、セッションの報告に依らずに、検査とテストを実行する。
+      # リレーのプッシュは、プルリクエストでの検査(check.yml)を起こさないためである。
+      - name: 検査とテストを実行する(make check)
+        if: ${{ inputs.section == 'implement' || (inputs.section == 'revise' && inputs.stage == 'implement' && steps.run.outputs.committed == 'true') }}
+        working-directory: repo
+        run: make check

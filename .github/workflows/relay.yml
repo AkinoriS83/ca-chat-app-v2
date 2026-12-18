@@ -1,0 +1,211 @@
+# 開発の流れのセクションを、順につなぐ(リレー。README「セクションをつなぐ仕組み(リレー)」)。
+#
+# 起こすのは、開発者だけである(workflow_dispatch。プルリクエストやプッシュでは、起きない)。main から起こす。
+# 対象は、詳細設計作成から、Draft のプルリクエストの作成までである。仕様作成と、ADR作成(と、そのレビュー)、
+# 動作検証、完了の処理(finish)、マージは、含まない。順は、.claude/skills/slice/SKILL.md の通りである。
+# 1つのセクションを、1つのジョブで行う(relay-section.yml)。セッションは、ジョブごとに、新しく始まる。
+# レビューの指摘の反映(revise)の前では、モードに依らず、開発者の承認を待つ。承認のコメントが、
+# `/slice revise` に渡す、開発者の判断になる。コメントがない場合は、反映を行わずに進む。
+#
+# このワークフローは、秘密(CLAUDE_CODE_OAUTH_TOKEN)を使い、スライスのブランチへプッシュする。
+# プルリクエストでの検査(check.yml)には、秘密も、書き込む権限も、加えない。
+name: Relay
+
+run-name: "リレー: ${{ inputs.branch }}(${{ inputs.from }} から、${{ inputs.mode }})"
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "スライスのブランチ(例: feature/profile)"
+        type: string
+        required: true
+      from:
+        description: "始めるセクション"
+        type: choice
+        default: design
+        options:
+          - design
+          - review-design
+          - implement
+          - review-implement
+          - pr
+      mode:
+        description: "step: セクションごとに、承認を待つ。nonstop: 指摘の反映の前だけで、承認を待つ"
+        type: choice
+        default: step
+        options:
+          - step
+          - nonstop
+      models:
+        description: "モデルと effort の上書き(例: implement=claude-fable-5-2:high default=:medium)"
+        type: string
+      # artifact は、GitHub のアカウントがあれば、誰でも取得できる。ログと異なり、秘密は、伏せられない。
+      artifact:
+        description: "セッションの流れを、artifact として保存する(誰でも取得できる。秘密は、伏せられない)"
+        type: boolean
+        default: false
+
+# ジョブごとに、要る権限だけを与える。
+permissions: {}
+
+# リレーは、同時に、1つだけ進める。
+concurrency:
+  group: relay
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/relay
+          persist-credentials: false
+      - name: 入力を確かめ、行うセクションを求める
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_FROM: ${{ inputs.from }}
+          RELAY_BRANCH: ${{ inputs.branch }}
+          RELAY_MODE: ${{ inputs.mode }}
+          RELAY_MODELS: ${{ inputs.models }}
+          RELAY_ARTIFACT: ${{ inputs.artifact }}
+          # 値は、渡さない。登録されているかどうかだけを、確かめる。
+          RELAY_HAS_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+        run: .github/relay/relay.sh plan
+
+  # 以下のジョブは、前のジョブのどれかが、失敗した場合と、取り消された場合には、進まない。
+  # 前のジョブが、行われなかった場合(from より前のセクション)には、進む。
+  # needs には、前のジョブを、すべて挙げる(失敗の判定を、直接の依存だけに頼らない)。
+  # actions: read は、承認の記録を読むためである(呼び出されるワークフローの権限は、呼ぶ側の権限を、超えられない)。
+
+  design:
+    needs: [prepare]
+    if: ${{ contains(needs.prepare.outputs.run, ',design,') }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/relay-section.yml
+    with:
+      section: design
+      branch: ${{ inputs.branch }}
+      models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  review-design:
+    needs: [prepare, design]
+    if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',review-design,') }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/relay-section.yml
+    with:
+      section: review
+      stage: design
+      branch: ${{ inputs.branch }}
+      gate: ${{ inputs.mode == 'step' && inputs.from != 'review-design' }}
+      models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # レビューを行った場合に、続けて行う。開発者の承認を待ち、承認のコメントを、開発者の判断として渡す。
+  revise-design:
+    needs: [prepare, design, review-design]
+    if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',review-design,') }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/relay-section.yml
+    with:
+      section: revise
+      stage: design
+      branch: ${{ inputs.branch }}
+      review_report: ${{ needs.review-design.outputs.report }}
+      models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  implement:
+    needs: [prepare, design, review-design, revise-design]
+    if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',implement,') }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/relay-section.yml
+    with:
+      section: implement
+      branch: ${{ inputs.branch }}
+      gate: ${{ inputs.mode == 'step' && inputs.from != 'implement' }}
+      models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
+      timeout: 300
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  review-implement:
+    needs: [prepare, design, review-design, revise-design, implement]
+    if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',review-implement,') }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/relay-section.yml
+    with:
+      section: review
+      stage: implement
+      branch: ${{ inputs.branch }}
+      gate: ${{ inputs.mode == 'step' && inputs.from != 'review-implement' }}
+      models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  revise-implement:
+    needs: [prepare, design, review-design, revise-design, implement, review-implement]
+    if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',review-implement,') }}
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/relay-section.yml
+    with:
+      section: revise
+      stage: implement
+      branch: ${{ inputs.branch }}
+      review_report: ${{ needs.review-implement.outputs.report }}
+      models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
+  # Draft のプルリクエストを作る(`/slice pr`)。動作検証、完了の処理、マージは、開発者が行う。
+  pr:
+    needs: [prepare, design, review-design, revise-design, implement, review-implement, revise-implement]
+    if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',pr,') }}
+    permissions:
+      contents: read
+      pull-requests: write
+      actions: read
+    uses: ./.github/workflows/relay-section.yml
+    with:
+      section: pr
+      branch: ${{ inputs.branch }}
+      gate: ${{ inputs.mode == 'step' && inputs.from != 'pr' }}
+      models: ${{ inputs.models }}
+      artifact: ${{ inputs.artifact }}
+      timeout: 30
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
