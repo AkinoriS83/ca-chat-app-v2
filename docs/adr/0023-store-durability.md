@@ -56,7 +56,7 @@ PostgreSQL の、書き込みを保つことに関わる設定は、既定の値
 
 ## 確かめたこと、確かめていないこと
 
-- 2026-12-19 に、公開のページを、AIが、ページを取得する補助を通して読み、次を確かめた。引用は、補助が報告したものであり、AIは、原文を、直接は読んでいない。開発者による確認は、行っていない。対象は、PostgreSQL 19 の文書である。
+- 2026-12-19 に、公開のページを、AIが、ページを取得する補助を通して読み、次を確かめた。引用は、補助が報告したものである。PostgreSQL の文書の項目(下の、最初の5つ)は、2026-12-20 に、AIが、同じページを取得して(`curl`)、引用と記載が、原文にあることを確かめた。開発者による確認は、行っていない。対象は、PostgreSQL 19 の文書である。
   - `synchronous_commit` の既定は、`on` である。`on` では、「the server waits for the transaction's WAL records to be flushed to permanent storage before returning a success indication to the client.」「The client is therefore guaranteed that a transaction reported to be committed will be preserved, even in the event of a server crash immediately after.」(<https://www.postgresql.org/docs/current/wal-async-commit.html>、<https://www.postgresql.org/docs/current/runtime-config-wal.html>)。
   - `synchronous_commit` を `off` にすると、成功を返した直前のトランザクションが、失われうる。保管データの不整合は、生じない。利用者が、接続や、トランザクションごとに、変えられる設定である(同じページ)。
   - `fsync` を `off` にすると、電源の断や、システムの異常終了で、回復できない破損が、生じうる。`full_page_writes` の既定は、`on` である(<https://www.postgresql.org/docs/current/runtime-config-wal.html>)。
@@ -65,7 +65,7 @@ PostgreSQL の、書き込みを保つことに関わる設定は、既定の値
   - 公式のイメージの説明は、設定を渡す手段(設定のファイル、起動時の引数)を挙げる。既定で、上の設定を変えるという記載は、ない。イメージが、PostgreSQL の既定の設定を使うことは、明記されておらず、記載からの理解である(<https://hub.docker.com/_/postgres>)。
 - 2026-12-19 に、AIが、PostgreSQL の、設定のファイルの見本を取得して、次を確かめた(`curl https://raw.githubusercontent.com/postgres/postgres/REL_19_0/src/backend/utils/misc/postgresql.conf.sample`)。`fsync`、`synchronous_commit`、`full_page_writes` の既定は、`on` であり、`max_connections` の既定は、100 である。`fsync` の既定は、上の文書のページには、記載が見つからなかった。
 - 2026-12-19 に、AIが、リポジトリを読んで、次を確かめた。`compose.yaml` の、通常の起動の PostgreSQL(`db`)は、設定を渡しておらず、保管データを、ボリュームに置く。口(`sqldb`)が、接続の設定に入れるのは、パスワードと、ロックを待つ時間だけである。保管のアダプターの文に、`synchronous_commit` の指定は、ない。
+- 2026-12-20 に、AIが、動いている開発環境の `db`(版は、19.0)に問い合わせて、効いている値を確かめた(`docker compose exec db psql` で、`pg_settings` と `pg_class` を読む)。`fsync`、`synchronous_commit`、`full_page_writes` は、`on` であり、既定の値のままである(`source` が、`default`)。`max_connections` は、100 である(`source` は、`configuration file`)。アプリの5つの表は、いずれも、unlogged でない。
 - 確かめていないこと:
-  - 開発環境のコンテナで、実際に効いている値。本作業の時点で、開発者の端末の Docker が動いておらず、確かめられなかった。実装の工程で、コンテナの中の道具(`SHOW fsync` など)で確かめ、結果を、詳細設計の手順に書く。`on` でない場合は、開発者に相談する。
   - 完了を示した直後に、プロセスを、後始末をさせずに止めた場合に、メッセージが残ること。動作検証(仕様「動作検証」7)で確かめる。
   - 開発者の端末の記憶域(Docker のボリューム)が、書き出しの要求を守ること。機器の電源が断たれた場合は、ローカルの開発環境では、確かめない(仕様「サーバーの異常終了」)。
