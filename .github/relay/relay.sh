@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 開発の流れのセクションを、GitHub Actions のランナーの上でつなぐ手順(README「セクションをつなぐ仕組み(リレー)」)。
+# 開発の流れのセクションを、GitHub Actions のランナーの上でつなぐ手順(.github/relay/README.md)。
 # .github/workflows/relay.yml と relay-section.yml が呼ぶ。開発者の端末では、使わない。
 #
 #   relay.sh plan      入力を確かめ、行うセクションの一覧を求める
@@ -92,7 +92,7 @@ require_reviewers() {
   reviewers="$(gh api "repos/${GITHUB_REPOSITORY:?}/environments/$name" \
     --jq '[.protection_rules[]? | select(.type == "required_reviewers")] | length' 2>/dev/null || echo 0)"
   [[ "$reviewers" =~ ^[1-9] ]] \
-    || die "環境 $name に、承認する者(Required reviewers)の設定を、確かめられません。README.md「セクションをつなぐ仕組み(リレー)」の準備を行います"
+    || die "環境 $name に、承認する者(Required reviewers)の設定を、確かめられません。.github/relay/README.md「準備(GitHub の側の設定)」の通りに、設定します"
 }
 
 cmd_plan() {
@@ -116,7 +116,7 @@ cmd_plan() {
   [[ "$mode" == step || "$mode" == nonstop ]] || die "mode の値が、正しくありません: $mode"
   check_models
   [[ "${RELAY_HAS_TOKEN:-}" == true ]] \
-    || die "秘密 CLAUDE_CODE_OAUTH_TOKEN が、登録されていません。README.md「セクションをつなぐ仕組み(リレー)」の準備を行います"
+    || die "秘密 CLAUDE_CODE_OAUTH_TOKEN が、登録されていません。.github/relay/README.md「準備(GitHub の側の設定)」の通りに、設定します"
 
   # 止めるモードでは、2つめからのセクションの前で、環境 relay-step の承認を待つ。
   [[ "$mode" != step || "$count" -le 1 ]] || require_reviewers relay-step
