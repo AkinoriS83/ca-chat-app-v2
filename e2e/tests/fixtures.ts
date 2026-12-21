@@ -375,11 +375,13 @@ export function uiFor(t: Texts) {
 export type Ui = ReturnType<typeof uiFor>;
 
 // 端末に届いた、配信のデータを、すべて記録する。画面に示されたかどうかに、依らない。
+// 届いていることを示す合図は、記録しない。届いた件数を確かめるテストが、接続から10秒を超えると、合図で失敗するためである。
 export function recordStreamFrames(page: Page): string[] {
   const frames: string[] = [];
   page.on('websocket', (socket) => {
     socket.on('framereceived', (frame) => {
-      frames.push(typeof frame.payload === 'string' ? frame.payload : frame.payload.toString('utf8'));
+      const payload = typeof frame.payload === 'string' ? frame.payload : frame.payload.toString('utf8');
+      if (payload !== '{"type":"alive"}') frames.push(payload);
     });
   });
   return frames;

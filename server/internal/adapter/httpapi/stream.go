@@ -50,7 +50,7 @@ func newStreamSink() *streamSink {
 // Deliver は、メッセージを、待ち行列に入れる。待たない。
 //
 // 待ち行列が、いっぱいの場合は、その端末への配信を、やめる。入らなかったメッセージと、待ち行列に残ったメッセージは、
-// その端末に、届かない。端末は、会話を開き直すと、履歴として読める(WS-D6)。
+// その端末に、届かない。接続を閉じるため、端末は、切断として扱い、再接続して、取得で合わせる(RC-D1〜RC-D3)。
 // 1つの端末の待ちが、送信の応答と、ほかの端末への配信を、止めないようにするためである(ADR-0007「配信の失敗」)。
 func (s *streamSink) Deliver(out inport.MessageOutput) {
 	select {
@@ -80,6 +80,12 @@ func (s *streamSink) Notify(n inport.Notice) {
 
 // writeTimeout は、配信の、1件の書き込みを待つ時間。超えた場合は、失敗として扱う。
 const writeTimeout = 10 * time.Second
+
+// streamAliveInterval は、配信の接続へ、届いていることを示す合図を送る間隔(ADR-0021)。
+//
+// タブが、何も受け取らずに待つ時間(client/src/chat の、25秒)の、半分以下にする。合図が1つ失われても、
+// 次の合図が、タブの待ちのうちに届くためである。2つの値の関係は、機械的に検査されない(レビューで確かめる)。
+const streamAliveInterval = 10 * time.Second
 
 // handleStream は、配信の接続(WebSocket)を開き、接続が閉じるまで、メッセージを書き込む。
 func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
@@ -127,7 +133,10 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	// 5. 待ち行列から取り出して、接続へ書き込む。接続が閉じるか、書き込みに失敗するか、待ち行列があふれるか、
-	//    知らせを受けるまで、繰り返す。
+	//    知らせを受けるまで、繰り返す。同じ繰り返しの中で、間隔ごとに、合図を書き込む。
+	//    合図は、メッセージを書き込んでいる間も、同じ間隔で送る(届いている間は、タブが、切断としないためである)。
+	alive := time.NewTicker(h.aliveInterval)
+	defer alive.Stop()
 	for {
 		// 知らせを、待ち行列より先に確かめる。知らせを受けた後は、待ち行列に残るメッセージを、書かない(RL-18)。
 		select {
@@ -148,6 +157,10 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 			if err := writeFrame(ctx, conn, out); err != nil {
 				return
 			}
+		case <-alive.C:
+			if err := writeAlive(ctx, conn); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -155,6 +168,17 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 // writeFrame は、メッセージを、通信の形に直して、接続へ書き込む。
 func writeFrame(ctx context.Context, conn *websocket.Conn, out inport.MessageOutput) error {
 	data, err := json.Marshal(streamFrame{Type: "message", Message: toMessageJSON(out)})
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	return conn.Write(ctx, websocket.MessageText, data)
+}
+
+// writeAlive は、届いていることを示す合図を、接続へ書き込む。合図は、種類だけを持ち、内容を持たない(ADR-0021)。
+func writeAlive(ctx context.Context, conn *websocket.Conn) error {
+	data, err := json.Marshal(noticeFrame{Type: "alive"})
 	if err != nil {
 		return err
 	}

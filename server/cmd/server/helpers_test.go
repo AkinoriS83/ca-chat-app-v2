@@ -77,6 +77,9 @@ type app struct {
 	logs        *syncBuffer
 	clock       *testClock
 	guidanceDir string
+	db          string // 保管の場所
+	static      string
+	srv         *httptest.Server
 	cleanup     func(context.Context) error
 	nextIP      int
 }
@@ -92,31 +95,55 @@ func startApp(t *testing.T) *app {
 
 func startAppWithGuidance(t *testing.T, guidanceDir string) *app {
 	t.Helper()
+	return startAppAt(t, ":memory:", guidanceDir)
+}
+
+// startAppAt は、保管の場所 db で、組み立てる。起動し直しを確かめるテストは、一時的なファイルの場所を渡す。
+func startAppAt(t *testing.T, db, guidanceDir string) *app {
+	t.Helper()
 	static := t.TempDir()
 	if err := os.WriteFile(filepath.Join(static, "index.html"), []byte(indexHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	logs := &syncBuffer{}
-	clock := &testClock{at: t0}
-	handler, sweep, cleanup, err := build(context.Background(), options{
-		db: ":memory:", static: static, allowedHosts: []string{"localhost", "127.0.0.1"},
-		guidanceDir: guidanceDir, publicURL: publicURL, now: clock.now,
-	}, slog.New(slog.NewTextHandler(logs, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := httptest.NewServer(handler)
-	a := &app{
-		t: t, handler: handler, sweep: sweep, wsURL: "ws" + strings.TrimPrefix(srv.URL, "http"),
-		logs: logs, clock: clock, guidanceDir: guidanceDir, cleanup: cleanup,
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = cleanup(ctx)
-		srv.Close()
-	})
+	a := &app{t: t, logs: &syncBuffer{}, clock: &testClock{at: t0}, guidanceDir: guidanceDir, db: db, static: static}
+	a.start()
+	t.Cleanup(a.stop)
 	return a
+}
+
+// start は、組み立てて、配信の接続を受け付ける。
+func (a *app) start() {
+	a.t.Helper()
+	handler, sweep, cleanup, err := build(context.Background(), options{
+		db: a.db, static: a.static, allowedHosts: []string{"localhost", "127.0.0.1"},
+		guidanceDir: a.guidanceDir, publicURL: publicURL, now: a.clock.now,
+	}, slog.New(slog.NewTextHandler(a.logs, nil)))
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	a.handler, a.sweep, a.cleanup = handler, sweep, cleanup
+	a.srv = httptest.NewServer(handler)
+	a.wsURL = "ws" + strings.TrimPrefix(a.srv.URL, "http")
+}
+
+// stop は、配信の接続を閉じ、保管先を閉じる。
+func (a *app) stop() {
+	if a.srv == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = a.cleanup(ctx)
+	a.srv.Close()
+	a.srv = nil
+}
+
+// restart は、サーバーを起動し直す。保管の場所、時刻、案内の場所は、同じものを使う。
+// メモリの上にあるもの(配信の宛先、頻度の上限の数)は、失われる。ブラウザとタブは、そのまま使える。
+func (a *app) restart() {
+	a.t.Helper()
+	a.stop()
+	a.start()
 }
 
 // runSweep は、定期的な処理の口を、直接呼ぶ。
@@ -587,20 +614,24 @@ type frame struct {
 	Message message `json:"message"`
 }
 
-// nextFrame は、配信の接続に、次に届いたものを返す。
+// nextFrame は、配信の接続に、次に届いたものを返す。届いていることを示す合図(alive)は、読み飛ばす。
 func nextFrame(t *testing.T, conn *websocket.Conn) frame {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_, data, err := conn.Read(ctx)
-	if err != nil {
-		t.Fatalf("配信が、届かなかった: %v", err)
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("配信が、届かなかった: %v", err)
+		}
+		var f frame
+		if err := json.Unmarshal(data, &f); err != nil {
+			t.Fatalf("配信の形が違う: %s", data)
+		}
+		if f.Type != "alive" {
+			return f
+		}
 	}
-	var f frame
-	if err := json.Unmarshal(data, &f); err != nil {
-		t.Fatalf("配信の形が違う: %s", data)
-	}
-	return f
 }
 
 // next は、配信の接続に、次に届いたメッセージを返す。
@@ -621,6 +652,7 @@ func wantNoticeThenClosed(t *testing.T, conn *websocket.Conn) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// 知らせの後は、合図も、届かない。
 	if _, data, err := conn.Read(ctx); err == nil {
 		t.Fatalf("知らせの後に、データが届いた: %s", data)
 	}

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
 )
@@ -49,6 +50,9 @@ type Handler struct {
 	mu      sync.Mutex // closed と、streams への追加を守る
 	closed  bool
 	streams sync.WaitGroup
+
+	// aliveInterval は、配信の接続へ、合図を送る間隔。streamAliveInterval を写す。テストだけが、短い値に替える。
+	aliveInterval time.Duration
 }
 
 // New は、Handler を作る。
@@ -57,6 +61,8 @@ func New(cfg Config) *Handler {
 		cfg:          cfg,
 		allowedHosts: make(map[string]struct{}, len(cfg.AllowedHosts)),
 		closing:      make(chan struct{}),
+
+		aliveInterval: streamAliveInterval,
 	}
 	for _, host := range cfg.AllowedHosts {
 		if host = strings.ToLower(strings.TrimSpace(host)); host != "" {

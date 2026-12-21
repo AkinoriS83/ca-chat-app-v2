@@ -129,7 +129,7 @@ type streamFrame struct {
 	Message messageJSON `json:"message"`
 }
 
-// noticeFrame は、配信の知らせ。
+// noticeFrame は、配信の、種類だけを持つもの(知らせと、合図)。
 type noticeFrame struct {
 	Type string `json:"type"`
 }

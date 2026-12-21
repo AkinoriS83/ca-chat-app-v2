@@ -215,6 +215,106 @@ func TestPostgres_Settings(t *testing.T) {
 	}
 }
 
+// PostgreSQL: 接続の数が、上限に達している間の要求は、失敗せずに、接続が空くまで待つ(ADR-0022)。
+func TestPostgres_WaitsAtConnectionLimit(t *testing.T) {
+	d := openPostgres(t)
+	if got := d.db.Stats().MaxOpenConnections; got != postgresMaxOpenConns {
+		t.Fatalf("接続の数の上限が違う: %d", got)
+	}
+
+	// 上限の数のトランザクションを、開いたままにする。
+	release := make(chan struct{})
+	started := make(chan struct{}, postgresMaxOpenConns)
+	held := make(chan error, postgresMaxOpenConns)
+	for i := 0; i < postgresMaxOpenConns; i++ {
+		go func() {
+			held <- d.InTx(ctx, func(tx *Tx) error {
+				if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
+					return err
+				}
+				started <- struct{}{}
+				<-release
+				return nil
+			})
+		}()
+	}
+	for i := 0; i < postgresMaxOpenConns; i++ {
+		select {
+		case <-started:
+		case err := <-held:
+			close(release)
+			t.Fatalf("トランザクションを、開いたままにできなかった: %v", err)
+		case <-time.After(10 * time.Second):
+			close(release)
+			t.Fatal("トランザクションが、始まらない")
+		}
+	}
+
+	// 上限に達している間の要求は、待つ。
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.Exec(ctx, `INSERT INTO sqldb_test_items (name) VALUES ('待った要求')`)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		close(release)
+		t.Fatalf("上限に達している間の要求が、待たずに終わった: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if got := d.db.Stats(); got.OpenConnections != postgresMaxOpenConns || got.WaitCount == 0 {
+		t.Errorf("接続の状態が違う: 開いている %d、待った回数 %d", got.OpenConnections, got.WaitCount)
+	}
+
+	// 接続が空くと、待っていた要求は、成功する。
+	close(release)
+	for i := 0; i < postgresMaxOpenConns; i++ {
+		if err := <-held; err != nil {
+			t.Errorf("開いていたトランザクションが、失敗した: %v", err)
+		}
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("待っていた要求が、失敗した: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("接続が空いても、待っていた要求が、終わらない")
+	}
+	if got := names(t, d); len(got) != 1 || got[0] != "待った要求" {
+		t.Errorf("待っていた要求の結果が違う: %v", got)
+	}
+
+	// 要求の ctx が終わると、待つのを、やめる。
+	hold := make(chan struct{})
+	for i := 0; i < postgresMaxOpenConns; i++ {
+		go func() {
+			held <- d.InTx(ctx, func(tx *Tx) error {
+				if _, err := tx.Exec(ctx, `SELECT 1`); err != nil {
+					return err
+				}
+				started <- struct{}{}
+				<-hold
+				return nil
+			})
+		}()
+	}
+	for i := 0; i < postgresMaxOpenConns; i++ {
+		<-started
+	}
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if _, err := d.Exec(short, `SELECT 1`); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("ctx が終わった要求の結果が違う: %v", err)
+	}
+	close(hold)
+	for i := 0; i < postgresMaxOpenConns; i++ {
+		if err := <-held; err != nil {
+			t.Errorf("開いていたトランザクションが、失敗した: %v", err)
+		}
+	}
+}
+
 // SQLite: 接続の指定が、接続のたびに効いている(ファイル)。
 func TestSQLite_ConnectionSettings(t *testing.T) {
 	d, err := OpenSQLite(ctx, filepath.Join(t.TempDir(), "chat.db"))
