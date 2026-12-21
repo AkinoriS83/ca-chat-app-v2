@@ -44,6 +44,7 @@ export type Texts = {
   bodyEmpty: string;
   bodyTooLong: string;
   dismiss: string;
+  connectionLost: string; // 切断の表示
   dateTime: RegExp; // 送信の日時の形(ML-D4)
   subjectRegistration: string; // 案内の件名
 };
@@ -90,6 +91,7 @@ export const TEXTS: Record<Lang, Texts> = {
     bodyEmpty: '本文が、空です',
     bodyTooLong: '本文が、長さの上限(4,000文字)を超えています',
     dismiss: '消す',
+    connectionLost: 'サーバーとの接続が、切れています。再接続を試みています',
     dateTime: /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
     subjectRegistration: '登録の手続きのご案内',
   },
@@ -134,6 +136,7 @@ export const TEXTS: Record<Lang, Texts> = {
     bodyEmpty: 'The message is empty',
     bodyTooLong: 'The message exceeds the maximum length (4,000 characters)',
     dismiss: 'Remove',
+    connectionLost: 'The connection to the server was lost. Trying to reconnect',
     // AM、PM の前の空白は、種類を問わない。
     dateTime: /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [1-9]\d?, \d{4}, (1[0-2]|[1-9]):\d{2}\s(AM|PM)$/u,
     subjectRegistration: 'Instructions for your registration',

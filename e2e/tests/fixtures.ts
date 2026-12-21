@@ -54,6 +54,7 @@ export type App = {
   url: string; // サーバーの場所
   guidanceDir: string; // 案内が書き出される場所
   logs: () => string; // サーバーが、それまでに書いたログ
+  stop: () => Promise<void>; // サーバーのプロセスを、後始末をさせずに止める。止まるまで待つ
 };
 
 type Fixtures = {
@@ -96,15 +97,18 @@ export const test = base.extend<Fixtures>({
     });
     const isRunning = () => running;
     const logs = () => output;
+    const stop = async () => {
+      if (running) proc.kill('SIGKILL');
+      await exited;
+    };
 
     try {
       const url = `http://${await waitForAddress(isRunning, logs)}`;
       await waitUntilReady(url, isRunning, logs);
-      await use({ url, guidanceDir, logs });
+      await use({ url, guidanceDir, logs, stop });
     } finally {
       // テストごとの、使い捨てのサーバーであり、保管データも、メモリの中だけにある。後始末を待たずに、止める。
-      proc.kill('SIGKILL');
-      await exited;
+      await stop();
       await rm(guidanceDir, { recursive: true, force: true });
     }
   },
