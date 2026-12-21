@@ -2152,15 +2152,14 @@ describe('開いている会話に合わせる(RC-04〜RC-07、RC-09、RC-18)', 
 
   it('51件の場合は、最新の50件だけを示す。遡ると、すべてが1度ずつ示される(RC-05)', async () => {
     await openBobConnected(range(1, 2));
-    await syncWith(page(range(54, 103), '54'));
-    expect(positions()).toEqual(range(54, 103).map((m) => m.position));
+    // 位置 1〜2 を示している間に、3〜53 の51件が保管された。結果は、最新の50件(4〜53)であり、位置 3 が、間に残る。
+    await syncWith(page(range(4, 53), '4'));
+    expect(positions()).toEqual(range(4, 53).map((m) => m.position));
     expect(chat.getState()).toMatchObject({ history: 'loaded', older: 'available' });
     chat.loadOlder();
-    expect(transport.lastHistory().before).toBe('54');
-    await resolveHistory(transport.lastHistory(), { kind: 'ok', value: page(range(4, 53), '4') });
-    chat.loadOlder();
+    expect(transport.lastHistory().before).toBe('4');
     await resolveHistory(transport.lastHistory(), { kind: 'ok', value: page(range(1, 3)) });
-    expect(positions()).toEqual(range(1, 103).map((m) => m.position));
+    expect(positions()).toEqual(range(1, 53).map((m) => m.position));
     expect(chat.getState().older).toBe('none');
   });
 

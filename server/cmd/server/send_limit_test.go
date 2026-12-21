@@ -106,14 +106,25 @@ func TestSendLimit_OrderAndCounting(t *testing.T) {
 	}
 
 	// 送り直しは、上限に達していても、完了を返す。
-	for range 3 {
-		if got := alice.send(bob.me.ID, sendIDOf(1), "保管した送信"); got != first {
-			t.Errorf("送り直しに、保管したメッセージが返っていない: %+v", got)
+	resend := func() {
+		t.Helper()
+		for range 3 {
+			if got := alice.send(bob.me.ID, sendIDOf(1), "保管した送信"); got != first {
+				t.Errorf("送り直しに、保管したメッセージが返っていない: %+v", got)
+			}
 		}
 	}
-	// 送り直しを数えていなければ、1分後に、60回まで受け付ける。
+	resend()
+
+	// 送り直しは、数えない。1分後の、新しい期間に、送り直しを挟んでも、新しい送信は、60回目まで受け付け、61回目を拒否する。
+	// 送り直しを数えていれば、58回目から、拒否される。
 	a.clock.advance(time.Minute)
-	alice.sendMany(bob.me.ID, 2, 60)
+	alice.sendMany(bob.me.ID, 2, 57)
+	resend()
+	alice.sendMany(bob.me.ID, 3, 3)
+	if resp := alice.sendRaw(bob.me.ID, sendBody(t, sendIDOf(102), "a")); resp.status != 429 {
+		t.Errorf("新しい期間の61回目が、拒否されていない: %d %s", resp.status, resp.body)
+	}
 }
 
 // RC-12: 上限を超えた送信を、時間を置いて、同じ識別子と、同じ本文で送り直すと、保管されるメッセージは、1つである。
