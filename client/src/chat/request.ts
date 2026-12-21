@@ -8,7 +8,7 @@ export const WAIT_MS = 10_000;
 // ログイン状態がない、または、無効な操作の拒否の符号。
 const SESSION_INVALID = 'session_invalid';
 
-// 加える取得(一覧の、先頭からの取得と、続きの取得、遡る取得)を、行う。
+// 取得を、待つ時間のうちに行う。
 // 10秒のうちに、結果が届かない場合は、取得できなかったものとし、要求を取り消す。待ちが尽きた後の結果は、捨てる。
 export function fetchWithin<T>(
   call: (signal: AbortSignal) => Promise<Result<T>>,
