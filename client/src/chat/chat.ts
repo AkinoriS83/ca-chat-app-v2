@@ -111,6 +111,16 @@ export class Chat {
   private syncingList = false;
   // 合わせるための、一覧の取得を求めてから、置き換えるまでの間に届いたメッセージ。相手ごとに、位置の最も大きいもの。
   private arrivedDuringSync = new Map<string, Message>();
+  // 合わせるための、会話を開く取得を、待っている。
+  private syncingConversation = false;
+  // 会話を開く取得と、合わせるための取得を求めるたびに、進める。それより前に求めた、これらの取得の結果を、捨てるためである。
+  private headGen = 0;
+  // 置き換えるたびに、進める。それより前に求めた、遡る取得の結果を、捨てるためである。
+  private olderGen = 0;
+  // 開いている会話で、取得した範囲(会話を開く取得と、遡る取得の結果)の、最も古い位置。
+  // 会話を開く取得が、まだ成功していない場合は、null である。結果が、メッセージがないことを示した場合は、1 とする。
+  // 取得した範囲より古いメッセージを加えないための判定に使う。位置で判定すれば、遡る起点の中身を、端末が解釈せずに済む。
+  private oldestFetched: number | null = null;
   // 接続が成り立たなかった試みの後の、ログイン状態を知るための取得を、待っている。重ねては、求めない。
   private probing = false;
   // 送信の識別子ごとの、送信を求めた回数。送り直す前の要求の、失敗の結果を、捨てるためである。
@@ -329,12 +339,15 @@ export class Chat {
     const { partner, older } = this.state;
     if (!partner || (older !== 'available' && older !== 'failed')) return;
     const epoch = this.epoch;
+    const olderGen = this.olderGen;
     this.update({ older: 'loading' });
     this.fetchWithin(
       (signal) => this.deps.transport.readHistory(partner.id, this.olderBefore, signal),
       (result) => {
         // 会話を開き直した後(同じ会話を含む)と、ログイン状態を失った後に届いた結果は、捨てる(CL-15)。
-        if (this.epoch !== epoch) return;
+        // 復帰で置き換えた後に届いた結果も、捨てる。取り除いた範囲より古いメッセージが戻り、起点が、古いものに替わって、
+        // 間のメッセージが示されなくなるためである(RC-05)。
+        if (this.epoch !== epoch || this.olderGen !== olderGen) return;
         if (isSessionInvalid(result)) {
           this.sessionLost();
           return;
@@ -344,6 +357,8 @@ export class Chat {
           return;
         }
         this.olderBefore = result.value.next;
+        const oldest = oldestPosition(result.value.items);
+        if (oldest !== null && this.oldestFetched !== null && oldest < this.oldestFetched) this.oldestFetched = oldest;
         for (const message of result.value.items) this.merge(message);
         this.update({ older: result.value.next === null ? 'none' : 'available' });
       },
@@ -425,6 +440,7 @@ export class Chat {
         this.connected = true;
         this.restartAliveWait();
         this.syncList(token);
+        this.syncConversation(token);
       },
       onAlive: () => {
         if (current() && this.connected) this.restartAliveWait();
@@ -475,6 +491,7 @@ export class Chat {
     const wasConnected = this.connected;
     this.stopStream();
     this.abandonListSync();
+    this.abandonConversationSync();
     if (this.state.connection !== 'lost') this.update({ connection: 'lost' });
     const delay = RETRY_DELAYS_MS[Math.min(this.failures, RETRY_DELAYS_MS.length - 1)];
     this.failures++;
@@ -482,8 +499,10 @@ export class Chat {
     if (!wasConnected) this.probeSession();
   }
 
-  // 合わせ終えた。続けて失敗した数を、0 に戻し、切断を示していれば、復帰を示す。
-  private recovered(): void {
+  // 合わせるための取得が、すべて成功していれば、合わせ終えた。続けて失敗した数を、0 に戻し、切断を示していれば、
+  // 復帰を示す。それより前には、表示を変えない(RC-18)。
+  private syncFinished(): void {
+    if (this.syncingList || this.syncingConversation) return;
     this.failures = 0;
     if (this.state.connection === 'lost') this.update({ connection: 'restored' });
   }
@@ -532,7 +551,7 @@ export class Chat {
           return;
         }
         this.replaceList(result.value);
-        this.recovered();
+        this.syncFinished();
       },
     );
   }
@@ -583,7 +602,7 @@ export class Chat {
     this.update(patch);
   }
 
-  // 一覧についての、状態に含めない値を、消す。前の取得の結果を、捨てるようにする。
+  // 一覧と、合わせる手順についての、状態に含めない値を、消す。前の取得の結果を、捨てるようにする。
   private resetList(): void {
     this.session++;
     this.listGen++;
@@ -593,6 +612,7 @@ export class Chat {
     this.arrived.clear();
     this.syncingList = false;
     this.arrivedDuringSync = new Map();
+    this.syncingConversation = false;
     this.probing = false;
   }
 
@@ -737,39 +757,99 @@ export class Chat {
   }
 
   // 会話を開く。履歴を取得する。
+  //
+  // 合わせるための、会話を開く取得を待っていた場合は、その結果を捨て、求め直さない。開き直した取得は、接続が
+  // 成り立った後に求めたものであり、配信との間に、欠けを生じない。試みは、一覧の取得だけで、合わせ終える。
+  // 開き直した取得の成否を、試みの成否に含めると、利用者の操作の失敗で、接続を閉じることになる。
   private openConversation(partner: Profile): void {
     this.epoch++;
-    const epoch = this.epoch;
     this.attempts.clear();
     this.olderBefore = null;
+    this.oldestFetched = null;
+    const epoch = this.epoch;
     this.update({ partner, history: 'loading', older: 'unknown', messages: [], outgoing: [], inputError: null });
-
-    const controller = new AbortController();
-    // 10秒のうちに、結果が届かない場合は、取得できなかったことを示し、要求を取り消す(WS-38)。
-    const timer = setTimeout(() => {
-      if (this.epoch !== epoch || this.state.history !== 'loading') return;
-      this.update({ history: 'failed' });
-      controller.abort();
-    }, WAIT_MS);
-
-    void this.deps.transport.readHistory(partner.id, null, controller.signal).then((result) => {
-      clearTimeout(timer);
-      // 替える前の要求の結果は、捨てる。
-      if (this.epoch !== epoch) return;
+    const gen = this.fetchHeadOfConversation(partner, (result) => {
+      // 替える前の要求の結果と、合わせるための取得を求めた後に届いた結果は、捨てる。
+      if (this.epoch !== epoch || this.headGen !== gen) return;
       if (isSessionInvalid(result)) {
         this.sessionLost();
         return;
       }
-      // 待ちが尽きた後の結果は、捨てる。
-      if (this.state.history !== 'loading') return;
+      // 10秒のうちに、結果が届かない場合も、取得できなかったことを示す(WS-38)。
       if (result.kind !== 'ok') {
         this.update({ history: 'failed' });
         return;
       }
-      for (const message of result.value.items) this.merge(message);
-      this.olderBefore = result.value.next;
-      this.update({ history: 'loaded', older: result.value.next === null ? 'none' : 'available' });
+      this.applyHead(result.value);
     });
+    if (this.syncingConversation) {
+      this.syncingConversation = false;
+      this.syncFinished();
+    }
+  }
+
+  // 合わせるための、会話を開く取得を求める(RC-D3)。開いている会話がある場合にだけ、求める。
+  //
+  // 求めた時点で、待っている、会話を開く取得の結果を捨てる。接続が成り立つ前に求めた結果を、後から当てると、
+  // 古い内容が、新しい内容に重なりうるためである。取得できなかったことを示している会話は、待っている表示に替える。
+  private syncConversation(token: object): void {
+    const partner = this.state.partner;
+    if (!partner) return;
+    this.syncingConversation = true;
+    if (this.state.history === 'failed') this.update({ history: 'loading' });
+    const gen = this.fetchHeadOfConversation(partner, (result) => {
+      if (this.streamToken !== token || this.headGen !== gen || !this.syncingConversation) return;
+      if (isSessionInvalid(result)) {
+        this.sessionLost();
+        return;
+      }
+      if (result.kind !== 'ok') {
+        this.attemptFailed();
+        return;
+      }
+      this.syncingConversation = false;
+      this.applyHead(result.value);
+      this.syncFinished();
+    });
+  }
+
+  // 合わせるための、会話を開く取得を、やめる(試みが失敗した)。結果は、目印で捨てる。
+  // 求めた時点で結果を捨てた、会話を開く取得を待っていた会話は、取得できなかったことを示す。
+  private abandonConversationSync(): void {
+    if (!this.syncingConversation) return;
+    this.syncingConversation = false;
+    this.headGen++;
+    if (this.state.history === 'loading') this.update({ history: 'failed' });
+  }
+
+  // 会話を開く取得(起点なし)を求める。戻り値は、求めた時点の目印であり、結果を当てる前に、今のものと比べる。
+  private fetchHeadOfConversation(partner: Profile, done: (result: Result<Page<Message>>) => void): number {
+    this.headGen++;
+    const gen = this.headGen;
+    this.fetchWithin((signal) => this.deps.transport.readHistory(partner.id, null, signal), done);
+    return gen;
+  }
+
+  // 会話を開く取得の結果を、開いている会話に当てる。会話を開いたときと、合わせるときに、共通の手順である。
+  //
+  // 会話を開く取得が、まだ成功していない場合と、結果の最も古い位置が、基準の次の位置より後ろにある場合
+  // (前に示していたものとの間に、取得していないメッセージがある)は、置き換える。結果より古い位置のメッセージを取り除き、
+  // 遡るための起点と、遡れるかどうかを、結果のものにする。そのほかの場合は、加える。起点と、遡る操作の状態は、変えない。
+  private applyHead(result: Page<Message>): void {
+    const oldest = oldestPosition(result.items);
+    const replace =
+      this.state.history !== 'loaded' ||
+      (oldest !== null && oldest > contiguousEnd(this.state.messages, this.oldestFetched ?? 1) + 1);
+    if (!replace) {
+      for (const message of result.items) this.merge(message);
+      return;
+    }
+    this.olderGen++;
+    this.olderBefore = result.next;
+    this.oldestFetched = oldest ?? 1;
+    if (oldest !== null) this.update({ messages: this.state.messages.filter((m) => m.position >= oldest) });
+    for (const message of result.items) this.merge(message);
+    this.update({ history: 'loaded', older: result.next === null ? 'none' : 'available' });
   }
 
   // 入力欄の内容が変わったときに、送る前に示した理由を消す。
@@ -878,7 +958,10 @@ export class Chat {
 
     let messages = this.state.messages;
     // 同じ位置のメッセージが、既にある場合は、加えない。ない場合は、位置の昇順の位置に加える。届いた順には、依らない(WS-12)。
-    if (!messages.some((m) => m.position === message.position)) {
+    // 取得した範囲より古い位置のメッセージ(復帰で置き換えた後に、完了した送信など)は、加えない。加えると、間が欠けて見える。
+    // 遡ると、会話の順序の位置に示される。完了を待っている表示は、取り除く。
+    const beforeFetched = this.oldestFetched !== null && message.position < this.oldestFetched;
+    if (!beforeFetched && !messages.some((m) => m.position === message.position)) {
       const index = messages.findIndex((m) => m.position > message.position);
       messages =
         index === -1
@@ -946,4 +1029,25 @@ function toRejectReason(code: string): RejectReason {
 // Unicode の符号位置の数を数える。
 export function countCodePoints(text: string): number {
   return Array.from(text).length;
+}
+
+// メッセージの、最も古い位置。ない場合は、null である。
+function oldestPosition(messages: Message[]): number | null {
+  return messages.length === 0 ? null : Math.min(...messages.map((m) => m.position));
+}
+
+// 基準(RC-D3)。from から、示しているメッセージの位置が、欠けなく続いている範囲の、末尾の位置を返す。
+// from のメッセージを示していなければ、from の前の位置を返す。messages は、位置の昇順である。
+//
+// 数え始めるのは、取得した範囲の、最も古い位置である。配信で届いたメッセージと、切断を示している間に完了した送信は、
+// 離れた位置に加わりうるため、数え始める位置にしない。示している最新の位置を基準にすると、間のメッセージを、
+// 取得済みと取り違える。
+function contiguousEnd(messages: Message[], from: number): number {
+  let end = from - 1;
+  for (const m of messages) {
+    if (m.position < from) continue;
+    if (m.position !== end + 1) break;
+    end = m.position;
+  }
+  return end;
 }
