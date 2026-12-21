@@ -16,15 +16,15 @@ tools="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 config="$tools/config.json"
 
 # 起こすときに、始めるセクションとして選べるもの。順は、.claude/skills/slice/SKILL.md の通りである。
-# 仕様作成と、ADR作成(と、そのレビュー)は、開発者が、手元で行う。完了の処理(finish)は、動作検証の後に、開発者が呼ぶ。
+# 完了の処理(finish)は、動作検証の後に、開発者が呼ぶ。
 # 指摘の反映(revise)は、レビューに続けて行う(レビューの報告が要るため、始めるセクションには、選べない)。
-order=(design review-design implement review-implement pr)
+order=(spec review-spec adr review-adr design review-design implement review-implement pr)
 
 # レビューと、指摘の反映を行う工程。
-stages='design|implement'
+stages='spec|adr|design|implement'
 
 # モデルの設定を引く名前(スキルのセクションの名前)。
-model_keys='default|design|implement|review|revise|pr'
+model_keys='default|spec|adr|design|implement|review|revise|pr'
 
 # 報告の、進めるかどうかの行(system-prompt.md が求める)。
 relay_line='^[[:space:]`*]*RELAY:[[:space:]]*(continue|next|stop)[[:space:]`*]*$'
@@ -49,6 +49,12 @@ output() {
 
 valid_branch() {
   [[ "$1" =~ ^feature/[a-z0-9][a-z0-9-]*$ ]]
+}
+
+# 仕様作成の対象(対象のユースケースと、スライスの名前)。`/slice spec` の引数として、そのまま渡す。
+# 英数字と、空白、`_`、`-` に限る。
+valid_target() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9\ _-]*$ ]]
 }
 
 # モデルの上書き(「<名前>=<モデル>:<effort>」を、空白で区切ったもの)の形を確かめる。
@@ -90,7 +96,7 @@ require_reviewers() {
 }
 
 cmd_plan() {
-  local from="${RELAY_FROM:?}" branch="${RELAY_BRANCH:-}" mode="${RELAY_MODE:?}"
+  local from="${RELAY_FROM:?}" target="${RELAY_TARGET:-}" branch="${RELAY_BRANCH:-}" mode="${RELAY_MODE:?}"
   local run="," found=false section count=0 stage
 
   for section in "${order[@]}"; do
@@ -99,7 +105,14 @@ cmd_plan() {
   done
   $found || die "from の値が、正しくありません: $from"
 
-  valid_branch "$branch" || die "branch に、スライスのブランチを指定します(例: feature/profile)"
+  if [[ "$from" == spec ]]; then
+    valid_target "$target" \
+      || die "from が spec の場合は、target に、対象のユースケースと、スライスの名前を、英数字で指定します(例: UC-05 profile)"
+    [[ -z "$branch" ]] || die "from が spec の場合は、branch を指定しません(ブランチは、仕様作成のセクションが作る)"
+  else
+    valid_branch "$branch" || die "from が spec でない場合は、branch に、スライスのブランチを指定します(例: feature/profile)"
+    [[ -z "$target" ]] || die "target を指定するのは、from が spec の場合だけです"
+  fi
   [[ "$mode" == step || "$mode" == nonstop ]] || die "mode の値が、正しくありません: $mode"
   check_models
   [[ "${RELAY_HAS_TOKEN:-}" == true ]] \
@@ -114,7 +127,11 @@ cmd_plan() {
 
   output run "$run"
   note "## リレー"
-  note "- ブランチ: \`$branch\`"
+  if [[ "$from" == spec ]]; then
+    note "- 仕様作成の対象: \`$target\`"
+  else
+    note "- ブランチ: \`$branch\`"
+  fi
   note "- 行うセクション: \`${run//,/ }\`(レビューの後に、指摘の反映を行う)"
   note "- モード: \`$mode\`"
   note "- モデルの上書き: \`${RELAY_MODELS:-(なし)}\`"
@@ -387,8 +404,13 @@ cmd_run() {
   before="$(git -C "$repo" rev-parse HEAD)"
 
   case "$section" in
-    design)
-      run_claude design design "/slice design"
+    spec)
+      valid_target "${RELAY_ARGS:-}" || die "仕様作成の対象が、正しくありません"
+      [[ "$(git -C "$repo" branch --show-current)" == main ]] || die "仕様作成は、main から始めます"
+      run_claude spec spec "/slice spec $RELAY_ARGS"
+      ;;
+    adr | design)
+      run_claude "$section" "$section" "/slice $section"
       ;;
     implement)
       run_implement
@@ -425,7 +447,7 @@ cmd_run() {
   local problem=""
   if ! valid_branch "$branch"; then
     problem="ブランチが、\`feature/<名前>\` の形では、ありません(\`${branch:-(なし)}\`)。"
-  elif [[ "$branch" != "$expected" ]]; then
+  elif [[ "$section" != spec && "$branch" != "$expected" ]]; then
     problem="ブランチが、指定されたもの(\`$expected\`)から、変わっています(\`$branch\`)。"
   elif ! git -C "$repo" merge-base --is-ancestor "$before" "$after"; then
     problem="セクションの前のコミットが、履歴から、除かれています。"
@@ -447,7 +469,8 @@ cmd_run() {
       status=stop
       note "- **追跡しているファイルに、コミットしていない変更が、残っています。**"
     fi
-    if [[ "$status" == continue && "$section" =~ ^(design|implement)$ ]] && ! $committed; then
+    # ADR作成は、起こすADRがない場合に、コミットしない(続く、ADRのレビューと、指摘の反映は、行わない)。
+    if [[ "$status" == continue && "$section" =~ ^(spec|design|implement)$ ]] && ! $committed; then
       status=stop
       note "- **成果物のコミットが、ありません。**"
     fi

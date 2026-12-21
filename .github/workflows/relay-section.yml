@@ -13,17 +13,21 @@ on:
   workflow_call:
     inputs:
       section:
-        description: "design、implement、review、revise、pr の、いずれか"
+        description: "spec、adr、design、implement、review、revise、pr の、いずれか"
         type: string
         required: true
       stage:
-        description: "section が review、revise の場合の、対象の工程(design、implement)"
+        description: "section が review、revise の場合の、対象の工程(spec、adr、design、implement)"
         type: string
         default: ""
       branch:
-        description: "スライスのブランチ"
+        description: "スライスのブランチ(section が spec の場合は、指定しない。セクションが、main から作る)"
         type: string
-        required: true
+        default: ""
+      args:
+        description: "section が spec の場合の、対象のユースケースと、スライスの名前"
+        type: string
+        default: ""
       review_report:
         description: "section が revise の場合の、レビューの報告"
         type: string
@@ -48,6 +52,9 @@ on:
       CLAUDE_CODE_OAUTH_TOKEN:
         required: true
     outputs:
+      branch:
+        description: "スライスのブランチ(セクションの後の、現在のブランチ)"
+        value: ${{ jobs.section.outputs.branch }}
       committed:
         description: "セクションが、コミットを作ったか(true、false)"
         value: ${{ jobs.section.outputs.committed }}
@@ -98,6 +105,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ inputs.timeout }}
     outputs:
+      branch: ${{ steps.run.outputs.branch }}
       committed: ${{ steps.run.outputs.committed }}
       report: ${{ steps.run.outputs.report }}
     env:
@@ -109,10 +117,10 @@ jobs:
           path: relay-tools
           sparse-checkout: .github/relay
           persist-credentials: false
-      - name: スライスのブランチを取得する
+      - name: スライスのブランチを取得する(仕様作成では、main)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ inputs.branch || 'main' }}
           path: repo
           # セクションは、対象を、履歴から求める。秘密を含めないことの確認(make secrets)は、履歴の全体を検査する。
           fetch-depth: 0
@@ -144,6 +152,7 @@ jobs:
           RELAY_SECTION: ${{ inputs.section }}
           RELAY_STAGE: ${{ inputs.stage }}
           RELAY_BRANCH: ${{ inputs.branch }}
+          RELAY_ARGS: ${{ inputs.args }}
           RELAY_REVIEW_REPORT: ${{ inputs.review_report }}
           RELAY_REVISE: ${{ needs.gate.outputs.revise }}
           RELAY_APPROVER: ${{ needs.gate.outputs.approver }}
@@ -173,7 +182,8 @@ jobs:
         if: ${{ always() && (steps.run.outputs.push == 'true' || (inputs.section == 'implement' && steps.run.conclusion != 'skipped' && steps.run.outputs.push == '')) }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RELAY_PUSH_BRANCH: ${{ inputs.branch }}
+          # 仕様作成では、セクションが作ったブランチ(relay.sh run が、名前の形を確かめたもの)。
+          RELAY_PUSH_BRANCH: ${{ inputs.branch || steps.run.outputs.branch }}
         run: relay-tools/.github/relay/relay.sh push
 
       - name: 進めない場合は、ここで止める
