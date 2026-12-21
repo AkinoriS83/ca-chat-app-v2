@@ -4,7 +4,6 @@
 import type { Attempt, Sync } from './attempt';
 import type {
   ChatState,
-  Conversation,
   FormError,
   Language,
   Message,
@@ -16,6 +15,7 @@ import type {
   Transport,
 } from './types';
 import { Connection } from './connection';
+import { ConversationList } from './list';
 import { fetchWithin, isSessionInvalid, WAIT_MS } from './request';
 import { noConversation, noList, Store } from './store';
 
@@ -46,6 +46,7 @@ export type ChatDeps = {
 export class Chat {
   private readonly store = new Store();
   private readonly connection: Connection;
+  private readonly list: ConversationList;
 
   // 起動のときに受け取った、場所の断片。起動を、やり直すときに使う。
   private fragment = '';
@@ -55,10 +56,6 @@ export class Chat {
   private op = 0;
   // 相手を替えるたびと、ログイン状態を失うたびに、進める。替える前の要求の結果を、捨てるためである。
   private epoch = 0;
-  // 引き受けている、合わせるための、一覧の取得。引き受けていなければ、null である。
-  private listSync: Sync | null = null;
-  // 合わせるための、一覧の取得を求めてから、置き換えるまでの間に届いたメッセージ。相手ごとに、位置の最も大きいもの。
-  private arrivedDuringSync = new Map<string, Message>();
   // 引き受けている、合わせるための、会話を開く取得。引き受けていなければ、null である。
   private conversationSync: Sync | null = null;
   // 会話を開く取得と、合わせるための取得を求めるたびに、進める。それより前に求めた、会話を開く取得の結果を、捨てるためである。
@@ -71,37 +68,26 @@ export class Chat {
   private oldestFetched: number | null = null;
   // 送信の識別子ごとの、送信を求めた回数。送り直す前の要求の、失敗の結果を、捨てるためである。
   private readonly attempts = new Map<string, number>();
-  // ログイン状態が替わるたびと、合わせるための一覧の取得を求めた時点と、その結果で置き換えた時点で、進める。
-  // それより前に求めた、一覧の取得(最初の取得、取得し直し、続き)の結果を、捨てるためである。会話を替えても、進めない。
-  private listGen = 0;
-  // 一覧の続きの取得を求めた時点の listGen。
-  private moreGen = -1;
-  // 一覧の続きを求める起点と、より古いメッセージを求める起点。状態には、含めない(画面に示さないため)。
-  private moreAfter: string | null = null;
+  // より古いメッセージを求める起点。状態には、含めない(画面に示さないため)。
   private olderBefore: string | null = null;
-  // 先頭からの取得(最初の取得と、取得し直し)を、待っている。重ねては、取得しない。
-  private headFetching = false;
-  // 先頭からの取得の間に、一覧にない相手から届いた、相手のID。
-  private arrivedDuringHead = new Set<string>();
-  // 一覧にない相手から届いた、最も大きい位置のメッセージ。その相手が、どの取得の結果で一覧に加わっても、当てる。
-  private readonly arrived = new Map<string, Message>();
 
   constructor(private readonly deps: ChatDeps) {
+    this.list = new ConversationList(this.store, deps.transport, { sessionLost: () => this.sessionLost() });
     this.connection = new Connection(this.store, deps.transport, {
       // 接続が成り立った。一覧、会話の順に、試みを渡す。
       established: (attempt) => {
-        this.syncList(attempt);
+        this.list.sync(attempt);
         this.syncConversation(attempt);
       },
       // 試みが失敗した。一覧、会話の順に、合わせるための取得を、やめさせる。
       failed: () => {
-        this.abandonListSync();
+        this.list.abandonSync();
         this.abandonConversationSync();
       },
       // メッセージが届いた。開いている会話に当て、続けて、一覧に当てる。
       arrived: (message) => {
         this.merge(message);
-        this.mergeIntoList(message);
+        this.list.merge(message);
       },
       sessionLost: () => this.sessionLost(),
     });
@@ -245,6 +231,14 @@ export class Chat {
     );
   }
 
+  retryConversations(): void {
+    this.list.retry();
+  }
+
+  loadMoreConversations(): void {
+    this.list.loadMore();
+  }
+
   // 一覧から、会話を開く。一覧が持つプロフィールを相手として、相手の特定の成功と、同じ手順で開く(相手の特定を、呼ばない)。
   //
   // 相手の特定の完了を待つ間も、開ける。待ちを終え、後から届いた特定の結果は、捨てる。特定の失敗の表示は、消す。
@@ -257,41 +251,6 @@ export class Chat {
     this.op++;
     this.store.update({ pending: false, formError: null, invalidFields: [] });
     this.openConversation(conversation.partner);
-  }
-
-  // 一覧の最初の取得を、やり直す。取得できなかった場合にだけ、行う。
-  retryConversations(): void {
-    if (this.store.state.screen !== 'chat' || this.store.state.conversationList !== 'failed') return;
-    this.fetchHead(true);
-  }
-
-  // 一覧の続きを、取得する。続きが求められる場合と、取得できなかった場合にだけ、行う。重ねては、取得しない。
-  loadMoreConversations(): void {
-    const { screen, moreConversations } = this.store.state;
-    if (screen !== 'chat' || (moreConversations !== 'available' && moreConversations !== 'failed')) return;
-    const gen = this.listGen;
-    this.moreGen = gen;
-    this.store.update({ moreConversations: 'loading' });
-    fetchWithin(
-      (signal) => this.deps.transport.listConversations(this.moreAfter, signal),
-      (result) => {
-        // ログイン状態が替わった後と、合わせるための取得を求めた後に届いた結果は、捨てる。会話を替えても、捨てない。
-        // 置き換える前の起点の続きを当てると、起点が、古いものに替わるためである(RC-07)。
-        if (this.listGen !== gen) return;
-        if (isSessionInvalid(result)) {
-          this.sessionLost();
-          return;
-        }
-        if (result.kind !== 'ok') {
-          this.store.update({ moreConversations: 'failed' });
-          return;
-        }
-        this.moreAfter = result.value.next;
-        this.mergeConversations(result.value.items, {
-          moreConversations: result.value.next === null ? 'none' : 'available',
-        });
-      },
-    );
   }
 
   // より古いメッセージへ遡る。遡れる場合と、取得できなかった場合にだけ、行う。重ねては、取得しない。
@@ -364,7 +323,7 @@ export class Chat {
   private enterChat(me: Profile): void {
     this.connection.reset();
     this.resetConversation();
-    this.resetList();
+    this.list.reset();
     this.store.update({
       screen: 'chat',
       me,
@@ -377,191 +336,7 @@ export class Chat {
       connection: 'none',
     });
     this.connection.startAttempt();
-    this.fetchHead(true);
-  }
-
-  // 合わせるための、一覧の取得を求める(RC-D3)。結果で、一覧、続きの有無、起点を、置き換える。
-  //
-  // 求めた時点で、待っている、ほかの一覧の取得(最初の取得、取得し直し、続き)の結果を捨てる。
-  // 取得できなかったことを示している一覧は、待っている表示に替える。
-  private syncList(attempt: Attempt): void {
-    const sync = attempt.join();
-    this.listSync = sync;
-    this.listGen++;
-    // 先頭からの取得を待っている間と同じく、一覧にない相手から届いても、取得し直さない。置き換えた後に、当て直す。
-    this.headFetching = true;
-    this.arrivedDuringHead = new Set();
-    this.arrivedDuringSync = new Map();
-    if (this.store.state.conversationList === 'failed') this.store.update({ conversationList: 'loading' });
-    fetchWithin(
-      (signal) => this.deps.transport.listConversations(null, signal),
-      (result) => {
-        // 手放した取得(試みが失敗した、ログイン状態が替わった)の結果は、捨てる。
-        if (this.listSync !== sync) return;
-        if (isSessionInvalid(result)) {
-          this.sessionLost();
-          return;
-        }
-        if (result.kind !== 'ok') {
-          // 片付けは、試みが失敗したことの知らせを受けて、行う(abandonListSync)。
-          sync.fail();
-          return;
-        }
-        this.replaceList(result.value);
-        sync.done();
-      },
-    );
-  }
-
-  // 合わせるための、一覧の取得の結果で、置き換える。
-  //
-  // 置き換えた時点でも、待っている、ほかの一覧の取得の結果を捨てる。前の起点の続きが混ざると、起点が、古いものに替わる。
-  // 求めてから置き換えるまでの間に届いたメッセージは、届いたときと同じ手順で、当て直す。結果にない会話は、一覧から外れ、
-  // そこに届いたメッセージは、一覧にない相手から届いた場合の、取得し直しになり、欠けない。
-  private replaceList(result: Page<Conversation>): void {
-    this.listGen++;
-    this.listSync = null;
-    this.headFetching = false;
-    this.arrivedDuringHead = new Set();
-    this.moreAfter = result.next;
-    this.mergeConversations(
-      result.items,
-      { conversationList: 'loaded', moreConversations: result.next === null ? 'none' : 'available' },
-      [],
-    );
-    const replay = [...this.arrivedDuringSync.values()];
-    this.arrivedDuringSync = new Map();
-    let missing = false;
-    for (const message of replay) {
-      if (this.inList(message.partnerId)) {
-        this.mergeIntoList(message);
-        continue;
-      }
-      const known = this.arrived.get(message.partnerId);
-      if (!known || message.position > known.position) this.arrived.set(message.partnerId, message);
-      missing = true;
-    }
-    if (missing) this.fetchHead(false);
-  }
-
-  // 合わせるための、一覧の取得を、やめる(試みが失敗した)。手放して、結果を捨てる。
-  // 求めた時点で結果を捨てた、一覧の最初の取得と、続きの取得は、取得できなかったことを示す。
-  private abandonListSync(): void {
-    if (!this.listSync) return;
-    this.listSync = null;
-    this.headFetching = false;
-    this.arrivedDuringSync = new Map();
-    const patch: Partial<ChatState> = {};
-    if (this.store.state.conversationList === 'loading') patch.conversationList = 'failed';
-    if (this.store.state.moreConversations === 'loading' && this.moreGen !== this.listGen) {
-      patch.moreConversations = 'failed';
-    }
-    this.store.update(patch);
-  }
-
-  // 一覧についての、状態に含めない値を、消す。前の取得の結果を、捨てるようにする。
-  private resetList(): void {
-    this.listGen++;
-    this.moreAfter = null;
-    this.headFetching = false;
-    this.arrivedDuringHead = new Set();
-    this.arrived.clear();
-    this.listSync = null;
-    this.arrivedDuringSync = new Map();
-  }
-
-  // 会話の一覧を、先頭から取得する。initial は、最初の取得(やり直しを含む)であり、そのほかは、取得し直しである(ADR-0020)。
-  //
-  // 取得し直しでは、続きの有無と、起点を、変えず、失敗を示さない。
-  // 取得の間に、一覧にない相手から届き、その相手が、結果にもない場合に限り、終わった後に、もう一度取得し直す。
-  // 取得を始める前に届いた相手が、結果にない場合は、取得し直さない(サーバーの時計が戻った場合に、繰り返さないため)。
-  private fetchHead(initial: boolean): void {
-    const gen = this.listGen;
-    this.headFetching = true;
-    this.arrivedDuringHead = new Set();
-    if (initial) this.store.update({ conversationList: 'loading', moreConversations: 'none' });
-    fetchWithin(
-      (signal) => this.deps.transport.listConversations(null, signal),
-      (result) => {
-        if (this.listGen !== gen) return;
-        this.headFetching = false;
-        if (isSessionInvalid(result)) {
-          this.sessionLost();
-          return;
-        }
-        if (result.kind !== 'ok') {
-          if (initial) this.store.update({ conversationList: 'failed' });
-          return;
-        }
-        if (initial) this.moreAfter = result.value.next;
-        this.mergeConversations(
-          result.value.items,
-          initial
-            ? { conversationList: 'loaded', moreConversations: result.value.next === null ? 'none' : 'available' }
-            : {},
-        );
-        const missing = [...this.arrivedDuringHead].some((id) => !this.inList(id));
-        if (missing) this.fetchHead(false);
-      },
-    );
-  }
-
-  private inList(partnerId: string): boolean {
-    return this.store.state.conversations.some((c) => c.partner.id === partnerId);
-  }
-
-  // 取得の結果を、一覧に合わせる。相手ごとに、位置の大きい方を採り、並べ直す。結果の届く順には、依らない。
-  // 一覧にない相手から届いて、覚えていたメッセージは、その相手が加わるときに、当てる。
-  // base は、合わせる先の一覧であり、置き換える場合は、空である。
-  private mergeConversations(
-    incoming: Conversation[],
-    patch: Partial<ChatState>,
-    base: Conversation[] = this.store.state.conversations,
-  ): void {
-    const byPartner = new Map(base.map((c) => [c.partner.id, c]));
-    for (const conversation of incoming) {
-      let next = conversation;
-      const pending = this.arrived.get(conversation.partner.id);
-      if (pending) {
-        this.arrived.delete(conversation.partner.id);
-        if (pending.position > next.lastPosition) {
-          next = { ...next, lastPosition: pending.position, lastSentAt: pending.sentAt };
-        }
-      }
-      const current = byPartner.get(conversation.partner.id);
-      if (!current || next.lastPosition > current.lastPosition) byPartner.set(conversation.partner.id, next);
-    }
-    this.store.update({ conversations: [...byPartner.values()].sort(compareConversations), ...patch });
-  }
-
-  // 届いたメッセージ(配信と、送信の完了の応答)を、一覧に合わせる。開いている会話のものに、限らない。
-  //
-  // 一覧にある相手であれば、位置の大きい方を採り、並べ直す。
-  // 一覧にない相手であれば、覚えておき、先頭から取得し直す。開いている会話の相手でも、同じである。
-  // 最初の取得が、取得できなかった間は、取得し直さない。利用者がやり直せば、結果に含まれる。
-  private mergeIntoList(message: Message): void {
-    if (this.store.state.screen !== 'chat') return;
-    const id = message.partnerId;
-    if (this.listSync) {
-      const during = this.arrivedDuringSync.get(id);
-      if (!during || message.position > during.position) this.arrivedDuringSync.set(id, message);
-    }
-    const current = this.store.state.conversations.find((c) => c.partner.id === id);
-    if (current) {
-      if (message.position <= current.lastPosition) return;
-      const updated = { ...current, lastPosition: message.position, lastSentAt: message.sentAt };
-      this.store.update({
-        conversations: this.store.state.conversations.map((c) => (c === current ? updated : c)).sort(compareConversations),
-      });
-      return;
-    }
-    const known = this.arrived.get(id);
-    if (!known || message.position > known.position) this.arrived.set(id, message);
-    if (this.headFetching) {
-      this.arrivedDuringHead.add(id);
-      return;
-    }
-    if (this.store.state.conversationList === 'loaded') this.fetchHead(false);
+    this.list.fetchFirst();
   }
 
   // ログイン状態を失ったとき(ログアウト、操作の拒否、配信の知らせ。RL-18、RL-38)。
@@ -575,7 +350,7 @@ export class Chat {
 
     this.op++;
     this.resetConversation();
-    this.resetList();
+    this.list.reset();
     this.store.update({
       screen: 'login',
       me: null,
@@ -769,7 +544,7 @@ export class Chat {
         // 完了。送信できなかったことを示した後に届いた場合も、完了として扱う。
         this.merge(result.value);
         this.removeOutgoing(sendId);
-        this.mergeIntoList(result.value);
+        this.list.merge(result.value);
         return;
       case 'rejected':
         if (!this.store.state.outgoing.some((o) => o.sendId === sendId)) return;
@@ -840,14 +615,6 @@ export class Chat {
   private bodyOf(sendId: string): string {
     return this.store.state.outgoing.find((o) => o.sendId === sendId)?.body ?? '';
   }
-}
-
-// 一覧の並び(ADR-0019)。最後のメッセージの送信の日時、相手のIDの順に、文字列のまま比べ、どちらも、大きい方を先とする。
-// サーバーの問い合わせと、同じ規則である。変える場合は、両方を直す。
-function compareConversations(a: Conversation, b: Conversation): number {
-  if (a.lastSentAt !== b.lastSentAt) return a.lastSentAt > b.lastSentAt ? -1 : 1;
-  if (a.partner.id !== b.partner.id) return a.partner.id > b.partner.id ? -1 : 1;
-  return 0;
 }
 
 // 完了しなかった操作の結果を、画面が示す理由に直す。
