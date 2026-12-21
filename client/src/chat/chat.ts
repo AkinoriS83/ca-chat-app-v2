@@ -1,6 +1,7 @@
 // 状態と手順。1つのタブの状態を持ち、利用者の操作と、通信の結果に応じて、状態を進める。
 // Svelte と、ブラウザの通信の機能に依らない。ui/ と api/ を、import しない(ADR-0004)。
 
+import type { Attempt, Sync } from './attempt';
 import type {
   ChatState,
   Conversation,
@@ -49,6 +50,12 @@ export type ChatDeps = {
 
 type Timer = ReturnType<typeof setTimeout> | undefined;
 
+// 再接続の、1回の試み。閉じた接続と、終えた試みから届いたものを、見分ける目印でもある。
+type Trial = {
+  connected: boolean; // 配信の接続が成り立った
+  syncing: number; // 結果を待っている、合わせるための取得の数
+};
+
 export class Chat {
   private readonly store = new Store();
 
@@ -61,23 +68,21 @@ export class Chat {
   // 相手を替えるたびと、ログイン状態を失うたびに、進める。替える前の要求の結果を、捨てるためである。
   private epoch = 0;
   private closeStream: (() => void) | null = null;
-  // 今の、配信の接続の試みの、目印。閉じた接続と、終えた試みから届いたものを、見分ける。
-  private streamToken: object | null = null;
-  // 今の試みで、配信の接続が成り立った。
-  private connected = false;
+  // 今の試み。試みていない間(次の試みを待っている、止めた)は、null である。
+  private trial: Trial | null = null;
   // 続けて失敗した試みの数。復帰すると、0 に戻す。
   private failures = 0;
   // 接続が成り立つまでの待ち、受け取らない時間の待ち、次の試みまでの待ち。
   private connectTimer: Timer;
   private aliveTimer: Timer;
   private retryTimer: Timer;
-  // 合わせるための、一覧の取得を、待っている。
-  private syncingList = false;
+  // 引き受けている、合わせるための、一覧の取得。引き受けていなければ、null である。
+  private listSync: Sync | null = null;
   // 合わせるための、一覧の取得を求めてから、置き換えるまでの間に届いたメッセージ。相手ごとに、位置の最も大きいもの。
   private arrivedDuringSync = new Map<string, Message>();
-  // 合わせるための、会話を開く取得を、待っている。
-  private syncingConversation = false;
-  // 会話を開く取得と、合わせるための取得を求めるたびに、進める。それより前に求めた、これらの取得の結果を、捨てるためである。
+  // 引き受けている、合わせるための、会話を開く取得。引き受けていなければ、null である。
+  private conversationSync: Sync | null = null;
+  // 会話を開く取得と、合わせるための取得を求めるたびに、進める。それより前に求めた、会話を開く取得の結果を、捨てるためである。
   private headGen = 0;
   // 置き換えるたびに、進める。それより前に求めた、遡る取得の結果を、捨てるためである。
   private olderGen = 0;
@@ -363,11 +368,9 @@ export class Chat {
   // 接続が成り立つと、この取得の結果を捨てて、合わせるための取得を求める(成り立つ前に求めた結果を、後から当てると、
   // 古い内容が、新しい内容に重なりうる)。
   private enterChat(me: Profile): void {
-    this.stopStream();
-    this.failures = 0;
-    this.epoch++;
+    this.resetConnection();
+    this.resetConversation();
     this.resetList();
-    this.attempts.clear();
     this.store.update({
       screen: 'chat',
       me,
@@ -387,29 +390,32 @@ export class Chat {
   // 接続を開き、成り立つのを、10秒まで待つ。成り立つと、受け取らない時間の待ちを始め、合わせるための取得を求める。
   private startAttempt(): void {
     this.retryTimer = undefined;
-    const token = {};
-    this.streamToken = token;
-    this.connected = false;
-    const current = () => this.streamToken === token;
+    const trial: Trial = { connected: false, syncing: 0 };
+    this.trial = trial;
+    const current = () => this.trial === trial;
     this.connectTimer = setTimeout(() => {
       if (current()) this.attemptFailed();
     }, WAIT_MS);
     this.closeStream = this.deps.transport.openStream({
       onOpen: () => {
-        if (!current() || this.connected) return;
+        if (!current() || trial.connected) return;
         clearTimeout(this.connectTimer);
-        this.connected = true;
+        trial.connected = true;
         this.restartAliveWait();
-        this.syncList(token);
-        this.syncConversation(token);
+        const attempt = this.attemptOf(trial);
+        // 知らせの間は、自分も加わっておく。加わり終える前に、合わせ終えたことにしないためである。
+        const joining = attempt.join();
+        this.syncList(attempt);
+        this.syncConversation(attempt);
+        joining.done();
       },
       onAlive: () => {
-        if (current() && this.connected) this.restartAliveWait();
+        if (current() && trial.connected) this.restartAliveWait();
       },
       onMessage: (message) => {
         // 閉じた接続から届いたメッセージは、捨てる。合わせ終える前でも、届いたものは、今の通りに合わせる(RC-18)。
         if (!current()) return;
-        if (this.connected) this.restartAliveWait();
+        if (trial.connected) this.restartAliveWait();
         this.merge(message);
         this.mergeIntoList(message);
       },
@@ -425,9 +431,9 @@ export class Chat {
   // 受け取らない時間の待ちを、始め直す。尽きると、閉じられた場合と、同じに扱う(RC-D1)。
   private restartAliveWait(): void {
     clearTimeout(this.aliveTimer);
-    const token = this.streamToken;
+    const trial = this.trial;
     this.aliveTimer = setTimeout(() => {
-      if (this.streamToken === token) this.attemptFailed();
+      if (this.trial === trial) this.attemptFailed();
     }, ALIVE_WAIT_MS);
   }
 
@@ -439,17 +445,45 @@ export class Chat {
     this.connectTimer = this.aliveTimer = this.retryTimer = undefined;
     this.closeStream?.();
     this.closeStream = null;
-    this.streamToken = null;
-    this.connected = false;
+    this.trial = null;
+  }
+
+  // 配信の接続を閉じ、試みと、その待ちを、すべてやめて、接続についての、状態に含めない値を、消す。
+  // 前の、ログイン状態を知るための取得の結果を、捨てるようにする。
+  private resetConnection(): void {
+    this.stopStream();
+    this.failures = 0;
+    this.session++;
+    this.probing = false;
+  }
+
+  // 成り立った試みを、合わせるための取得に渡す形にする。約束は、attempt.ts にある。
+  private attemptOf(trial: Trial): Attempt {
+    return {
+      join: () => {
+        trial.syncing++;
+        return {
+          // 終えた試み(失敗した、止めた)への結果は、捨てる。
+          done: () => {
+            if (this.trial !== trial) return;
+            trial.syncing--;
+            if (trial.syncing === 0) this.synced();
+          },
+          fail: () => {
+            if (this.trial === trial) this.attemptFailed();
+          },
+        };
+      },
+    };
   }
 
   // 接続が切れた、または、試みが失敗した(閉じられた。10秒のうちに成り立たない。受け取らない時間の待ちが尽きた。
   // 合わせるための取得が失敗した)。示していた内容は、変えない(RC-01)。
   //
-  // 接続を閉じ、合わせるための取得の結果を捨て、切断を示して、次の試みを待つ。待ちは、失敗した時点から数える。
+  // 接続を閉じ、合わせるための取得を、やめさせ、切断を示して、次の試みを待つ。待ちは、失敗した時点から数える。
   // 復帰している状態で切れた場合と、最初の接続が成り立たない場合は、続けて失敗した数が0であり、1秒後に試みる。
   private attemptFailed(): void {
-    const wasConnected = this.connected;
+    const wasConnected = this.trial?.connected ?? false;
     this.stopStream();
     this.abandonListSync();
     this.abandonConversationSync();
@@ -460,10 +494,9 @@ export class Chat {
     if (!wasConnected) this.probeSession();
   }
 
-  // 合わせるための取得が、すべて成功していれば、合わせ終えた。続けて失敗した数を、0 に戻し、切断を示していれば、
+  // 合わせ終えた(加わった、合わせるための取得が、すべて終わった)。続けて失敗した数を、0 に戻し、切断を示していれば、
   // 復帰を示す。それより前には、表示を変えない(RC-18)。
-  private syncFinished(): void {
-    if (this.syncingList || this.syncingConversation) return;
+  private synced(): void {
     this.failures = 0;
     if (this.store.state.connection === 'lost') this.store.update({ connection: 'restored' });
   }
@@ -491,9 +524,10 @@ export class Chat {
   //
   // 求めた時点で、待っている、ほかの一覧の取得(最初の取得、取得し直し、続き)の結果を捨てる。
   // 取得できなかったことを示している一覧は、待っている表示に替える。
-  private syncList(token: object): void {
+  private syncList(attempt: Attempt): void {
+    const sync = attempt.join();
+    this.listSync = sync;
     this.listGen++;
-    this.syncingList = true;
     // 先頭からの取得を待っている間と同じく、一覧にない相手から届いても、取得し直さない。置き換えた後に、当て直す。
     this.headFetching = true;
     this.arrivedDuringHead = new Set();
@@ -502,17 +536,19 @@ export class Chat {
     fetchWithin(
       (signal) => this.deps.transport.listConversations(null, signal),
       (result) => {
-        if (this.streamToken !== token || !this.syncingList) return;
+        // 手放した取得(試みが失敗した、ログイン状態が替わった)の結果は、捨てる。
+        if (this.listSync !== sync) return;
         if (isSessionInvalid(result)) {
           this.sessionLost();
           return;
         }
         if (result.kind !== 'ok') {
-          this.attemptFailed();
+          // 片付けは、試みが失敗したことの知らせを受けて、行う(abandonListSync)。
+          sync.fail();
           return;
         }
         this.replaceList(result.value);
-        this.syncFinished();
+        sync.done();
       },
     );
   }
@@ -524,7 +560,7 @@ export class Chat {
   // そこに届いたメッセージは、一覧にない相手から届いた場合の、取得し直しになり、欠けない。
   private replaceList(result: Page<Conversation>): void {
     this.listGen++;
-    this.syncingList = false;
+    this.listSync = null;
     this.headFetching = false;
     this.arrivedDuringHead = new Set();
     this.moreAfter = result.next;
@@ -548,11 +584,11 @@ export class Chat {
     if (missing) this.fetchHead(false);
   }
 
-  // 合わせるための、一覧の取得を、やめる(試みが失敗した)。結果は、目印で捨てる。
+  // 合わせるための、一覧の取得を、やめる(試みが失敗した)。手放して、結果を捨てる。
   // 求めた時点で結果を捨てた、一覧の最初の取得と、続きの取得は、取得できなかったことを示す。
   private abandonListSync(): void {
-    if (!this.syncingList) return;
-    this.syncingList = false;
+    if (!this.listSync) return;
+    this.listSync = null;
     this.headFetching = false;
     this.arrivedDuringSync = new Map();
     const patch: Partial<ChatState> = {};
@@ -563,18 +599,15 @@ export class Chat {
     this.store.update(patch);
   }
 
-  // 一覧と、合わせる手順についての、状態に含めない値を、消す。前の取得の結果を、捨てるようにする。
+  // 一覧についての、状態に含めない値を、消す。前の取得の結果を、捨てるようにする。
   private resetList(): void {
-    this.session++;
     this.listGen++;
     this.moreAfter = null;
     this.headFetching = false;
     this.arrivedDuringHead = new Set();
     this.arrived.clear();
-    this.syncingList = false;
+    this.listSync = null;
     this.arrivedDuringSync = new Map();
-    this.syncingConversation = false;
-    this.probing = false;
   }
 
   // 会話の一覧を、先頭から取得する。initial は、最初の取得(やり直しを含む)であり、そのほかは、取得し直しである(ADR-0020)。
@@ -649,7 +682,7 @@ export class Chat {
   private mergeIntoList(message: Message): void {
     if (this.store.state.screen !== 'chat') return;
     const id = message.partnerId;
-    if (this.syncingList) {
+    if (this.listSync) {
       const during = this.arrivedDuringSync.get(id);
       if (!during || message.position > during.position) this.arrivedDuringSync.set(id, message);
     }
@@ -677,14 +710,12 @@ export class Chat {
   // 見分ける値と、会話の一覧と、会話についての状態を、すべて消して、ログインの画面に替える。
   // この後に届いた、前の要求の結果は、捨てる。
   private sessionLost(): void {
-    this.stopStream();
-    this.failures = 0;
+    this.resetConnection();
     this.deps.transport.forgetSession();
 
     this.op++;
-    this.epoch++;
+    this.resetConversation();
     this.resetList();
-    this.attempts.clear();
     this.store.update({
       screen: 'login',
       me: null,
@@ -701,8 +732,8 @@ export class Chat {
 
   // 会話を開く。履歴を取得する。
   //
-  // 合わせるための、会話を開く取得を待っていた場合は、その結果を捨て、求め直さない。開き直した取得は、接続が
-  // 成り立った後に求めたものであり、配信との間に、欠けを生じない。試みは、一覧の取得だけで、合わせ終える。
+  // 合わせるための、会話を開く取得を引き受けていた場合は、結果を待たずに、終えたことにして手放し、求め直さない。開き直した
+  // 取得は、接続が成り立った後に求めたものであり、配信との間に、欠けを生じない。試みは、残りの取得だけで、合わせ終える。
   // 開き直した取得の成否を、試みの成否に含めると、利用者の操作の失敗で、接続を閉じることになる。
   private openConversation(partner: Profile): void {
     this.epoch++;
@@ -725,43 +756,53 @@ export class Chat {
       }
       this.applyHead(result.value);
     });
-    if (this.syncingConversation) {
-      this.syncingConversation = false;
-      this.syncFinished();
+    const sync = this.conversationSync;
+    if (sync) {
+      this.conversationSync = null;
+      sync.done();
     }
+  }
+
+  // 開いている会話についての、状態に含めない値を、消す。前の要求の結果を、捨てるようにする。
+  private resetConversation(): void {
+    this.epoch++;
+    this.attempts.clear();
+    this.conversationSync = null;
   }
 
   // 合わせるための、会話を開く取得を求める(RC-D3)。開いている会話がある場合にだけ、求める。
   //
   // 求めた時点で、待っている、会話を開く取得の結果を捨てる。接続が成り立つ前に求めた結果を、後から当てると、
   // 古い内容が、新しい内容に重なりうるためである。取得できなかったことを示している会話は、待っている表示に替える。
-  private syncConversation(token: object): void {
+  private syncConversation(attempt: Attempt): void {
     const partner = this.store.state.partner;
     if (!partner) return;
-    this.syncingConversation = true;
+    const sync = attempt.join();
+    this.conversationSync = sync;
     if (this.store.state.history === 'failed') this.store.update({ history: 'loading' });
-    const gen = this.fetchHeadOfConversation(partner, (result) => {
-      if (this.streamToken !== token || this.headGen !== gen || !this.syncingConversation) return;
+    this.fetchHeadOfConversation(partner, (result) => {
+      // 手放した取得(試みが失敗した、会話を開き直した、ログイン状態が替わった)の結果は、捨てる。
+      if (this.conversationSync !== sync) return;
       if (isSessionInvalid(result)) {
         this.sessionLost();
         return;
       }
       if (result.kind !== 'ok') {
-        this.attemptFailed();
+        // 片付けは、試みが失敗したことの知らせを受けて、行う(abandonConversationSync)。
+        sync.fail();
         return;
       }
-      this.syncingConversation = false;
+      this.conversationSync = null;
       this.applyHead(result.value);
-      this.syncFinished();
+      sync.done();
     });
   }
 
-  // 合わせるための、会話を開く取得を、やめる(試みが失敗した)。結果は、目印で捨てる。
+  // 合わせるための、会話を開く取得を、やめる(試みが失敗した)。手放して、結果を捨てる。
   // 求めた時点で結果を捨てた、会話を開く取得を待っていた会話は、取得できなかったことを示す。
   private abandonConversationSync(): void {
-    if (!this.syncingConversation) return;
-    this.syncingConversation = false;
-    this.headGen++;
+    if (!this.conversationSync) return;
+    this.conversationSync = null;
     if (this.store.state.history === 'loading') this.store.update({ history: 'failed' });
   }
 
