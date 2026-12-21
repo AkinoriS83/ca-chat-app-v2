@@ -11,6 +11,7 @@
 - 登録とログインの詳細設計(`docs/design/registration-login.md`)も、完了の処理で、削除した(2026-12-15)。O-9、O-10、O-11 が引く詳細設計は、リポジトリの履歴(`git log -- docs/design/registration-login.md`)で参照する。リンクは、そのまま残している。
 - 多言語対応の詳細設計(`docs/design/multilingual.md`)も、完了の処理で、削除した(2026-12-17)。リポジトリの履歴(`git log -- docs/design/multilingual.md`)で参照する。O-13、O-14 は、この詳細設計を引いていない。
 - 会話の一覧と履歴の詳細設計(`docs/design/conversation-list-history.md`)も、完了の処理で、削除した(2026-12-18)。リポジトリの履歴(`git log -- docs/design/conversation-list-history.md`)で参照する。O-15、O-16 は、この詳細設計を引いていない。
+- 切断からの復帰の詳細設計(`docs/design/reconnection.md`)も、完了の処理で、削除した(2026-12-21)。O-19 が引く詳細設計は、リポジトリの履歴(`git log -- docs/design/reconnection.md`)で参照する。リンクは、そのまま残している。O-17、O-18 は、この詳細設計を引いていない。
 
 ## O-1
 
