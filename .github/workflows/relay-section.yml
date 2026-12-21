@@ -1,4 +1,4 @@
-# 開発の流れの、1つのセクションを行う。relay.yml が、セクションごとに呼ぶ(README「セクションをつなぐ仕組み(リレー)」)。
+# 開発の流れの、1つのセクションを行う。relay.yml が、セクションごとに呼ぶ(.github/relay/README.md)。
 #
 # セクションの内容は、ここには書かない。Claude Code のセッションを起こし、スキル(.claude/skills/slice/)の
 # セクションを、1つ行わせる。手順は、.github/relay/relay.sh にある。
