@@ -40,6 +40,13 @@ const InMemory = ":memory:"
 //     待つ時間を指定しても、失敗することがあるためである(ADR-0006「同時の書き込み」)。
 const sqliteConnParams = "_busy_timeout=5000&_foreign_keys=1&_txlock=immediate"
 
+// postgresMaxOpenConns は、PostgreSQL へ開く接続の数の上限。
+//
+// 保管先の上限(max_connections。今は、100)より小さくし、残りを、開発者が保管先を確かめる接続などに残す。
+// 上限に達している間の要求は、失敗とせず、接続が空くか、要求の ctx が終わるまで、待つ(ADR-0022)。
+// 2つの値の関係は、機械的に検査されない。サーバーを増やすとき、保管先の上限を変えるときに、見直す(レビューで確かめる)。
+const postgresMaxOpenConns = 20
+
 // statement は、問い合わせの文。名前を公開しないため、口の外からは、文字列の定数だけを渡せる。
 type statement string
 
@@ -106,6 +113,7 @@ func OpenPostgres(ctx context.Context, url, password string, lockTimeout time.Du
 	// ロックを待つ時間は、接続のたびに効かせる。単位を省いた値は、ミリ秒である。
 	cfg.RuntimeParams["lock_timeout"] = strconv.FormatInt(lockTimeout.Milliseconds(), 10)
 	db := stdlib.OpenDB(*cfg)
+	db.SetMaxOpenConns(postgresMaxOpenConns)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("sqldb: 保管先に、接続できなかった: %w", err)

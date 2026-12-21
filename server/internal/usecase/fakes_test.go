@@ -551,7 +551,7 @@ func newFixture() *fixture {
 }
 
 func (fx *fixture) sendMessage() *SendMessage {
-	return NewSendMessage(fx.sessions, fx.recorder, fx.users, fx.store, fx.delivery, fx.clock.now)
+	return NewSendMessage(fx.sessions, fx.recorder, fx.users, fx.store, fx.delivery, fx.limiter, fx.clock.now)
 }
 
 func (fx *fixture) readHistory() *ReadHistory {

@@ -4,13 +4,17 @@
 import type { Field, FormError } from '../../chat/types';
 
 // 送信の拒否の、文言を区別する理由。RejectReason の残りの値は、other の文言を引く。
-export type RejectText = 'body_empty' | 'body_too_long' | 'body_invalid_char' | 'other';
+export type RejectText = 'body_empty' | 'body_too_long' | 'body_invalid_char' | 'rate_limited' | 'other';
 
 export type Texts = {
   title: string; // タブの題と、見出し
   languageChoice: string; // 表示言語を選ぶ操作の名前(読み上げ)
   loading: string;
   tryAgain: string;
+  connection: {
+    lost: string; // 配信の接続が切れていて、再接続を試みている
+    restored: string; // 切れた後に、復帰した。画面には見えず、読み上げる道具にだけ伝える
+  };
   login: {
     heading: string;
     contact: string;

@@ -266,3 +266,68 @@ func TestClose_ClosesOpenStreams(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 }
+
+// RC-02: 配信の接続へ、間隔ごとに、合図を書き込む。合図は、種類だけを持つ。
+// メッセージを書き込んでいる間も、同じ間隔で送る(届いている間は、タブが、切断としない)。
+func TestStream_SendsAliveAtInterval(t *testing.T) {
+	fx := newFixture(t)
+	const interval = 100 * time.Millisecond
+	fx.handler.aliveInterval = interval
+	ctx := testContext(t)
+	dialed := time.Now()
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?mark=mark-bob")
+	sink := fx.subscribe.waitSink(t, 0)
+
+	// メッセージがない間。最初の合図は、間隔の後に届く。
+	typ, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if typ != websocket.MessageText || string(data) != `{"type":"alive"}` {
+		t.Errorf("合図の形が違う: %v %s", typ, data)
+	}
+	if d := time.Since(dialed); d < interval {
+		t.Errorf("合図が、間隔より早く届いた: %v", d)
+	}
+
+	// メッセージを、間隔より短い間隔で、続けて書き込ませる間も、合図が届く。
+	const span = 10 * interval
+	stopDelivering := make(chan struct{})
+	delivered := make(chan struct{})
+	go func() {
+		defer close(delivered)
+		for i := int64(1); ; i++ {
+			select {
+			case <-stopDelivering:
+				return
+			case <-time.After(5 * time.Millisecond):
+				sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: i})
+			}
+		}
+	}()
+	start := time.Now()
+	alive, messages := 0, 0
+	for time.Since(start) < span {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case string(data) == `{"type":"alive"}`:
+			alive++
+		case strings.HasPrefix(string(data), `{"type":"message"`):
+			messages++
+		default:
+			t.Fatalf("知らないものが届いた: %s", data)
+		}
+	}
+	close(stopDelivering)
+	<-delivered
+	// 時間の揺れを見込み、下限を、期待する回数(10回)の半分にする。上限は、間隔より短く送らないことを確かめる。
+	if alive < 5 || alive > 12 {
+		t.Errorf("メッセージを書き込んでいる間の、合図の回数が違う: %d(メッセージ %d 件)", alive, messages)
+	}
+	if messages < 20 {
+		t.Errorf("メッセージが、書き込まれていない: %d 件", messages)
+	}
+}

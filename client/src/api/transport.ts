@@ -198,7 +198,7 @@ export function createTransport(): Transport {
       );
     },
 
-    openStream(onMessage, onInvalidated) {
+    openStream(handlers) {
       const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const socket = new WebSocket(
         `${scheme}//${location.host}/api/stream?${STREAM_MARK_PARAM}=${encodeURIComponent(mark ?? '')}`,
@@ -214,13 +214,23 @@ export function createTransport(): Transport {
         }
         if (!isRecord(frame)) return;
         // 知らない種類のものは、読み飛ばす。
-        if (frame.type === 'message' && isMessage(frame.message)) {
-          onMessage(frame.message);
+        if (frame.type === 'alive') {
+          handlers.onAlive();
+        } else if (frame.type === 'message' && isMessage(frame.message)) {
+          handlers.onMessage(frame.message);
         } else if (frame.type === 'session_invalidated') {
-          onInvalidated();
+          handlers.onInvalidated();
         }
       });
-      // 接続が切れた場合は、何もしない。表示も、再接続も、行わない(WS-D6)。
+      socket.addEventListener('open', () => {
+        if (!closed) handlers.onOpen();
+      });
+      // 閉じられたことを伝える。成り立たなかった場合も、close が届く。検知と再接続は、状態と手順が行う。
+      socket.addEventListener('close', () => {
+        if (closed) return;
+        closed = true;
+        handlers.onClose();
+      });
       return () => {
         closed = true;
         socket.close();

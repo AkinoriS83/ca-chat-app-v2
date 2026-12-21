@@ -227,7 +227,7 @@ async function shownTexts(page: Page): Promise<string> {
 
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
-test('ML-08: 文言と、題、読み上げの名前、文言の言語として伝える値は、表示言語で示される', async ({ browser, app, ui, t }) => {
+test('ML-08: 文言と、題、読み上げの名前、文言の言語として伝える値は、表示言語で示される。切断の表示を含む(RC-01、RC-19)', async ({ browser, app, ui, t }) => {
   await registerUsers(app, DAVE, ERIN);
   const seen: string[] = [];
   const check = async (page: Page) => {
@@ -267,6 +267,22 @@ test('ML-08: 文言と、題、読み上げの名前、文言の言語として�
   await ui.send(dave, '');
   await expect(ui.outgoing(dave)).toContainText(t.bodyEmpty);
   await check(dave);
+
+  // 切断の表示(RC-01、RC-19)。サーバーのプロセスを止めると、閉じられたことが、待たずに伝わり、切断の表示が、
+  // 表示言語で、割り込まない知らせとして現れる。入力中の本文は、残る。示している間も、表示言語を選べる。
+  // 復帰は、確かめない(テストの保管先は、メモリの上にあり、起動し直すと、ログイン状態が消える)。
+  await ui.bodyInput(dave).fill('draft');
+  await app.stop();
+  const notice = dave.getByRole('status').filter({ hasText: t.connectionLost });
+  await expect(notice).toHaveText(t.connectionLost);
+  await expect(ui.bodyInput(dave)).toHaveValue('draft');
+  await ui.expectBodies(dave, ['hello']);
+  await check(dave);
+  const other = otherTexts(t);
+  await choose(dave, other);
+  await expectLanguage(dave, other);
+  await expect(dave.getByRole('status').filter({ hasText: other.connectionLost })).toHaveText(other.connectionLost);
+  await expect(uiFor(other).bodyInput(dave)).toHaveValue('draft');
 
   // 日本語の文言が、日本語で書かれていることは、対応表の自動テストが確かめる(client/src/ui/texts/texts.test.ts)。
   for (const text of seen) expect(text).not.toMatch(JAPANESE);

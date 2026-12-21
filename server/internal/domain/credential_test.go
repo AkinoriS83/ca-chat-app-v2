@@ -87,8 +87,9 @@ func TestRateLimits(t *testing.T) {
 		LimitLoginFailurePerContact:        {10, 15 * time.Minute},
 		LimitLoginFailurePerSource:         {30, 15 * time.Minute},
 		LimitPartnerLookupPerUser:          {30, time.Hour},
+		LimitSendPerUser:                   {60, time.Minute},
 	}
-	if len(want) != 6 {
+	if len(want) != 7 {
 		t.Fatal("上限の名前が、重なっている")
 	}
 	for limit, w := range want {

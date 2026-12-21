@@ -54,6 +54,7 @@ export type App = {
   url: string; // サーバーの場所
   guidanceDir: string; // 案内が書き出される場所
   logs: () => string; // サーバーが、それまでに書いたログ
+  stop: () => Promise<void>; // サーバーのプロセスを、後始末をさせずに止める。止まるまで待つ
 };
 
 type Fixtures = {
@@ -96,15 +97,18 @@ export const test = base.extend<Fixtures>({
     });
     const isRunning = () => running;
     const logs = () => output;
+    const stop = async () => {
+      if (running) proc.kill('SIGKILL');
+      await exited;
+    };
 
     try {
       const url = `http://${await waitForAddress(isRunning, logs)}`;
       await waitUntilReady(url, isRunning, logs);
-      await use({ url, guidanceDir, logs });
+      await use({ url, guidanceDir, logs, stop });
     } finally {
       // テストごとの、使い捨てのサーバーであり、保管データも、メモリの中だけにある。後始末を待たずに、止める。
-      proc.kill('SIGKILL');
-      await exited;
+      await stop();
       await rm(guidanceDir, { recursive: true, force: true });
     }
   },
@@ -375,11 +379,13 @@ export function uiFor(t: Texts) {
 export type Ui = ReturnType<typeof uiFor>;
 
 // 端末に届いた、配信のデータを、すべて記録する。画面に示されたかどうかに、依らない。
+// 届いていることを示す合図は、記録しない。届いた件数を確かめるテストが、接続から10秒を超えると、合図で失敗するためである。
 export function recordStreamFrames(page: Page): string[] {
   const frames: string[] = [];
   page.on('websocket', (socket) => {
     socket.on('framereceived', (frame) => {
-      frames.push(typeof frame.payload === 'string' ? frame.payload : frame.payload.toString('utf8'));
+      const payload = typeof frame.payload === 'string' ? frame.payload : frame.payload.toString('utf8');
+      if (payload !== '{"type":"alive"}') frames.push(payload);
     });
   });
   return frames;
@@ -387,19 +393,23 @@ export function recordStreamFrames(page: Page): string[] {
 
 // 動作検証の手順(README「101件のメッセージを用意する」)と同じ要求を、ページの中から送る。
 // ログインしたタブの、一覧の先頭の会話の相手へ、count 件を、アプリの通常の送信の要求で送る。
-export async function sendFromPage(page: Page, count: number): Promise<void> {
-  await page.evaluate(async (count) => {
-    const { session } = await (await fetch('/api/session')).json();
-    const headers = { 'Content-Type': 'application/json', 'X-Session-Mark': session.mark };
-    const { conversations } = await (await fetch('/api/conversations', { headers })).json();
-    const partner = conversations[0].partner.id;
-    for (let i = 1; i <= count; i++) {
-      const response = await fetch(`/api/partners/${partner}/messages`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ sendId: crypto.randomUUID(), body: `メッセージ ${i}` }),
-      });
-      if (!response.ok) throw new Error(`${i}件目: ${response.status}`);
-    }
-  }, count);
+// 本文は、「メッセージ first」から、番号を1つずつ増やす。1人が、送信の上限(1分に60回)を超えない件数で使う。
+export async function sendFromPage(page: Page, first: number, count: number): Promise<void> {
+  await page.evaluate(
+    async ([first, count]) => {
+      const { session } = await (await fetch('/api/session')).json();
+      const headers = { 'Content-Type': 'application/json', 'X-Session-Mark': session.mark };
+      const { conversations } = await (await fetch('/api/conversations', { headers })).json();
+      const partner = conversations[0].partner.id;
+      for (let i = first; i < first + count; i++) {
+        const response = await fetch(`/api/partners/${partner}/messages`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ sendId: crypto.randomUUID(), body: `メッセージ ${i}` }),
+        });
+        if (!response.ok) throw new Error(`メッセージ ${i}: ${response.status}`);
+      }
+    },
+    [first, count],
+  );
 }

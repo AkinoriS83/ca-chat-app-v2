@@ -67,12 +67,15 @@ test('CL-05、CL-07: 一覧から会話を開いて、返信できる。別の�
   await ui.expectBodies(alice, ['ボブへ', '返信です']);
 });
 
-// 101件のメッセージがある会話を、一覧から開く。
-async function openWith101(page: Page, ui: Ui): Promise<void> {
+// 101件のメッセージがある会話を、一覧から開く。送信の上限(1分に60回)に当てないように、
+// 会話の2人が、50件ずつ送る(README「101件のメッセージを用意する」と同じ手順)。
+async function openWith101(page: Page, bob: Page, ui: Ui): Promise<void> {
   await ui.openPartner(page, BOB);
   await ui.send(page, 'メッセージ 0');
   await ui.expectBodies(page, ['メッセージ 0']);
-  await sendFromPage(page, 100);
+  await sendFromPage(page, 1, 50);
+  await ui.expectConversations(bob, [ALICE]);
+  await sendFromPage(bob, 51, 50);
   await page.reload();
   await ui.openFromList(page, BOB);
   await expect(ui.messages(page)).toHaveCount(50);
@@ -102,7 +105,8 @@ test('CL-11、CL-14: 101件のメッセージがある会話を、ページの�
   t,
 }) => {
   const alice = await ui.login(await browser.newContext(), app, ALICE);
-  await openWith101(alice, ui);
+  const bob = await ui.login(await browser.newContext(), app, BOB);
+  await openWith101(alice, bob, ui);
   await ui.expectBodies(alice, all101.slice(51));
 
   for (const remaining of [100, 101]) {
@@ -122,7 +126,8 @@ test('CL-11、CL-14: 101件のメッセージがある会話を、ページの�
 
 test('CL-14: 途中まで送ってから遡っても、見ていたメッセージは、見えたまま残る', async ({ browser, app, ui, t }) => {
   const alice = await ui.login(await browser.newContext(), app, ALICE);
-  await openWith101(alice, ui);
+  const bob = await ui.login(await browser.newContext(), app, BOB);
+  await openWith101(alice, bob, ui);
 
   const older = alice.getByRole('button', { name: t.older });
   // 遡るボタンが、画面の上端の近くに来るまで、送る。

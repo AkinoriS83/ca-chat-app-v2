@@ -31,6 +31,7 @@ export type RejectReason =
   | 'body_invalid_char'
   | 'partner_is_self'
   | 'partner_not_found'
+  | 'rate_limited' // 送信の回数が、上限を超えた。この理由の場合に限り、送り直せる
   | 'other';
 
 // 完了を待っている、または、完了しなかった送信。会話の順序には、含めない(WS-D3)。
@@ -82,6 +83,9 @@ export type ChatState = {
   messages: Message[]; // 開いている会話の、完了したメッセージ。position の昇順
   outgoing: Outgoing[]; // 送信を求めた順
   inputError: 'body_too_long' | null; // 送る前に、端末が示す理由
+  // 配信の接続の表示。none は、示していない(チャットの画面に替えてから、まだ切れていない)。
+  // lost は、切れていて、再接続を試みている。restored は、切れた後に、復帰した(画面には、見えない文言を置く)。
+  connection: 'none' | 'lost' | 'restored';
 };
 
 export type Result<T> =
@@ -89,6 +93,15 @@ export type Result<T> =
   | { kind: 'rejected'; reason: string; fields?: Field[] } // 拒否の応答。fields は、input_invalid の場合に入る
   | { kind: 'failed' } // 処理の失敗の応答
   | { kind: 'unreachable' }; // 応答を得られなかった
+
+// 配信の接続の出来事。
+export type StreamHandlers = {
+  onOpen: () => void; // 接続が成り立った
+  onAlive: () => void; // 届いていることを示す合図を、受け取った
+  onMessage: (m: Message) => void;
+  onInvalidated: () => void; // ログイン状態が無効になった知らせを、受け取った
+  onClose: () => void; // 閉じられた。成り立たなかった場合を含む
+};
 
 // 通信に求める操作。api/ が実装する。
 //
@@ -115,8 +128,9 @@ export interface Transport {
   // 会話を開いて、履歴を取得する。before は、前の結果の next であり、会話を開く場合は、null である。
   readHistory(partner: string, before: string | null, signal: AbortSignal): Promise<Result<Page<Message>>>;
   sendMessage(partner: string, sendId: string, body: string): Promise<Result<Message>>;
-  // 配信の接続を開く。onInvalidated は、ログイン状態が無効になった知らせを受ける。戻り値は、接続を閉じる関数。
-  openStream(onMessage: (m: Message) => void, onInvalidated: () => void): () => void;
+  // 配信の接続を開き、接続の出来事を伝える。戻り値は、接続を閉じる関数であり、呼んだ後は、どの出来事も、伝えない。
+  // 待ち(成り立つまで、受け取らない時間)は、持たない。状態と手順が持つ。
+  openStream(handlers: StreamHandlers): () => void;
   // 持っている、ログイン状態を見分ける値を、消す。ログイン状態を失ったときに呼ぶ。
   forgetSession(): void;
 }
