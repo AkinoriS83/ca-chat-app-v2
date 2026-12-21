@@ -238,7 +238,7 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		Logout:               usecase.NewLogout(st.sessions, delivery, events, now),
 		CurrentSession:       usecase.NewCurrentSession(st.sessions, now),
 		FindPartner:          usecase.NewFindPartner(st.sessions, st.users, limiter, events, now),
-		SendMessage:          usecase.NewSendMessage(st.sessions, events, st.users, st.messages, delivery, now),
+		SendMessage:          usecase.NewSendMessage(st.sessions, events, st.users, st.messages, delivery, limiter, now),
 		ReadHistory:          usecase.NewReadHistory(st.sessions, events, st.users, st.messages, now),
 		ListConversations:    usecase.NewListConversations(st.sessions, events, st.conversations, now),
 		Subscribe:            usecase.NewSubscribe(st.sessions, events, delivery, now),

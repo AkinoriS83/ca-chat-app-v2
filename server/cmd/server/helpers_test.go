@@ -511,9 +511,13 @@ func partnerIDs(convs []conversation) []string {
 }
 
 // sendMany は、n 件を送信する。送信の識別子は、seed と、番号から作る。
+// 送信の上限(1分に60回)に当てないように、60件ごとに、時刻を1分進める。
 func (tb *tab) sendMany(partner string, seed, n int) {
 	tb.b.a.t.Helper()
 	for i := 1; i <= n; i++ {
+		if i > 1 && (i-1)%60 == 0 {
+			tb.b.a.clock.advance(time.Minute)
+		}
 		tb.send(partner, fmt.Sprintf("%08d-0000-4000-8000-%012d", seed, i), fmt.Sprintf("本文%d", i))
 	}
 }

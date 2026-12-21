@@ -387,19 +387,23 @@ export function recordStreamFrames(page: Page): string[] {
 
 // 動作検証の手順(README「101件のメッセージを用意する」)と同じ要求を、ページの中から送る。
 // ログインしたタブの、一覧の先頭の会話の相手へ、count 件を、アプリの通常の送信の要求で送る。
-export async function sendFromPage(page: Page, count: number): Promise<void> {
-  await page.evaluate(async (count) => {
-    const { session } = await (await fetch('/api/session')).json();
-    const headers = { 'Content-Type': 'application/json', 'X-Session-Mark': session.mark };
-    const { conversations } = await (await fetch('/api/conversations', { headers })).json();
-    const partner = conversations[0].partner.id;
-    for (let i = 1; i <= count; i++) {
-      const response = await fetch(`/api/partners/${partner}/messages`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ sendId: crypto.randomUUID(), body: `メッセージ ${i}` }),
-      });
-      if (!response.ok) throw new Error(`${i}件目: ${response.status}`);
-    }
-  }, count);
+// 本文は、「メッセージ first」から、番号を1つずつ増やす。1人が、送信の上限(1分に60回)を超えない件数で使う。
+export async function sendFromPage(page: Page, first: number, count: number): Promise<void> {
+  await page.evaluate(
+    async ([first, count]) => {
+      const { session } = await (await fetch('/api/session')).json();
+      const headers = { 'Content-Type': 'application/json', 'X-Session-Mark': session.mark };
+      const { conversations } = await (await fetch('/api/conversations', { headers })).json();
+      const partner = conversations[0].partner.id;
+      for (let i = first; i < first + count; i++) {
+        const response = await fetch(`/api/partners/${partner}/messages`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ sendId: crypto.randomUUID(), body: `メッセージ ${i}` }),
+        });
+        if (!response.ok) throw new Error(`メッセージ ${i}: ${response.status}`);
+      }
+    },
+    [first, count],
+  );
 }

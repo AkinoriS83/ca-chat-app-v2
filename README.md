@@ -270,32 +270,34 @@ gh workflow run relay.yml --ref main -f branch=feature/profile -f from=implement
 
 ### 101件のメッセージを用意する
 
-履歴を遡ることを確かめるために、1つの会話に、101件以上のメッセージを用意します。アプリの通常の送信の要求を、ブラウザから、繰り返し送ります。そのための機能は、アプリにありません。
+履歴を遡ることを確かめるために、1つの会話に、101件のメッセージを用意します。アプリの通常の送信の要求を、ブラウザから、繰り返し送ります。そのための機能は、アプリにありません。送信の頻度の上限(利用者ごとに、1分に60回まで。[切断からの復帰の仕様](docs/specs/reconnection.md) RC-D5)に当たらないように、会話の2人が、50件ずつ送ります。
 
-1. 送る側の利用者で、ログインし、相手を特定して、メッセージを1件送る。その会話が、会話の一覧の先頭に来る。
-2. 同じタブで、ブラウザの開発者用の道具を開き、コンソールに、次を貼り付けて、実行する。一覧の先頭の会話の相手へ、`count` 件を送る。貼り付けを、ブラウザが止める場合は、コンソールの案内に従って、許可する。
+1. 送る側の利用者(A)で、ログインし、相手(B)を特定して、メッセージを1件送る。その会話が、会話の一覧の先頭に来る。
+2. 同じタブで、ブラウザの開発者用の道具を開き、コンソールに、次を貼り付けて、実行する。一覧の先頭の会話の相手へ、「メッセージ `first`」から、`count` 件を送る。貼り付けを、ブラウザが止める場合は、コンソールの案内に従って、許可する。
 
    ```js
-   const count = 101;
+   const first = 1;
+   const count = 50;
    const { session } = await (await fetch('/api/session')).json();
    const headers = { 'Content-Type': 'application/json', 'X-Session-Mark': session.mark };
    const { conversations } = await (await fetch('/api/conversations', { headers })).json();
    const partner = conversations[0].partner;
-   for (let i = 1; i <= count; i++) {
+   for (let i = first; i < first + count; i++) {
      const response = await fetch(`/api/partners/${partner.id}/messages`, {
        method: 'POST',
        headers,
        body: JSON.stringify({ sendId: crypto.randomUUID(), body: `メッセージ ${i}` }),
      });
-     if (!response.ok) throw new Error(`${i}件目: ${response.status}`);
+     if (!response.ok) throw new Error(`メッセージ ${i}: ${response.status}`);
    }
    console.log(`${partner.displayName} へ、${count}件を送った`);
    ```
 
-3. 送ったメッセージは、通常の送信と同じく、相手にも届く。相手のタブで、アプリを開き直すか、一覧から会話を開くと、最新の50件が示される。
+3. 別のブラウザで、B でログインする。A との会話が、会話の一覧の先頭に来ている。2 と同じく、コンソールで、`first` を `51` に替えて、実行する。
+4. 送ったメッセージは、通常の送信と同じく、相手にも届く。タブで、アプリを開き直すか、一覧から会話を開くと、最新の50件が示される。
 
 - 同じ要求を、E2Eテスト(`e2e/tests/conversations.spec.ts`)が、ページの中から送って、通ることを確かめています。コンソールでの操作そのものは、AIは、確かめていません。
-- 送信の頻度の上限を加えるスライス(UC-13)で、この手順を見直します。
+- 1人が、続けて61件以上を送ると、61件目から、`429` で止まります。1分を置くと、続きを送れます。
 
 ### 確かめていないこと
 

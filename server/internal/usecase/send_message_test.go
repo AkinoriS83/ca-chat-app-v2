@@ -9,6 +9,7 @@ import (
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
 )
 
 var ctx = context.Background()
@@ -258,5 +259,122 @@ func TestSendMessage_ErrorsDoNotContainBody(t *testing.T) {
 				t.Errorf("エラーの文面に、本文が含まれている: %v", err)
 			}
 		})
+	}
+}
+
+// sendLimitKey は、アリスの、送信の上限の単位である。
+var sendLimitKey = domain.RateKey{Limit: domain.LimitSendPerUser, Unit: "alice"}
+
+// RC-10: 送信の上限は、利用者を単位として数え、相手に依らない。操作の初めの時刻で数える。
+func TestSendMessage_RateLimitKey(t *testing.T) {
+	fx := newFixture()
+	uc := fx.sendMessage()
+	for i, partner := range []string{"bob", "carol"} {
+		in := inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: partner, SendID: []string{sendID1, sendID2}[i], Body: "a"}
+		if _, err := uc.Execute(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(fx.limiter.taken) != 2 {
+		t.Fatalf("数えた回数が違う: %d", len(fx.limiter.taken))
+	}
+	for _, keys := range fx.limiter.taken {
+		if !slices.Equal(keys, []domain.RateKey{sendLimitKey}) {
+			t.Errorf("数えた単位が違う: %+v", keys)
+		}
+	}
+	for _, at := range fx.limiter.times {
+		if !at.Equal(t0) {
+			t.Errorf("数えた時刻が違う: %v", at)
+		}
+	}
+}
+
+// RC-10、RC-17: 上限に達している場合は、保管せず、配信せず、上限の超過を記録して、拒否する。
+func TestSendMessage_RateLimited(t *testing.T) {
+	fx := newFixture()
+	fx.limiter.exceeded[sendLimitKey] = true
+	_, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "秘密の本文"})
+	wantRejected(t, err, inport.ReasonRateLimited)
+	if want := []string{"find"}; !slices.Equal(fx.events, want) {
+		t.Errorf("上限の拒否の後に、保管、または、配信を呼んだ: %v", fx.events)
+	}
+	fx.wantRecorded(t, outport.Event{Kind: outport.EventRateLimited, Source: testSource, User: "alice", Limit: domain.LimitSendPerUser.Name})
+	if strings.Contains(err.Error(), "秘密の本文") {
+		t.Errorf("エラーの文面に、本文が含まれている: %v", err)
+	}
+
+	// 別の利用者は、アリスの数に依らない。
+	if _, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{Caller: callerOf("bob"), PartnerID: "alice", SendID: sendID1, Body: "a"}); err != nil {
+		t.Errorf("ボブの送信が、アリスの上限で拒否された: %v", err)
+	}
+}
+
+// RC-11: 上限は、相手と本文の検証より先に判定する。上限に達している間の応答は、相手の有無と、本文の正否に依らない。
+// 判定を通った要求は、その後に、検証で拒否されても、数える。
+func TestSendMessage_RateLimitBeforeValidation(t *testing.T) {
+	invalid := map[string]func(*inport.SendMessageInput){
+		"存在しない相手": func(in *inport.SendMessageInput) { in.PartnerID = "dave" },
+		"自分自身":    func(in *inport.SendMessageInput) { in.PartnerID = "alice" },
+		"正しくない本文": func(in *inport.SendMessageInput) { in.Body = "" },
+	}
+	for name, mutate := range invalid {
+		t.Run(name, func(t *testing.T) {
+			in := inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a"}
+			mutate(&in)
+
+			// 達していない場合は、数えてから、検証で拒否する。
+			fx := newFixture()
+			_, err := fx.sendMessage().Execute(ctx, in)
+			var rej *inport.RejectedError
+			if !errors.As(err, &rej) || rej.Reason == inport.ReasonRateLimited {
+				t.Fatalf("検証で拒否されていない: %v", err)
+			}
+			if len(fx.limiter.taken) != 1 {
+				t.Errorf("検証で拒否された要求を、数えていない: %+v", fx.limiter.taken)
+			}
+
+			// 達している場合は、上限を超えた正しい送信と、同じ応答である。
+			fx = newFixture()
+			fx.limiter.exceeded[sendLimitKey] = true
+			_, err = fx.sendMessage().Execute(ctx, in)
+			wantRejected(t, err, inport.ReasonRateLimited)
+		})
+	}
+}
+
+// RC-11: 既に保管している送信の送り直しは、上限を判定せず、数えず、上限に達していても、完了を返す。
+func TestSendMessage_SameSendIsNotCounted(t *testing.T) {
+	fx := newFixture()
+	uc := fx.sendMessage()
+	first, err := uc.Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.limiter.exceeded[sendLimitKey] = true
+	fx.calls = nil
+	got, err := uc.Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a"})
+	if err != nil {
+		t.Fatalf("上限に達している間の送り直しが、完了にならなかった: %v", err)
+	}
+	if got != first {
+		t.Errorf("最初に保管したメッセージが返っていない: got %+v, want %+v", got, first)
+	}
+	if slices.Contains(fx.calls, "limiter.take") {
+		t.Errorf("送り直しで、上限を判定した: %v", fx.calls)
+	}
+}
+
+// RC-18、RL-31: 上限を判定できなかった場合は、処理の失敗とし、保管も、配信も、行わない。
+func TestSendMessage_RateLimitFailure(t *testing.T) {
+	fx := newFixture()
+	fx.limiter.takeErr = errors.New("障害")
+	_, err := fx.sendMessage().Execute(ctx, inport.SendMessageInput{Caller: callerOf("alice"), PartnerID: "bob", SendID: sendID1, Body: "a"})
+	wantFailure(t, err)
+	if want := []string{"find"}; !slices.Equal(fx.events, want) {
+		t.Errorf("判定できなかったのに、保管、または、配信を呼んだ: %v", fx.events)
+	}
+	if len(fx.recorder.events) != 0 {
+		t.Errorf("判定できなかったのに、上限の超過を記録した: %+v", fx.recorder.events)
 	}
 }
