@@ -40,6 +40,7 @@ const KNOWN_REASONS: readonly RejectReason[] = [
   'body_invalid_char',
   'partner_is_self',
   'partner_not_found',
+  'rate_limited',
 ];
 
 export type ChatDeps = {
@@ -877,9 +878,11 @@ export class Chat {
   }
 
   // 送り直す。同じ送信の識別子、同じ本文のまま、送信を求め直す(WS-D2)。
+  // 送り直せるのは、送信できなかった送信と、上限を超えて拒否された送信である。ほかの拒否(本文、相手)は、
+  // 同じ内容を送り直しても通らないが、上限は、時間を置けば通る。時間を置いて、自動で送り直すことは、しない(RC-D4)。
   retry(sendId: string): void {
     const target = this.state.outgoing.find((o) => o.sendId === sendId);
-    if (!target || target.status !== 'failed') return;
+    if (!target || !canRetry(target)) return;
     this.replaceOutgoing(sendId, { sendId, body: target.body, status: 'sending' });
     this.dispatch(sendId, target.body);
   }
@@ -1020,6 +1023,11 @@ function toFormError(result: Result<unknown>, known: readonly FormError[]): Form
     return result.reason as FormError;
   }
   return 'unavailable';
+}
+
+// 送り直せる送信か。
+function canRetry(o: Outgoing): boolean {
+  return o.status === 'failed' || (o.status === 'rejected' && o.reason === 'rate_limited');
 }
 
 function toRejectReason(code: string): RejectReason {

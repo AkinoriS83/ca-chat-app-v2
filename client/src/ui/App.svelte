@@ -104,6 +104,18 @@
       {ontologin}
     />
   {:else if view.me}
+    <!-- 配信の接続の表示。知らせの領域は、チャットの画面にいる間、常に置き、中身だけを替える。
+         領域を、中身と同時に加えると、読み上げる道具に、伝わらないことがあるためである。
+         切れている間は、文言を示し、復帰した後は、画面には見えない文言を、読み上げる道具にだけ伝える。
+         ページを送っても、見える位置に留める。表示言語を選ぶ操作は、この領域の外にある -->
+    <div role="status" class="connection" class:lost={view.connection === 'lost'}>
+      {#if view.connection === 'lost'}
+        <p>{t.connection.lost}</p>
+      {:else if view.connection === 'restored'}
+        <p class="visually-hidden">{t.connection.restored}</p>
+      {/if}
+    </div>
+
     <section aria-labelledby="me-heading" class="me">
       <h2 id="me-heading">{t.me.heading}</h2>
       <p>
@@ -248,6 +260,38 @@
   :global(:where(main) h2) {
     font-size: 1rem;
     margin: 1rem 0 0.5rem;
+  }
+
+  .connection {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+  }
+
+  .connection.lost {
+    margin: 0 0 0.5rem;
+    padding: 0.4rem 0.7rem;
+    border: 1px solid #d4a72c;
+    border-radius: 0.4rem;
+    background: #fff8c5;
+  }
+
+  .connection p {
+    margin: 0;
+    font-size: 0.9rem;
+  }
+
+  /* 画面には見えず、読み上げる道具には伝わる。 */
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
   }
 
   .me p {

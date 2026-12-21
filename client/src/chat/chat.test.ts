@@ -891,6 +891,58 @@ describe('送信', () => {
     expect(transport.sends).toHaveLength(1);
   });
 
+  it('上限を超えた拒否は、送り直せる送信として示し、送り直しは、同じ識別子と、同じ本文を使う(RC-12)', async () => {
+    await openConversation();
+    chat.send('上限を超えた本文');
+    transport.lastSend().result.resolve({ kind: 'rejected', reason: 'rate_limited' });
+    await settle();
+    expect(chat.getState().outgoing).toEqual([
+      { sendId: 'send-1', body: '上限を超えた本文', status: 'rejected', reason: 'rate_limited' },
+    ]);
+    // 時間を置いても、自動では、送り直さない(RC-D4)。
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(transport.sends).toHaveLength(1);
+
+    chat.retry('send-1');
+    expect(chat.getState().outgoing).toEqual([{ sendId: 'send-1', body: '上限を超えた本文', status: 'sending' }]);
+    expect(transport.sends).toHaveLength(2);
+    expect(transport.lastSend()).toMatchObject({ partner: BOB.id, sendId: 'send-1', body: '上限を超えた本文' });
+
+    transport.lastSend().result.resolve({
+      kind: 'ok',
+      value: message(1, { senderId: ALICE.id, body: '上限を超えた本文', sendId: 'send-1' }),
+    });
+    await settle();
+    expect(chat.getState().outgoing).toEqual([]);
+    expect(chat.getState().messages.map((m) => m.body)).toEqual(['上限を超えた本文']);
+  });
+
+  it('上限を超えた拒否の後に、送り直して、再び拒否された場合は、再び送り直せる', async () => {
+    await openConversation();
+    chat.send('a');
+    transport.lastSend().result.resolve({ kind: 'rejected', reason: 'rate_limited' });
+    await settle();
+    chat.retry('send-1');
+    transport.lastSend().result.resolve({ kind: 'rejected', reason: 'rate_limited' });
+    await settle();
+    expect(chat.getState().outgoing[0]).toMatchObject({ status: 'rejected', reason: 'rate_limited' });
+    chat.retry('send-1');
+    expect(transport.sends).toHaveLength(3);
+  });
+
+  it.each(['body_invalid_char', 'partner_not_found', 'forbidden'])(
+    '上限のほかの拒否(%s)は、送り直せない',
+    async (reason) => {
+      await openConversation();
+      chat.send('a');
+      transport.lastSend().result.resolve({ kind: 'rejected', reason });
+      await settle();
+      chat.retry('send-1');
+      expect(transport.sends).toHaveLength(1);
+      expect(chat.getState().outgoing[0]?.status).toBe('rejected');
+    },
+  );
+
   it('送信できなかったことを示した後に、完了が届いた場合は、完了したメッセージとして示す(WS-10)', async () => {
     await openConversation();
     chat.send('遅れて完了する本文');

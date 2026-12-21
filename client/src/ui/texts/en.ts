@@ -9,6 +9,10 @@ export const en: Texts = {
   languageChoice: 'Display language',
   loading: 'Loading',
   tryAgain: 'Try again',
+  connection: {
+    lost: 'The connection to the server was lost. Trying to reconnect',
+    restored: 'The connection to the server was restored',
+  },
   login: {
     heading: 'Log in',
     contact: 'Email address',
@@ -82,6 +86,7 @@ export const en: Texts = {
       body_too_long: 'The message exceeds the maximum length (4,000 characters)',
       body_empty: 'The message is empty',
       body_invalid_char: 'The message contains characters that are not allowed',
+      rate_limited: 'You have reached the limit on sending messages. Wait a while, then send it again',
       other: 'The message was rejected',
     },
     retry: 'Send again',

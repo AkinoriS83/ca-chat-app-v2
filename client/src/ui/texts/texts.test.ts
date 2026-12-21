@@ -38,9 +38,11 @@ describe('ML-09: 理由の区別と、文言の中の値', () => {
     distinct(Object.values(t.formError));
     distinct(Object.values(t.fieldError));
     distinct(Object.values(t.conversation.reject));
-    // 送信の拒否は、本文の3つの理由と、そのほかを区別する。
-    const reasons: RejectReason[] = ['body_empty', 'body_too_long', 'body_invalid_char', 'other'];
+    // 送信の拒否は、本文の3つの理由と、上限の超過と、そのほかを区別する。
+    const reasons: RejectReason[] = ['body_empty', 'body_too_long', 'body_invalid_char', 'rate_limited', 'other'];
     distinct(reasons.map((r) => t.conversation.reject[rejectText(r)]));
+    // 切断と、復帰(RC-19)。
+    distinct([t.connection.lost, t.connection.restored]);
     // 一覧がない場合と、取得できなかった場合。履歴の5つの文言(CL-24)。
     distinct([t.conversations.empty, t.conversations.failed]);
     distinct([
@@ -52,7 +54,11 @@ describe('ML-09: 理由の区別と、文言の中の値', () => {
     ]);
   });
 
-  it('送信の拒否の、本文の3つのほかの理由は、そのほかの文言を引く', () => {
+  it('送信の拒否の、上限の超過は、それ自身の文言を引く', () => {
+    expect(rejectText('rate_limited')).toBe('rate_limited');
+  });
+
+  it('送信の拒否の、本文の3つと、上限の超過のほかの理由は、そのほかの文言を引く', () => {
     expect(rejectText('partner_is_self')).toBe('other');
     expect(rejectText('partner_not_found')).toBe('other');
     expect(rejectText(undefined)).toBe('other');

@@ -31,6 +31,7 @@ export type RejectReason =
   | 'body_invalid_char'
   | 'partner_is_self'
   | 'partner_not_found'
+  | 'rate_limited' // 送信の回数が、上限を超えた。この理由の場合に限り、送り直せる
   | 'other';
 
 // 完了を待っている、または、完了しなかった送信。会話の順序には、含めない(WS-D3)。

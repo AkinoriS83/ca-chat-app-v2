@@ -9,6 +9,10 @@ export const ja: Texts = {
   languageChoice: '表示言語',
   loading: '読み込んでいます',
   tryAgain: 'もう一度試す',
+  connection: {
+    lost: 'サーバーとの接続が、切れています。再接続を試みています',
+    restored: 'サーバーとの接続が、戻りました',
+  },
   login: {
     heading: 'ログイン',
     contact: 'メールアドレス',
@@ -80,6 +84,7 @@ export const ja: Texts = {
       body_too_long: '本文が、長さの上限(4,000文字)を超えています',
       body_empty: '本文が、空です',
       body_invalid_char: '本文に、使えない文字が含まれています',
+      rate_limited: '送信の回数が、上限を超えました。時間を置いて、送り直してください',
       other: '送信が、拒否されました',
     },
     retry: '送り直す',

@@ -116,7 +116,8 @@
             : t.conversation.sendFailed}
         </p>
         <div class="actions">
-          {#if item.status === 'failed'}
+          <!-- 送り直せるのは、送信できなかった送信と、上限を超えて拒否された送信である(状態と手順の retry と同じ条件) -->
+          {#if item.status === 'failed' || item.reason === 'rate_limited'}
             <button type="button" onclick={() => onretry(item.sendId)}>{t.conversation.retry}</button>
           {/if}
           <button type="button" onclick={() => ondismiss(item.sendId)}>{t.conversation.dismiss}</button>
