@@ -65,6 +65,7 @@
 
 - 2026-12-22 に、AIが、`github.com/coder/websocket` v1.8.16(`server/go.mod` が固定している版)のソースコードを読んで、次を確かめた。
   - `Conn.Ping` は、ping を送り、渡した `ctx` が終わるまで、pong を待つ。待ちが尽きた場合は、エラーを返し、接続は、閉じない(`conn.go`)。閉じるのは、呼び出した側である。
+  - `Conn.Ping` の、ping の書き込み(ほかの書き込みの順番待ちを含む)は、渡した `ctx` に依らず、5秒で打ち切られ、エラーになる(`write.go` の `writeControl`。実装の手順で、読んで確かめた)。端末が、データを受け取らず、書き込みが進まない場合は、応答を待つ時間より早く、閉じることになる。
   - `CloseRead` は、読み取りを続け、ping、pong、閉じる合図に応じる。コメントは、「This means c.Ping and c.Close will still work as expected.」とする(`read.go`)。
   - 読み取りのほかの操作は、並行して呼べる(`conn.go` の「All methods may be called concurrently except for Reader and Read.」)。
 - 2026-12-22 に、AIが、使い捨てのプログラムで、次を試した。プログラムは、リポジトリに残していない。

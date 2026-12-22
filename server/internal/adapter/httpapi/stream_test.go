@@ -375,3 +375,133 @@ func TestStreamSink_PresenceOverflow(t *testing.T) {
 		t.Fatal("あふれたことが、記録されていない")
 	}
 }
+
+// PS-03: ping に応えない接続を、間隔と、待つ時間の和のうちに閉じ、登録を解除する。
+// 応答を待つ間も、メッセージと、合図の書き込みを、止めない。
+func TestStream_ClosesUnresponsiveConnection(t *testing.T) {
+	fx := newFixture(t)
+	const interval, timeout = 200 * time.Millisecond, time.Second
+	fx.handler.pingInterval, fx.handler.pingTimeout = interval, timeout
+	fx.handler.aliveInterval = 50 * time.Millisecond
+	ctx := testContext(t)
+
+	pinged := make(chan struct{}, 100)
+	dialed := time.Now()
+	conn, resp, err := websocket.Dial(ctx, startServer(t, fx)+"/api/stream?mark=mark-bob", &websocket.DialOptions{
+		// 読み取りは続けるが、ping に、応えない。
+		OnPingReceived: func(context.Context, []byte) bool {
+			pinged <- struct{}{}
+			return false
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	sink := fx.subscribe.waitSink(t, 0)
+
+	delivered := make(chan struct{})
+	go func() {
+		defer close(delivered)
+		select {
+		case <-pinged:
+			sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: 1})
+		case <-ctx.Done():
+		}
+	}()
+	// ping を受け取った後に渡したメッセージと、その後の合図が、閉じるまでの間に届く。
+	message, aliveAfter := false, 0
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			break
+		}
+		switch {
+		case strings.HasPrefix(string(data), `{"type":"message"`):
+			message = true
+		case message:
+			aliveAfter++
+		}
+	}
+	elapsed := time.Since(dialed)
+	<-delivered
+	if ctx.Err() != nil {
+		t.Fatal("応えない接続が、閉じられなかった")
+	}
+	fx.subscribe.waitCancelled(t)
+	if !message || aliveAfter == 0 {
+		t.Errorf("応答を待つ間の書き込みが、止まった: メッセージ %v、合図 %d 回", message, aliveAfter)
+	}
+	if elapsed < interval+timeout {
+		t.Errorf("待つ時間より、早く閉じた: %v", elapsed)
+	}
+	// 時間の揺れを見込む。
+	if limit := interval + timeout + 2*time.Second; elapsed > limit {
+		t.Errorf("閉じるのが、遅い: %v(上限 %v)", elapsed, limit)
+	}
+}
+
+// PS-03: 端末が、何も読み取らない(接続は、閉じられていない)場合も、閉じて、登録を解除する。
+func TestStream_ClosesConnectionThatStopsReading(t *testing.T) {
+	fx := newFixture(t)
+	fx.handler.pingInterval, fx.handler.pingTimeout = 50*time.Millisecond, 200*time.Millisecond
+	ctx := testContext(t)
+	dial(t, ctx, startServer(t, fx)+"/api/stream?mark=mark-bob")
+	fx.subscribe.waitSink(t, 0)
+	fx.subscribe.waitCancelled(t)
+}
+
+// PS-03: ping に応え続ける接続は、メッセージがないまま、5分に当たる回数の ping の間、閉じない。
+func TestStream_KeepsResponsiveConnection(t *testing.T) {
+	fx := newFixture(t)
+	const pings = int(5 * time.Minute / streamPingInterval)
+	fx.handler.pingInterval, fx.handler.pingTimeout = 20*time.Millisecond, 5*time.Second
+	ctx := testContext(t)
+
+	enough := make(chan struct{})
+	count := 0 // 読み取りの中だけで、呼ばれる
+	conn, resp, err := websocket.Dial(ctx, startServer(t, fx)+"/api/stream?mark=mark-bob", &websocket.DialOptions{
+		OnPingReceived: func(context.Context, []byte) bool {
+			// 最後の回の後に、もう1度届くことで、最後の回の応答が、受け取られたことを確かめる。
+			if count++; count == pings+1 {
+				close(enough)
+			}
+			return true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	sink := fx.subscribe.waitSink(t, 0)
+
+	read := make(chan error, 1)
+	go func() {
+		_, data, err := conn.Read(ctx)
+		if err == nil && !strings.HasPrefix(string(data), `{"type":"message"`) {
+			t.Errorf("知らないものが届いた: %s", data)
+		}
+		read <- err
+	}()
+	select {
+	case <-enough:
+	case err := <-read:
+		t.Fatalf("応え続ける接続が、閉じられた: %v", err)
+	}
+	select {
+	case <-fx.subscribe.cancelled:
+		t.Fatal("応え続ける接続の登録が、解除された")
+	default:
+	}
+	// 接続は、使える。
+	sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: 1})
+	if err := <-read; err != nil {
+		t.Fatalf("ping の後のメッセージが、届かない: %v", err)
+	}
+}
