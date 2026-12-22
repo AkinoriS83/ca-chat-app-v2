@@ -35,6 +35,8 @@ export type Texts = {
   empty: string;
   conversations: string; // 会話の一覧の見出しと、名前
   noConversations: string;
+  online: string; // 相手のプレゼンス
+  offline: string;
   older: string; // 遡る操作
   noOlder: string;
   messages: string;
@@ -82,6 +84,8 @@ export const TEXTS: Record<Lang, Texts> = {
     empty: 'メッセージは、まだありません',
     conversations: '会話の一覧',
     noConversations: '会話は、まだありません。相手を特定すると、始められます',
+    online: 'オンライン',
+    offline: 'オフライン',
     older: '以前のメッセージを表示',
     noOlder: 'これより古いメッセージは、ありません',
     messages: 'メッセージ',
@@ -127,6 +131,8 @@ export const TEXTS: Record<Lang, Texts> = {
     empty: 'No messages yet',
     conversations: 'Conversations',
     noConversations: 'No conversations yet. Find a user to start one',
+    online: 'Online',
+    offline: 'Offline',
     older: 'Show older messages',
     noOlder: 'There are no older messages',
     messages: 'Messages',

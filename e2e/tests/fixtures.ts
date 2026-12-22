@@ -340,6 +340,16 @@ export function uiFor(t: Texts) {
     await expect.poll(() => listed(page)).toEqual(partners.map((p) => `${p.displayName} ${p.handle}`));
   }
 
+  // 一覧の、相手との会話に示された、プレゼンス。
+  function presenceInList(page: Page, partner: User): Locator {
+    return conversationList(page).getByRole('button').filter({ hasText: partner.handle }).locator('.presence');
+  }
+
+  // 開いている会話に示された、相手のプレゼンス。
+  function presenceInConversation(page: Page, partner: User): Locator {
+    return page.getByRole('region', { name: t.conversationWith(partner.displayName) }).locator('.presence');
+  }
+
   // 一覧から、会話を開く。履歴の応答が、届くまで待つ。
   async function openFromList(page: Page, partner: User): Promise<void> {
     const history = page.waitForResponse(
@@ -372,6 +382,8 @@ export function uiFor(t: Texts) {
     conversationList,
     listed,
     expectConversations,
+    presenceInList,
+    presenceInConversation,
     openFromList,
   };
 }
