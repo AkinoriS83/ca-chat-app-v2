@@ -98,6 +98,18 @@ func (a *app) waitOffline(t *testing.T, conn *websocket.Conn, user string) {
 	wantPresence(t, conn, user, false)
 }
 
+// passTimeAfterClose は、接続を閉じた後に、変化が届かないことを確かめる前に、時間を進める。
+//
+// 解除が済んだことは、テストから待てない(waitOffline)。1度に進めると、解除が、その後になった回は、
+// 誤って始まった猶予が、テストの中で終わらず、誤りを見逃す。このため、短い実時間の待ちを挟んで、繰り返し進める。
+func (a *app) passTimeAfterClose() {
+	a.t.Helper()
+	for range 20 {
+		time.Sleep(5 * time.Millisecond)
+		a.passTime(time.Minute)
+	}
+}
+
 // PS-01、PS-02: 接続が成り立つと、相手に、オンラインが届く。閉じると、30秒の直前までは、届かず、その後、オフラインが届く。
 func TestPresence_OnlineAndGrace(t *testing.T) {
 	a := startApp(t)
@@ -135,8 +147,7 @@ func TestPresence_NoChangeWhileConnected(t *testing.T) {
 
 	alice.stream()
 	_ = reopened.CloseNow()
-	a.passTime(time.Minute)
-	a.passTime(time.Minute)
+	a.passTimeAfterClose()
 	wantNoPresence(t, watching, alice, bob, id3)
 }
 
