@@ -4,7 +4,7 @@
 import type { Attempt, Sync } from './attempt';
 import { fetchWithin, isSessionInvalid } from './request';
 import type { StoreFor } from './store';
-import type { ChatState, Conversation, Message, Page, Transport } from './types';
+import type { ChatState, Conversation, Message, Page, Presence, Transport } from './types';
 
 // 一覧が書ける、状態の項目。
 type Own = 'conversations' | 'conversationList' | 'moreConversations';
@@ -12,6 +12,8 @@ type Patch = Partial<Pick<ChatState, Own>>;
 
 // 窓口から受け取る関数。
 export type ListEvents = {
+  // 取得の結果を当てるときに、添えられていたプレゼンスを渡す。捨てる結果からは、呼ばない。
+  presencesFetched: (presences: Presence[]) => void;
   // ログイン状態を失った。
   sessionLost: () => void;
 };
@@ -74,6 +76,7 @@ export class ConversationList {
           return;
         }
         this.moreAfter = result.value.next;
+        this.events.presencesFetched(result.value.presences);
         this.mergeConversations(result.value.items, {
           moreConversations: result.value.next === null ? 'none' : 'available',
         });
@@ -108,6 +111,7 @@ export class ConversationList {
           sync.fail();
           return;
         }
+        this.events.presencesFetched(result.value.presences);
         this.replaceList(result.value);
         sync.done();
       },
@@ -225,6 +229,7 @@ export class ConversationList {
           return;
         }
         if (initial) this.moreAfter = result.value.next;
+        this.events.presencesFetched(result.value.presences);
         this.mergeConversations(
           result.value.items,
           initial

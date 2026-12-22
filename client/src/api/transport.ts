@@ -2,7 +2,18 @@
 // 要求は、同じオリジンの、相対の経路へ送る(ADR-0005)。ログイン状態を示す資格(Cookie)は、ブラウザが付ける。
 // このプログラムは、資格を読めず、扱わない(ADR-0013)。
 
-import type { Conversation, Field, Message, Page, Profile, Result, Transport } from '../chat/types';
+import type {
+  Conversation,
+  ConversationPage,
+  Field,
+  HistoryPage,
+  Message,
+  Page,
+  Presence,
+  Profile,
+  Result,
+  Transport,
+} from '../chat/types';
 
 // ログイン状態を見分ける値を、要求に入れる場所。操作の要求は、ヘッダーに、配信の接続の要求は、問い合わせの引数に入れる。
 // ブラウザは、WebSocket の接続の要求に、ヘッダーを加えられないためである。
@@ -42,12 +53,25 @@ function isMessage(value: unknown): value is Message {
   );
 }
 
-function isConversation(value: unknown): value is Conversation {
+function isPresence(value: unknown): value is Presence {
+  return (
+    isRecord(value) &&
+    typeof value.userId === 'string' &&
+    typeof value.online === 'boolean' &&
+    typeof value.seq === 'number'
+  );
+}
+
+// 応答の中の、1つの会話。相手のプレゼンスが、添えられている。
+type ConversationEntry = Conversation & { presence: Presence };
+
+function isConversationEntry(value: unknown): value is ConversationEntry {
   return (
     isRecord(value) &&
     isProfile(value.partner) &&
     typeof value.lastPosition === 'number' &&
-    typeof value.lastSentAt === 'string'
+    typeof value.lastSentAt === 'string' &&
+    isPresence(value.presence)
   );
 }
 
@@ -59,6 +83,26 @@ function parsePage<T>(body: unknown, key: string, isItem: (value: unknown) => va
   if (!Array.isArray(items) || !items.every(isItem)) return undefined;
   if (body.next !== null && typeof body.next !== 'string') return undefined;
   return { items, next: body.next };
+}
+
+// 一覧の応答。プレゼンスは、番号を、画面に示す状態に含めないために、会話から分ける。
+function parseConversations(body: unknown): ConversationPage | undefined {
+  const page = parsePage(body, 'conversations', isConversationEntry);
+  if (!page) return undefined;
+  return {
+    items: page.items.map(({ partner, lastPosition, lastSentAt }) => ({ partner, lastPosition, lastSentAt })),
+    next: page.next,
+    presences: page.items.map((entry) => entry.presence),
+  };
+}
+
+// 履歴の応答。presence は、プレゼンスか null でなければ、処理の失敗とする(項目がない場合を含む)。
+function parseHistory(body: unknown): HistoryPage | undefined {
+  const page = parsePage(body, 'messages', isMessage);
+  if (!page || !isRecord(body)) return undefined;
+  const { presence } = body;
+  if (presence !== null && !isPresence(presence)) return undefined;
+  return { ...page, presence };
 }
 
 // 成功の応答のうち、内容を使わないもの(本体は、空のオブジェクト)。
@@ -176,16 +220,12 @@ export function createTransport(): Transport {
 
     listConversations(after, signal) {
       const query = after === null ? '' : `?after=${encodeURIComponent(after)}`;
-      return request('GET', `/api/conversations${query}`, (body) => parsePage(body, 'conversations', isConversation), {
-        signal,
-      });
+      return request('GET', `/api/conversations${query}`, parseConversations, { signal });
     },
 
     readHistory(partner, before, signal) {
       const query = before === null ? '' : `?before=${encodeURIComponent(before)}`;
-      return request('GET', messagesPath(partner) + query, (body) => parsePage(body, 'messages', isMessage), {
-        signal,
-      });
+      return request('GET', messagesPath(partner) + query, parseHistory, { signal });
     },
 
     sendMessage(partner, sendId, body) {
@@ -218,6 +258,8 @@ export function createTransport(): Transport {
           handlers.onAlive();
         } else if (frame.type === 'message' && isMessage(frame.message)) {
           handlers.onMessage(frame.message);
+        } else if (frame.type === 'presence' && isPresence(frame.presence)) {
+          handlers.onPresence(frame.presence);
         } else if (frame.type === 'session_invalidated') {
           handlers.onInvalidated();
         }

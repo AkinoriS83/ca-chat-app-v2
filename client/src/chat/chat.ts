@@ -1,7 +1,7 @@
 // 状態と手順の窓口。1つのタブの状態を持ち、利用者の操作と、通信の結果に応じて、状態を進める。
 // Svelte と、ブラウザの通信の機能に依らない。ui/ と api/ を、import しない(ADR-0004)。
 //
-// 手順は、4つの部分(画面の操作、接続、一覧、開いている会話)が持つ。窓口は、公開のメソッドを、部分へ取り次ぎ、
+// 手順は、5つの部分(画面の操作、接続、一覧、開いている会話、プレゼンス)が持つ。窓口は、公開のメソッドを、部分へ取り次ぎ、
 // 部分をまたがる出来事を配る。部分どうしは、互いの操作を呼ばず、互いの値を読まない(試みへ結果を返す呼び出しを除く。
 // attempt.ts)。状態の置き場は、1つであり、部分が書けるのは、持ち分の項目だけである。me と、画面を替えるときの、
 // すべての項目は、窓口だけが書く。
@@ -10,7 +10,8 @@ import { Connection } from './connection';
 import { OpenConversation } from './conversation';
 import { ConversationList } from './list';
 import { Operations } from './operations';
-import { noConversation, noList, Store } from './store';
+import { PresenceBoard } from './presence';
+import { noConversation, noList, noPresence, Store } from './store';
 import type { ChatState, Language, Profile, Transport } from './types';
 
 // 公開している定数。置き場所は、使う部分と、共通の補助である。
@@ -30,11 +31,13 @@ export class Chat {
   private readonly connection: Connection;
   private readonly list: ConversationList;
   private readonly conversation: OpenConversation;
+  private readonly presence: PresenceBoard;
 
   // 部分を作って、つなぐ。部分に渡す関数が、またがる出来事の配り方である。行う順を、変えない。
   constructor(private readonly deps: ChatDeps) {
     const { transport, newSendId } = deps;
     const sessionLost = () => this.sessionLost();
+    this.presence = new PresenceBoard(this.store);
     this.operations = new Operations(this.store, transport, {
       enterChat: (me) => this.enterChat(me),
       // 相手を特定した。会話を開く。
@@ -42,8 +45,11 @@ export class Chat {
       sessionLost,
     });
     this.connection = new Connection(this.store, transport, {
-      // 接続が成り立った。一覧、会話の順に、試みを渡す。
+      // 接続が成り立った。プレゼンスの番号を捨ててから、一覧、会話の順に、試みを渡す。
+      // 番号を比べられるのは、この後に求めた取得と、この接続で届いた変化の間だけである。成り立つ前に求めた取得の結果は、
+      // 一覧と、会話が、自分の目印で捨てる(ADR-0026)。
       established: (attempt) => {
+        this.presence.forgetSeqs();
         this.list.sync(attempt);
         this.conversation.sync(attempt);
       },
@@ -57,12 +63,20 @@ export class Chat {
         this.conversation.merge(message);
         this.list.merge(message);
       },
+      // プレゼンスの変化が届いた。
+      presenceChanged: (presence) => this.presence.apply([presence]),
       sessionLost,
     });
-    this.list = new ConversationList(this.store, transport, { sessionLost });
+    this.list = new ConversationList(this.store, transport, {
+      // 一覧の取得の結果に、プレゼンスが添えられていた。
+      presencesFetched: (presences) => this.presence.apply(presences),
+      sessionLost,
+    });
     this.conversation = new OpenConversation(this.store, transport, {
       // 送信が完了した。一覧に当てる。
       sent: (message) => this.list.merge(message),
+      // 会話を開く取得の結果に、プレゼンスが添えられていた。
+      presenceFetched: (presence) => this.presence.apply([presence]),
       sessionLost,
       newSendId,
     });
@@ -167,6 +181,7 @@ export class Chat {
     this.connection.reset();
     this.conversation.reset();
     this.list.reset();
+    this.presence.forgetSeqs();
     this.store.update({
       screen: 'chat',
       me,
@@ -175,6 +190,7 @@ export class Chat {
       formError: null,
       invalidFields: [],
       ...noList,
+      ...noPresence,
       ...noConversation,
       connection: 'none',
     });
@@ -194,6 +210,7 @@ export class Chat {
     this.operations.discard();
     this.conversation.reset();
     this.list.reset();
+    this.presence.forgetSeqs();
     this.store.update({
       screen: 'login',
       me: null,
@@ -203,6 +220,7 @@ export class Chat {
       invalidFields: [],
       requestAccepted: false,
       ...noList,
+      ...noPresence,
       ...noConversation,
       connection: 'none',
     });

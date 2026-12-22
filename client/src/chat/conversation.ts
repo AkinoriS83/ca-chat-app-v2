@@ -5,7 +5,7 @@
 import type { Attempt, Sync } from './attempt';
 import { fetchWithin, isSessionInvalid, WAIT_MS } from './request';
 import type { StoreFor } from './store';
-import type { Message, Outgoing, Page, Profile, RejectReason, Result, Transport } from './types';
+import type { HistoryPage, Message, Outgoing, Presence, Profile, RejectReason, Result, Transport } from './types';
 
 // 本文の長さの上限(符号位置の数)。端末が持つ、検証の写しは、これだけである。正は、サーバーである。
 export const MAX_BODY_LENGTH = 4000;
@@ -26,6 +26,8 @@ type Own = 'partner' | 'history' | 'older' | 'messages' | 'outgoing' | 'inputErr
 export type ConversationEvents = {
   // 送信が完了した。開いている会話に当てた後に、呼ぶ。
   sent: (message: Message) => void;
+  // 会話を開く取得の結果を当てるときに、プレゼンスが添えられていれば、渡す。捨てる結果からは、呼ばない。
+  presenceFetched: (presence: Presence) => void;
   // ログイン状態を失った。
   sessionLost: () => void;
   // 送信の識別子を作る。
@@ -237,7 +239,7 @@ export class OpenConversation {
   }
 
   // 会話を開く取得(起点なし)を求める。戻り値は、求めた時点の目印であり、結果を当てる前に、今のものと比べる。
-  private fetchHeadOfConversation(partner: Profile, done: (result: Result<Page<Message>>) => void): number {
+  private fetchHeadOfConversation(partner: Profile, done: (result: Result<HistoryPage>) => void): number {
     this.headGen++;
     const gen = this.headGen;
     fetchWithin((signal) => this.transport.readHistory(partner.id, null, signal), done);
@@ -249,7 +251,8 @@ export class OpenConversation {
   // 会話を開く取得が、まだ成功していない場合と、結果の最も古い位置が、基準の次の位置より後ろにある場合
   // (前に示していたものとの間に、取得していないメッセージがある)は、置き換える。結果より古い位置のメッセージを取り除き、
   // 遡るための起点と、遡れるかどうかを、結果のものにする。そのほかの場合は、加える。起点と、遡る操作の状態は、変えない。
-  private applyHead(result: Page<Message>): void {
+  private applyHead(result: HistoryPage): void {
+    if (result.presence) this.events.presenceFetched(result.presence);
     const oldest = oldestPosition(result.items);
     const replace =
       this.store.state.history !== 'loaded' ||
