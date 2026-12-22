@@ -470,6 +470,19 @@ func (f *fakeConversations) List(_ context.Context, user domain.UserID, after *d
 	return out, nil
 }
 
+// Partners は、出力ポートの約束の通りに、convs の相手を、すべて返す。
+func (f *fakeConversations) Partners(_ context.Context, user domain.UserID) ([]domain.UserID, error) {
+	*f.calls = append(*f.calls, "conversations.partners:"+string(user))
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := []domain.UserID{}
+	for _, c := range f.convs[user] {
+		out = append(out, c.Partner.ID)
+	}
+	return out, nil
+}
+
 type delivered struct {
 	recipients []domain.UserID
 	msg        domain.Message

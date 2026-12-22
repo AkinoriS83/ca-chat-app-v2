@@ -76,7 +76,7 @@ type MessageStore interface {
 	Latest(ctx context.Context, pair domain.Pair, before *int64, limit int) ([]domain.Message, error)
 }
 
-// ConversationDirectory は、会話の一覧を引く。
+// ConversationDirectory は、会話の一覧と、会話の相手を引く。
 type ConversationDirectory interface {
 	// List は、user が含まれる、成立している会話だけを、user から見た形で返す。
 	//   - 並びは、最後のメッセージの送信の日時、相手のIDの順に比べ、どちらも、大きい方を先とする。
@@ -85,6 +85,9 @@ type ConversationDirectory interface {
 	//     after が指す会話は、なくてもよい。after が nil の場合は、起点がない。
 	//   - limit 件までを返す。ない場合は、空を返す。
 	List(ctx context.Context, user domain.UserID, after *domain.ConversationRank, limit int) ([]domain.Conversation, error)
+	// Partners は、user と、会話が成立している、すべての利用者のIDを返す。件数を、限らない。
+	// 順は、定めない。同じ利用者を、重ねて返さず、user を含めない。ない場合は、空を返す。
+	Partners(ctx context.Context, user domain.UserID) ([]domain.UserID, error)
 }
 
 // SecretHasher は、秘密を、復元できない形に変換し、照合する(ADR-0012)。
@@ -138,22 +141,23 @@ type EventKind int
 
 // 出来事の種類の値。
 const (
-	EventLoginSucceeded        EventKind = iota + 1 // ログインの成功
-	EventLoginFailed                                // 照合の失敗
-	EventLogout                                     // ログアウト
-	EventRegistrationCompleted                      // 登録の完了
-	EventSessionRejected                            // ログイン状態がない、または、無効な操作の拒否
-	EventRateLimited                                // 上限の超過
-	EventGuidanceFailed                             // 案内の送信の失敗
+	EventLoginSucceeded         EventKind = iota + 1 // ログインの成功
+	EventLoginFailed                                 // 照合の失敗
+	EventLogout                                      // ログアウト
+	EventRegistrationCompleted                       // 登録の完了
+	EventSessionRejected                             // ログイン状態がない、または、無効な操作の拒否
+	EventRateLimited                                 // 上限の超過
+	EventGuidanceFailed                              // 案内の送信の失敗
+	EventPresenceDeliveryFailed                      // プレゼンスの変化を届ける処理の失敗(PS-15)
 )
 
 // Event は、記録する出来事。入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。
 type Event struct {
 	Kind   EventKind
-	Source string        // 送信元
+	Source string        // 送信元。要求に依らない出来事では、空
 	User   domain.UserID // 分かる場合。分からない場合は、空
 	Limit  string        // 上限の超過の場合の、上限の名前
-	Err    error         // 案内の送信の失敗の場合の、エラー
+	Err    error         // 処理の失敗(案内の送信、プレゼンスの変化を届ける処理)の場合の、エラー
 }
 
 // EventRecorder は、出来事を記録する。

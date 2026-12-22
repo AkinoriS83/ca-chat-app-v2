@@ -11,7 +11,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
 )
 
-// --- 会話の一覧(outport.ConversationDirectory)
+// --- 会話の一覧と、会話の相手(outport.ConversationDirectory)
 
 // Conversations は、outport.ConversationDirectory の実装。
 type Conversations struct {
@@ -66,4 +66,26 @@ LIMIT $4`, string(user), afterMs, afterID, limit)
 		return nil, fmt.Errorf("sqlstore: 会話の一覧を引けなかった: %w", err)
 	}
 	return convs, nil
+}
+
+// Partners は、user と、会話が成立している、すべての利用者のIDを返す(ADR-0026「届ける宛先」)。
+//
+// 会話の行は、最初のメッセージと、同じトランザクションで作る(Messages.Save)ため、行があることが、成立していることである。
+func (s Conversations) Partners(ctx context.Context, user domain.UserID) ([]domain.UserID, error) {
+	ids := []domain.UserID{}
+	err := s.db.Query(ctx, func(scan func(dest ...any) error) error {
+		var id string
+		if err := scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, domain.UserID(id))
+		return nil
+	}, `
+SELECT CASE WHEN c.user_low = $1 THEN c.user_high ELSE c.user_low END
+FROM conversations AS c
+WHERE c.user_low = $1 OR c.user_high = $1`, string(user))
+	if err != nil {
+		return nil, fmt.Errorf("sqlstore: 会話の相手を引けなかった: %w", err)
+	}
+	return ids, nil
 }
