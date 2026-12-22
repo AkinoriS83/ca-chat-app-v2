@@ -17,6 +17,7 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/specs/conversation-list-history.md](docs/specs/conversation-list-history.md) | 会話の一覧と履歴の仕様(フェーズ1の機能スライス。UC-10、UC-11 基本フロー 3)。確定している |
 | [docs/specs/reconnection.md](docs/specs/reconnection.md) | 切断からの復帰の仕様(フェーズ1の機能スライス。UC-13、UC-09 E2、OPS-2)。確定している |
 | [docs/specs/presence.md](docs/specs/presence.md) | プレゼンスの仕様(フェーズ1の機能スライス。UC-12)。確定している |
+| [docs/design/presence.md](docs/design/presence.md) | プレゼンスの詳細設計(これから、どう実装するか)。使い捨てであり、実装の完了後に、削除する |
 | [docs/adr/index.md](docs/adr/index.md) | ADRの一覧(番号、題、スライス、状態、効力、探すための語) |
 | [docs/architecture.md](docs/architecture.md) | アーキテクチャ概要(今、コードが、どうなっているか)。どこに何があるかと、コードの1箇所からは読めない決まり、仮実装の箇所、レビューで確かめる事項。コードから読める形は、写さない |
 | [docs/personal-data.md](docs/personal-data.md) | 取得する個人データの一覧(項目、用途、保管先)。雛形の利用者が、プライバシーポリシーを作る材料とする |
