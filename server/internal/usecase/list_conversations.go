@@ -19,6 +19,7 @@ type ListConversations struct {
 	sessions      outport.SessionStore
 	events        outport.EventRecorder
 	conversations outport.ConversationDirectory
+	delivery      outport.DeliveryRegistry
 	now           func() time.Time
 }
 
@@ -26,8 +27,8 @@ var _ inport.ListConversations = (*ListConversations)(nil)
 
 // NewListConversations は、ListConversations を作る。
 func NewListConversations(sessions outport.SessionStore, events outport.EventRecorder,
-	conversations outport.ConversationDirectory, now func() time.Time) *ListConversations {
-	return &ListConversations{sessions: sessions, events: events, conversations: conversations, now: now}
+	conversations outport.ConversationDirectory, delivery outport.DeliveryRegistry, now func() time.Time) *ListConversations {
+	return &ListConversations{sessions: sessions, events: events, conversations: conversations, delivery: delivery, now: now}
 }
 
 // Execute は、操作している利用者が参加する会話を、並びの順に、50件まで返す。起点があれば、その後ろを返す。
@@ -35,6 +36,7 @@ func NewListConversations(sessions outport.SessionStore, events outport.EventRec
 // 判定は、ログイン状態、起点の形式の順に行う(仕様「判定の順序」)。
 // 返す会話は、操作している利用者で決める。起点は、並びの中の位置としてだけ使い、認可には使わない(ADR-0019)。
 // 続きの有無を知るために、上限より1件多く求め、多い1件は、返さない。
+// 各会話に、相手のプレゼンスを添える。一覧に含まれるのは、会話が成立している相手だけである(PS-13)。
 func (uc *ListConversations) Execute(ctx context.Context, in inport.ListConversationsInput) (inport.ConversationListOutput, error) {
 	session, _, err := resolveSession(ctx, uc.sessions, uc.events, uc.now(), in.Caller)
 	if err != nil {
@@ -57,16 +59,22 @@ func (uc *ListConversations) Execute(ctx context.Context, in inport.ListConversa
 	if more {
 		convs = convs[:conversationListLimit]
 	}
-	outs := make([]inport.ConversationOutput, 0, len(convs))
+	partners := make([]domain.UserID, 0, len(convs))
 	for _, c := range convs {
 		if c.Partner.ID == actor.ID || c.Partner.ID == "" {
 			// 保管が、操作している利用者から見た形でない会話を返した。渡さずに、失敗とする。
 			return inport.ConversationListOutput{}, errors.New("取得した会話の相手が、正しくない")
 		}
+		partners = append(partners, c.Partner.ID)
+	}
+	presences := uc.delivery.Presences(partners)
+	outs := make([]inport.ConversationOutput, 0, len(convs))
+	for _, c := range convs {
 		outs = append(outs, inport.ConversationOutput{
 			Partner:      toProfileOutput(c.Partner),
 			LastPosition: c.LastPosition,
 			LastSentAt:   c.LastSentAt,
+			Presence:     toPresenceOutput(userPresence(c.Partner.ID, presences[c.Partner.ID])),
 		})
 	}
 	result := inport.ConversationListOutput{Conversations: outs}

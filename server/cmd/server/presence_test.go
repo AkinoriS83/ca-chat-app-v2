@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,43 @@ func wantNoPresence(t *testing.T, conn *websocket.Conn, from, tb *tab, sendID st
 	sent := from.send(tb.me.ID, sendID, "確かめるための送信")
 	if f := nextAnyFrame(t, conn); f.Type != "message" || f.Message.Position != sent.Position {
 		t.Fatalf("メッセージより先に、届いた: %+v", f)
+	}
+}
+
+// shown は、tb の一覧が返す、user のプレゼンスを返す。一覧にない場合は、ok が false になる。
+func shown(tb *tab, user string) (p presence, ok bool) {
+	tb.b.a.t.Helper()
+	convs, _ := tb.conversations(nil)
+	for _, c := range convs {
+		if c.Partner.ID == user {
+			return c.Presence, true
+		}
+	}
+	return presence{}, false
+}
+
+// opened は、tb が user との会話を開く取得の応答の、プレゼンスを返す。添えられていない場合は、nil を返す。
+func opened(t *testing.T, tb *tab, user string) *presence {
+	t.Helper()
+	resp := tb.historyRaw(user)
+	var v struct {
+		Presence *presence `json:"presence"`
+	}
+	if err := json.Unmarshal([]byte(resp.body), &v); err != nil || resp.status != http.StatusOK || !strings.Contains(resp.body, `"presence":`) {
+		t.Fatalf("履歴の応答が違う: %d %s", resp.status, resp.body)
+	}
+	return v.Presence
+}
+
+// wantShown は、tb の一覧と、会話を開く取得の、両方が、user の同じプレゼンスを返すことを確かめる。
+func wantShown(t *testing.T, tb *tab, user string, online bool) {
+	t.Helper()
+	listed, ok := shown(tb, user)
+	if !ok || listed.UserID != user || listed.Online != online {
+		t.Errorf("一覧のプレゼンスが違う: %+v(want %s online=%v)", listed, user, online)
+	}
+	if p := opened(t, tb, user); p == nil || *p != listed {
+		t.Errorf("会話を開く取得のプレゼンスが、一覧と違う: %+v、%+v", p, listed)
 	}
 }
 
@@ -71,7 +109,9 @@ func TestPresence_OnlineAndGrace(t *testing.T) {
 	_ = conn.CloseNow()
 	a.passTime(30*time.Second - time.Nanosecond)
 	wantNoPresence(t, watching, alice, bob, id2)
+	wantShown(t, bob, alice.me.ID, true)
 	a.waitOffline(t, watching, alice.me.ID)
+	wantShown(t, bob, alice.me.ID, false)
 
 	// ログイン状態が有効なまま、開き直した場合も、同じである。番号は、進む。
 	alice.b.openTab().stream()
@@ -181,7 +221,7 @@ func TestPresence_Expiry(t *testing.T) {
 	wantPresence(t, watching, alice.me.ID, false)
 }
 
-// PS-06: サーバーを起動し直すと、オフラインから始まり、接続し直した利用者のオンラインが、届く。
+// PS-06、PS-11: サーバーを起動し直すと、オフラインから始まり、接続し直した利用者のオンラインが、届く。
 func TestPresence_Restart(t *testing.T) {
 	a := startAppAt(t, filepath.Join(t.TempDir(), "chat.db"), t.TempDir())
 	alice, bob := pair(a)
@@ -189,10 +229,14 @@ func TestPresence_Restart(t *testing.T) {
 	alice.stream()
 	wantPresence(t, watching, alice.me.ID, true)
 	a.restart()
+	wantShown(t, bob, alice.me.ID, false)
+	wantShown(t, alice, bob.me.ID, false)
 	aliceAgain := alice.stream()
 	watching = bob.stream()
 	wantPresence(t, aliceAgain, bob.me.ID, true)
 	wantNoPresence(t, watching, alice, bob, id2)
+	// 登録より前の変化は、配信に届かず、取得に含まれる(PS-11)。
+	wantShown(t, bob, alice.me.ID, true)
 }
 
 // PS-08、PS-09、PS-13: 変化は、会話が成立している相手の、すべての接続に届く。成立していない相手には、成立するまで届かない。
@@ -293,5 +337,58 @@ func TestPresence_IsNotLogged(t *testing.T) {
 	wantPresence(t, watching, alice.me.ID, false)
 	if got := strings.Count(a.logs.String(), "\n") - before; got != 1 || strings.Contains(a.logs.String(), "presence") {
 		t.Errorf("ログアウトのほかに、記録が増えた: %s", a.logs.String())
+	}
+}
+
+// PS-09、PS-13: 成立していない相手についての応答は、相手がオンラインでも、オフラインでも、同じであり、プレゼンスを含まない。
+// 拒否された送信の後も、同じである。最初の送信が完了すると、双方の取得が、互いの状態を返す。
+func TestPresence_NotShownToOthers(t *testing.T) {
+	a := startApp(t)
+	alice, bob := pair(a)
+	carol := a.user("carol", "キャロル")
+	responses := func() []response {
+		return []response{
+			carol.findRaw("alice_01"),
+			carol.historyRaw(alice.me.ID),
+			carol.olderRaw(alice.me.ID, "5"),
+			carol.sendRaw(alice.me.ID, sendBody(t, id2, "")), // 拒否される
+			carol.conversationsRaw(nil),
+		}
+	}
+	offline := responses()
+	watching := bob.stream()
+	alice.stream()
+	wantPresence(t, watching, alice.me.ID, true)
+	for i, online := range responses() {
+		if !online.same(offline[i]) {
+			t.Errorf("%d番目の応答が、相手の状態で変わる: %d %s / %d %s", i+1, offline[i].status, offline[i].body, online.status, online.body)
+		}
+	}
+	if offline[3].status != http.StatusUnprocessableEntity {
+		t.Errorf("送信が、拒否されていない: %d", offline[3].status)
+	}
+	if p := opened(t, carol, alice.me.ID); p != nil {
+		t.Errorf("成立していない相手のプレゼンスが、返った: %+v", p)
+	}
+	if p := opened(t, alice, carol.me.ID); p != nil {
+		t.Errorf("成立していない相手のプレゼンスが、返った: %+v", p)
+	}
+	if _, ok := shown(alice, carol.me.ID); ok {
+		t.Error("拒否された送信で、会話が、一覧に現れた")
+	}
+
+	resp := carol.sendRaw(alice.me.ID, sendBody(t, id3, "最初"))
+	if resp.status != http.StatusOK || strings.Contains(resp.body, "presence") {
+		t.Errorf("送信の応答が違う: %d %s", resp.status, resp.body)
+	}
+	wantShown(t, carol, alice.me.ID, true)
+	wantShown(t, alice, carol.me.ID, false)
+	// キャロルの一覧が返すのは、成立している相手だけである。
+	if convs, _ := carol.conversations(nil); len(convs) != 1 {
+		t.Errorf("一覧の件数が違う: %+v", convs)
+	}
+	// 遡る取得の応答は、成立した後も、プレゼンスを含まない。
+	if resp := carol.olderRaw(alice.me.ID, "5"); !strings.Contains(resp.body, `"presence":null`) {
+		t.Errorf("遡る取得に、プレゼンスが添えられた: %s", resp.body)
 	}
 }

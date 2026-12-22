@@ -154,6 +154,8 @@ type ReadHistoryInput struct {
 type HistoryOutput struct {
 	Messages []MessageOutput // 会話の順序(古いものが先)
 	Next     string          // より古いメッセージを求める起点。なければ、空
+	// Presence は、相手のプレゼンス。会話を開く取得(起点なし)で、会話が成立している場合にだけ、入れる。そのほかは、nil とする。
+	Presence *PresenceOutput
 }
 
 // ListConversationsInput は、会話の一覧を取得する操作の入力。
@@ -173,8 +175,9 @@ type ConversationListOutput struct {
 // ConversationOutput は、操作した利用者から見た、1つの会話。
 type ConversationOutput struct {
 	Partner      ProfileOutput
-	LastPosition int64     // 最後のメッセージの位置
-	LastSentAt   time.Time // 最後のメッセージの送信の日時
+	LastPosition int64          // 最後のメッセージの位置
+	LastSentAt   time.Time      // 最後のメッセージの送信の日時
+	Presence     PresenceOutput // 相手のプレゼンス
 }
 
 // SubscribeInput は、配信を受け始める操作の入力。

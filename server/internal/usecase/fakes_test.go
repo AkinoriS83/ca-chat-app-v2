@@ -635,11 +635,11 @@ func (fx *fixture) sendMessage() *SendMessage {
 }
 
 func (fx *fixture) readHistory() *ReadHistory {
-	return NewReadHistory(fx.sessions, fx.recorder, fx.users, fx.store, fx.clock.now)
+	return NewReadHistory(fx.sessions, fx.recorder, fx.users, fx.store, fx.delivery, fx.clock.now)
 }
 
 func (fx *fixture) listConversations() *ListConversations {
-	return NewListConversations(fx.sessions, fx.recorder, fx.conversations, fx.clock.now)
+	return NewListConversations(fx.sessions, fx.recorder, fx.conversations, fx.delivery, fx.clock.now)
 }
 
 func (fx *fixture) subscribe() *Subscribe {

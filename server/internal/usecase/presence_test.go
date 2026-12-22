@@ -321,3 +321,70 @@ func TestPresence_SinkStopsAtExpiry(t *testing.T) {
 		t.Errorf("期限の後の扱いが違う: %+v %v", sink.presences, sink.notices)
 	}
 }
+
+// setOnline は、user を、接続の登録がある状態にする。番号は、1 になる。
+func setOnline(fx *fixture, user domain.UserID) {
+	fx.delivery.states[user], _ = domain.Presence{}.Joined("mark-of-"+domain.SessionMark(user), t0.Add(time.Hour), t0)
+}
+
+// PS-07、PS-17: 一覧の各会話に、相手の状態と番号を添える。続きにも、求めた時点の状態を添える。1回に返すのは、50件までである。
+func TestListConversations_Presence(t *testing.T) {
+	fx := newFixture()
+	fillConversations(fx, 51)
+	setOnline(fx, hexID(51)) // 1件目
+	setOnline(fx, hexID(1))  // 51件目
+	list := func(after *string) inport.ConversationListOutput {
+		t.Helper()
+		out, err := fx.listConversations().Execute(ctx, inport.ListConversationsInput{Caller: callerOf("alice"), After: after})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range out.Conversations {
+			want := inport.PresenceOutput{UserID: c.Partner.ID}
+			if c.Partner.ID == string(hexID(51)) || c.Partner.ID == string(hexID(1)) {
+				want.Online, want.Seq = true, 1
+			}
+			if c.Presence != want {
+				t.Errorf("相手 %s のプレゼンスが違う: %+v", c.Partner.ID, c.Presence)
+			}
+		}
+		return out
+	}
+	first := list(nil)
+	if len(first.Conversations) != 50 || first.Next == "" {
+		t.Fatalf("件数か、起点が違う: %d %q", len(first.Conversations), first.Next)
+	}
+	if rest := list(&first.Next); len(rest.Conversations) != 1 {
+		t.Fatalf("続きの件数が違う: %d", len(rest.Conversations))
+	}
+}
+
+// PS-07、PS-09、PS-13: 会話を開く取得は、会話が成立している場合にだけ、相手の状態を添える。遡る取得には、添えない。
+func TestReadHistory_Presence(t *testing.T) {
+	fx := newFixture()
+	fillHistory(t, fx, 2) // アリスとボブの会話
+	setOnline(fx, "alice")
+	tests := []struct {
+		name            string
+		caller, partner string
+		before          *string
+		want            *inport.PresenceOutput
+	}{
+		{"オンラインの相手", "bob", "alice", nil, &inport.PresenceOutput{UserID: "alice", Online: true, Seq: 1}},
+		{"オフラインの相手", "alice", "bob", nil, &inport.PresenceOutput{UserID: "bob"}},
+		{"成立していない相手", "carol", "alice", nil, nil},
+		{"遡る取得", "bob", "alice", ptr("2"), nil},
+		{"遡る取得で、結果がない", "bob", "alice", ptr("1"), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf(tt.caller), PartnerID: tt.partner, Before: tt.before})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (out.Presence == nil) != (tt.want == nil) || (tt.want != nil && *out.Presence != *tt.want) {
+				t.Errorf("プレゼンスが違う: got %+v, want %+v", out.Presence, tt.want)
+			}
+		})
+	}
+}

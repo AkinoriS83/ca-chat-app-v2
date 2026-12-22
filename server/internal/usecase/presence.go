@@ -65,7 +65,12 @@ func (a presenceAnnouncer) announce(ctx context.Context, user domain.UserID, aft
 	if len(partners) == 0 {
 		return
 	}
-	a.delivery.DeliverPresence(partners, domain.UserPresence{User: user, Online: after.Online(), Seq: after.Seq()})
+	a.delivery.DeliverPresence(partners, userPresence(user, after))
+}
+
+// userPresence は、user の状態 p から、見る側へ届けるものを作る。
+func userPresence(user domain.UserID, p domain.Presence) domain.UserPresence {
+	return domain.UserPresence{User: user, Online: p.Online(), Seq: p.Seq()}
 }
 
 func toPresenceOutput(p domain.UserPresence) inport.PresenceOutput {

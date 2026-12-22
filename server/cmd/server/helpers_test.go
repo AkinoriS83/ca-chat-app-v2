@@ -502,9 +502,10 @@ func historyPage(t *testing.T, resp response) (msgs []message, next *string) {
 }
 
 type conversation struct {
-	Partner      profile `json:"partner"`
-	LastPosition int64   `json:"lastPosition"`
-	LastSentAt   string  `json:"lastSentAt"`
+	Partner      profile  `json:"partner"`
+	LastPosition int64    `json:"lastPosition"`
+	LastSentAt   string   `json:"lastSentAt"`
+	Presence     presence `json:"presence"`
 }
 
 func (tb *tab) conversationsRaw(after *string) response {
