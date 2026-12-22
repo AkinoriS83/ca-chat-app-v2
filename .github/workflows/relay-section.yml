@@ -101,7 +101,8 @@ jobs:
     needs: gate
     # gate を行わない場合(スキップ)にも、進む。承認が退けられた場合は、進まない。
     # 指摘の反映は、承認にコメントがない場合には、行わない(反映する指摘が、選ばれていない)。
-    if: ${{ !failure() && !cancelled() && (inputs.section != 'revise' || needs.gate.outputs.revise != '') }}
+    # ただし、仕様では、承認が、確定とする判断を兼ねるため、コメントがなくても、行う(確定とするだけ)。
+    if: ${{ !failure() && !cancelled() && (inputs.section != 'revise' || needs.gate.outputs.revise != '' || inputs.stage == 'spec') }}
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ inputs.timeout }}
     outputs:
