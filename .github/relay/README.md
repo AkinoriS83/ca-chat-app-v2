@@ -102,7 +102,7 @@ gh workflow run relay.yml --ref main -f branch=feature/profile -f from=implement
 
 - 起こすときに、`models` で上書きできます。`<名前>=<モデル>:<effort>` を、空白で区切って並べます(例: `implement=claude-fable-5-2:high default=:medium`)。モデルか、effort の一方は、省けます。`default=` は、すべてのセクションに当たります。
 - spec、adr、design、review では、サブエージェントを起こすツール(`Agent`、`Task`、`Workflow`)を、使わせません(`disallowed_tools`。消費の量を、数倍にしうるため。起こすときには、上書きできません)。
-- 導入する Claude Code の版(`claude_code_version`)は、開発者の手元の版(2.1.348。2026-12-18)に合わせてあります。手で改めます。
+- 導入する Claude Code の版(`claude_code_version`)は、開発者の手元の版(2.1.355。2026-12-22)に合わせてあります。手で改めます。
 - セッションの、許可の方式(`permission_mode`)は、`auto` です(操作ごとに、別のモデルが、行ってよいかを判定する)。対応するモデルは、Claude Code Docs「Permission modes」に、Opus 4.6 以降、Sonnet 4.6 以降、Haiku 5.5、Fable とあります(2026-12-18 に、AIが、ページの要約を通して読んだ)。対応しないモデルを指定すると、承認が要る操作が退けられ、セクションが止まります。
 - `timezone` は、開発者の判断に添える日付を求めるための、時間帯です。
 
