@@ -18,6 +18,7 @@ type Login struct {
 	limiter  outport.RateLimiter
 	hasher   outport.SecretHasher
 	delivery outport.DeliveryRegistry
+	presence presenceAnnouncer
 	events   outport.EventRecorder
 	now      func() time.Time
 }
@@ -26,8 +27,11 @@ var _ inport.Login = (*Login)(nil)
 
 // NewLogin は、Login を作る。
 func NewLogin(accounts outport.AccountStore, sessions outport.SessionStore, limiter outport.RateLimiter, hasher outport.SecretHasher,
-	delivery outport.DeliveryRegistry, events outport.EventRecorder, now func() time.Time) *Login {
-	return &Login{accounts: accounts, sessions: sessions, limiter: limiter, hasher: hasher, delivery: delivery, events: events, now: now}
+	delivery outport.DeliveryRegistry, conversations outport.ConversationDirectory, events outport.EventRecorder, now func() time.Time) *Login {
+	return &Login{
+		accounts: accounts, sessions: sessions, limiter: limiter, hasher: hasher, delivery: delivery,
+		presence: presenceAnnouncer{conversations: conversations, delivery: delivery, events: events}, events: events, now: now,
+	}
 }
 
 // Execute は、連絡先と秘密を照合し、新しいログイン状態を与える。
@@ -117,7 +121,9 @@ func (uc *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Logi
 			return inport.LoginOutput{}, fmt.Errorf("前のログイン状態を、無効にできなかった: %w", err)
 		}
 		if existed {
-			uc.delivery.Invalidate([]domain.SessionMark{prior.Mark})
+			// 前のログイン状態の利用者は、ほかに接続がなければ、オフラインになる(PS-D3)。ログインする利用者と、同じとは限らない。
+			after, changed := uc.delivery.Invalidate(prior.User.ID, prior.Mark, sessionEndedStep(prior.Mark, at))
+			uc.presence.announce(ctx, prior.User.ID, after, changed)
 		}
 	}
 	credential := newCredential()
@@ -137,6 +143,7 @@ func (uc *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Logi
 type Logout struct {
 	sessions outport.SessionStore
 	delivery outport.DeliveryRegistry
+	presence presenceAnnouncer
 	events   outport.EventRecorder
 	now      func() time.Time
 }
@@ -144,20 +151,27 @@ type Logout struct {
 var _ inport.Logout = (*Logout)(nil)
 
 // NewLogout は、Logout を作る。
-func NewLogout(sessions outport.SessionStore, delivery outport.DeliveryRegistry, events outport.EventRecorder, now func() time.Time) *Logout {
-	return &Logout{sessions: sessions, delivery: delivery, events: events, now: now}
+func NewLogout(sessions outport.SessionStore, delivery outport.DeliveryRegistry, conversations outport.ConversationDirectory,
+	events outport.EventRecorder, now func() time.Time) *Logout {
+	return &Logout{
+		sessions: sessions, delivery: delivery,
+		presence: presenceAnnouncer{conversations: conversations, delivery: delivery, events: events}, events: events, now: now,
+	}
 }
 
 // Execute は、ログイン状態を無効にし、そのログイン状態を使うタブへ、知らせる(RL-18、RL-19)。
+// ほかの端末に接続がなければ、利用者は、猶予を置かずに、オフラインになる(PS-D3)。
 func (uc *Logout) Execute(ctx context.Context, in inport.LogoutInput) error {
-	session, digest, err := resolveSession(ctx, uc.sessions, uc.events, uc.now(), in.Caller)
+	at := uc.now()
+	session, digest, err := resolveSession(ctx, uc.sessions, uc.events, at, in.Caller)
 	if err != nil {
 		return err
 	}
 	if _, _, err := uc.sessions.Delete(ctx, digest); err != nil {
 		return fmt.Errorf("ログイン状態を、無効にできなかった: %w", err)
 	}
-	uc.delivery.Invalidate([]domain.SessionMark{session.Mark})
+	after, changed := uc.delivery.Invalidate(session.User.ID, session.Mark, sessionEndedStep(session.Mark, at))
+	uc.presence.announce(ctx, session.User.ID, after, changed)
 	uc.events.Record(ctx, outport.Event{Kind: outport.EventLogout, Source: in.Caller.Source, User: session.User.ID})
 	return nil
 }

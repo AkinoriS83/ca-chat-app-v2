@@ -331,3 +331,47 @@ func TestStream_SendsAliveAtInterval(t *testing.T) {
 		t.Errorf("メッセージが、書き込まれていない: %d 件", messages)
 	}
 }
+
+// PS-08: プレゼンスの変化を、メッセージと、届いた順に書き込む。オフラインでも、項目を省かない。
+func TestStream_DeliversPresenceInOrder(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testContext(t)
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?mark=mark-bob")
+	sink := fx.subscribe.waitSink(t, 0)
+
+	sink.DeliverPresence(inport.PresenceOutput{UserID: "alice", Online: true, Seq: 3})
+	sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: 1})
+	sink.DeliverPresence(inport.PresenceOutput{UserID: "alice", Online: false, Seq: 4})
+	for i, want := range []string{
+		`{"type":"presence","presence":{"userId":"alice","online":true,"seq":3}}`,
+		`{"type":"message",`,
+		`{"type":"presence","presence":{"userId":"alice","online":false,"seq":4}}`,
+	} {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(data), want) {
+			t.Errorf("%d件目が違う:\n got %s\nwant %s", i+1, data, want)
+		}
+	}
+}
+
+// PS-15: 変化で、待ち行列があふれた場合も、メッセージと同じく、配信をやめる。
+func TestStreamSink_PresenceOverflow(t *testing.T) {
+	sink := newStreamSink()
+	for i := range streamQueueSize {
+		sink.DeliverPresence(inport.PresenceOutput{UserID: "alice", Seq: uint64(i)})
+	}
+	select {
+	case <-sink.overflow:
+		t.Fatal("待ち行列の大きさまでで、あふれた")
+	default:
+	}
+	sink.DeliverPresence(inport.PresenceOutput{UserID: "alice"})
+	select {
+	case <-sink.overflow:
+	default:
+		t.Fatal("あふれたことが、記録されていない")
+	}
+}

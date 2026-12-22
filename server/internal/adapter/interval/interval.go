@@ -35,3 +35,25 @@ func Run(ctx context.Context, sweep inport.Sweep, period time.Duration, logger *
 		}
 	}
 }
+
+// PresencePeriod は、時間の経過による、プレゼンスの変化を進める間隔。
+//
+// 猶予の終わりと、有効期限の到来が、見る側に届くのは、最大で、この間隔だけ遅れる。猶予(30秒)に対して、小さい値とする。
+// 変化がなければ、メモリの中の走査だけで終わり、保管先を呼ばない。
+const PresencePeriod = time.Second
+
+// RunPresence は、ctx が終わるまで、period ごとに、advance を呼ぶ。
+//
+// Run と分けるのは、Run の口が、呼ばれるたびに、保管先を呼ぶためである(ADR-0024)。
+func RunPresence(ctx context.Context, advance inport.AdvancePresence, period time.Duration) {
+	ticker := time.NewTicker(period)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			advance.Execute(ctx, inport.AdvancePresenceInput{})
+		}
+	}
+}

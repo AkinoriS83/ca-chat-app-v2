@@ -78,8 +78,8 @@ func TestLogin_InvalidatesPriorSession(t *testing.T) {
 	if _, ok := fx.sessions.rows[digestOf("cred-bob")]; ok {
 		t.Error("前のログイン状態が、残っている")
 	}
-	if len(fx.delivery.invalidated) != 1 || !slices.Equal(fx.delivery.invalidated[0], []domain.SessionMark{"mark-bob"}) {
-		t.Errorf("前のログイン状態への知らせが違う: %v", fx.delivery.invalidated)
+	if want := []endedCall{{user: "bob", session: "mark-bob"}}; !slices.Equal(fx.delivery.ended, want) {
+		t.Errorf("前のログイン状態への知らせが違う: %v", fx.delivery.ended)
 	}
 	// 前のログイン状態を消すのは、新しいものを保管する前である。
 	if i, j := slices.Index(fx.calls, "sessions.delete"), slices.Index(fx.calls, "sessions.create"); i < 0 || i > j {
@@ -87,13 +87,13 @@ func TestLogin_InvalidatesPriorSession(t *testing.T) {
 	}
 
 	// どのログイン状態のものでもない資格を示した場合は、知らせない。攻撃者が決めた値は、資格にならない。
-	fx.delivery.invalidated = nil
+	fx.delivery.ended = nil
 	out2, err := fx.login().Execute(ctx, inport.LoginInput{Source: testSource, Contact: aliceContact, Secret: aliceSecret, PriorCredential: "attacker-chosen"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out2.Credential == "attacker-chosen" || out2.Credential == out.Credential || len(fx.delivery.invalidated) != 0 {
-		t.Errorf("示された資格の扱いが違う: %v", fx.delivery.invalidated)
+	if out2.Credential == "attacker-chosen" || out2.Credential == out.Credential || len(fx.delivery.ended) != 0 {
+		t.Errorf("示された資格の扱いが違う: %v", fx.delivery.ended)
 	}
 	if _, ok := fx.sessions.rows[digestOf("attacker-chosen")]; ok {
 		t.Error("示された資格が、ログイン状態になった")
@@ -220,8 +220,8 @@ func TestLogout(t *testing.T) {
 	if _, ok := fx.sessions.rows[digestOf("cred-alice")]; ok {
 		t.Error("ログイン状態が、残っている")
 	}
-	if !slices.Equal(fx.delivery.invalidated[0], []domain.SessionMark{"mark-alice"}) {
-		t.Errorf("知らせの宛先が違う: %v", fx.delivery.invalidated)
+	if want := []endedCall{{user: "alice", session: "mark-alice"}}; !slices.Equal(fx.delivery.ended, want) {
+		t.Errorf("知らせの宛先が違う: %v", fx.delivery.ended)
 	}
 	fx.wantRecorded(t, outport.Event{Kind: outport.EventLogout, Source: testSource, User: "alice"})
 
@@ -232,7 +232,7 @@ func TestLogout(t *testing.T) {
 	fx = newFixture()
 	fx.sessions.deleteErr = errors.New("障害")
 	wantFailure(t, fx.logout().Execute(ctx, inport.LogoutInput{Caller: callerOf("bob")}))
-	if len(fx.delivery.invalidated) != 0 {
+	if len(fx.delivery.ended) != 0 {
 		t.Error("消せなかったのに、知らせた")
 	}
 }

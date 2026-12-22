@@ -129,6 +129,18 @@ type streamFrame struct {
 	Message messageJSON `json:"message"`
 }
 
+// presenceJSON は、ある利用者のプレゼンス。seq は、状態が変わるたびに増える番号である。
+type presenceJSON struct {
+	UserID string `json:"userId"`
+	Online bool   `json:"online"`
+	Seq    uint64 `json:"seq"`
+}
+
+type presenceFrame struct {
+	Type     string       `json:"type"`
+	Presence presenceJSON `json:"presence"`
+}
+
 // noticeFrame は、配信の、種類だけを持つもの(知らせと、合図)。
 type noticeFrame struct {
 	Type string `json:"type"`
@@ -175,6 +187,10 @@ func toMessageJSON(out inport.MessageOutput) messageJSON {
 		SentAt:    out.SentAt.UTC().Format(sentAtLayout),
 		SendID:    out.SendID,
 	}
+}
+
+func toPresenceJSON(out inport.PresenceOutput) presenceJSON {
+	return presenceJSON{UserID: out.UserID, Online: out.Online, Seq: out.Seq}
 }
 
 func toConversationJSON(out inport.ConversationOutput) conversationJSON {
