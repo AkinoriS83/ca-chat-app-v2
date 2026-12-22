@@ -6,7 +6,7 @@
 # 1つのセクションを、1つのジョブで行う(relay-section.yml)。セッションは、ジョブごとに、新しく始まる。
 # レビューの指摘の反映(revise)の前では、モードに依らず、開発者の承認を待つ。承認のコメントが、
 # `/slice revise` に渡す、開発者の判断になる。コメントがない場合は、反映を行わずに進む。
-# 仕様を確定とするのも、仕様のレビューの後の、承認のコメントである(確定としない場合、ADR作成のセクションが、止まる)。
+# 仕様のレビューの後の承認は、仕様を確定とする判断を兼ねる(コメントがなくても、確定とする。.github/relay/README.md)。
 #
 # このワークフローは、秘密(CLAUDE_CODE_OAUTH_TOKEN)を使い、スライスのブランチへプッシュする。
 # プルリクエストでの検査(check.yml)には、秘密も、書き込む権限も、加えない。
@@ -131,7 +131,7 @@ jobs:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
   # レビューを行った場合に、続けて行う。開発者の承認を待ち、承認のコメントを、開発者の判断として渡す。
-  # 仕様を確定とする場合は、コメントに、確定とすると書く。
+  # この承認は、仕様を確定とする判断を兼ねる。
   revise-spec:
     needs: [prepare, spec, review-spec]
     if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',review-spec,') }}

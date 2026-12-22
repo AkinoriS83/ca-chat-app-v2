@@ -170,7 +170,11 @@ cmd_comment() {
   note "## 指摘の反映(\`$stage\`)の前の承認"
   note ""
   if [[ -z "$comment" ]]; then
-    note "承認に、コメントが、ありません。指摘の反映を行わずに、次のセクションに進みます。"
+    if [[ "$stage" == spec ]]; then
+      note "承認に、コメントが、ありません。指摘の反映を行わずに、仕様を確定とします。"
+    else
+      note "承認に、コメントが、ありません。指摘の反映を行わずに、次のセクションに進みます。"
+    fi
   else
     note "承認した者: \`${approver:-(不明)}\`。コメント(開発者の判断)は、次の通りです。"
     note ""
@@ -361,13 +365,28 @@ run_implement() {
 
 # レビューの指摘の反映を行う。レビューとは、別のジョブの、新しいセッションである(間に、開発者の承認を待つため、
 # レビューのセッションを、続けられない)。レビューの報告と、開発者の判断(承認のコメント)を、ファイルで渡す。
+# 仕様(spec)では、承認が、仕様を確定とする判断を兼ねる(README.md「レビューの指摘に、判断を示す」)。
+# コメントがない承認でも、確定とするために、行う。確定としない場合の見分けは、セッションに任せる。
 run_revise() {
-  local stage="$1" today
+  local stage="$1" today who
   [[ "$stage" =~ ^($stages)$ ]] || die "指摘の反映の工程が、正しくありません: $stage"
-  [[ -n "${RELAY_REVIEW_REPORT:-}" ]] || die "レビューの報告が、渡されていません"
-  [[ -n "${RELAY_REVISE//[[:space:]]/}" ]] || die "開発者の判断(承認のコメント)が、渡されていません"
   today="$(TZ="$(jq -r '.timezone' "$config")" date +%F)"
+  who="開発者(GitHub の利用者 \`${RELAY_APPROVER:-不明}\`)"
 
+  if [[ -z "${RELAY_REVISE//[[:space:]]/}" ]]; then
+    [[ "$stage" == spec ]] || die "開発者の判断(承認のコメント)が、渡されていません"
+    {
+      echo "\`/slice revise\` に渡す、開発者の判断です(工程は、\`spec\`)。"
+      echo
+      echo "# 開発者の判断"
+      echo
+      echo "${who}は、$today に、リレーの承認を、コメントを書かずに行いました。リレーでは、この承認が、レビューの指摘を反映せずに、仕様を確定とする、開発者の判断です(\`.github/relay/README.md\`「レビューの指摘に、判断を示す」)。仕様を確定とするだけの呼び出し(\`/slice revise 確定\`)として、行ってください。"
+    } > "$out/revise-input-$stage.md"
+    run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
+    return 0
+  fi
+
+  [[ -n "${RELAY_REVIEW_REPORT:-}" ]] || die "レビューの報告が、渡されていません"
   {
     echo "\`/slice revise\` に渡す、レビューの報告(工程は、\`$stage\`)と、開発者の判断です。"
     echo
@@ -378,9 +397,21 @@ run_revise() {
     echo
     echo "# 開発者の判断"
     echo
-    echo "次は、開発者(GitHub の利用者 \`${RELAY_APPROVER:-不明}\`)が、$today に、リレーの承認のコメントとして示した判断です。反映するのは、ここで選ばれた指摘に限ります。"
+    echo "次は、${who}が、$today に、リレーの承認のコメントとして示した判断です。反映するのは、ここで選ばれた指摘に限ります。"
     echo
     printf '%s\n' "$RELAY_REVISE"
+    if [[ "$stage" == spec ]]; then
+      echo
+      echo "# 仕様の確定(リレーの定め)"
+      echo
+      echo "リレーでは、指摘の反映の前の承認が、仕様を確定とする、開発者の判断($today)を兼ねます(\`.github/relay/README.md\`「レビューの指摘に、判断を示す」)。選ばれた指摘を反映した上で、仕様を確定としてください。"
+      echo
+      echo "ただし、次のいずれかに当たる場合は、確定とせず、案のままとします。反映できた指摘は、コミットし、当たった理由を報告に書いて、最後の行を \`RELAY: stop\` としてください。"
+      echo
+      echo "- 上の判断が、確定としないと示している。"
+      echo "- 対応が分からないために、反映しなかった判断がある。"
+      echo "- 指摘の箇所が、現在の内容と合わないために、反映しなかった指摘がある。"
+    fi
   } > "$out/revise-input-$stage.md"
 
   run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
