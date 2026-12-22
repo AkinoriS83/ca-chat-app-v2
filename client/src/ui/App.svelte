@@ -10,6 +10,7 @@
   import LoginForm from './LoginForm.svelte';
   import MessageList from './MessageList.svelte';
   import PartnerFinder from './PartnerFinder.svelte';
+  import PresenceStatus from './PresenceStatus.svelte';
   import RegistrationForm from './RegistrationForm.svelte';
   import RegistrationRequest from './RegistrationRequest.svelte';
   import { textsByLanguage } from './texts';
@@ -143,6 +144,7 @@
           conversations={view.conversations}
           status={view.conversationList}
           more={view.moreConversations}
+          presence={view.presence}
           currentPartnerId={view.partner?.id ?? null}
           openDisabled={view.loggingOut}
           onopen={(partnerId) => chat.openFromList(partnerId)}
@@ -155,7 +157,10 @@
         {#if view.partner}
           <section aria-labelledby="conversation-heading">
             <h2 id="conversation-heading">{t.conversation.heading(view.partner.displayName)}</h2>
-            <p class="handle">{view.partner.handle}</p>
+            <p class="partner">
+              <span class="handle">{view.partner.handle}</span>
+              <PresenceStatus {t} online={view.presence[view.partner.id]} />
+            </p>
             <MessageList
               {t}
               {language}
@@ -294,7 +299,8 @@
     border: 0;
   }
 
-  .me p {
+  .me p,
+  .partner {
     margin: 0 0 0.5rem;
   }
 
@@ -303,7 +309,6 @@
   }
 
   .handle {
-    margin: 0 0 0.5rem;
     font-size: 0.85rem;
     color: #57606a;
   }

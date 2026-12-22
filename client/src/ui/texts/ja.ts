@@ -69,6 +69,10 @@ export const ja: Texts = {
     more: '続きを表示',
     moreFailed: '会話の続きを、取得できませんでした。もう一度お試しください',
   },
+  presence: {
+    online: 'オンライン',
+    offline: 'オフライン',
+  },
   conversation: {
     heading: (displayName) => `${displayName} との会話`,
     historyFailed: '履歴を取得できませんでした。会話を開き直してください',

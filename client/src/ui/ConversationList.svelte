@@ -1,6 +1,7 @@
 <script lang="ts">
-  // 会話の一覧。会話ごとに、相手の表示名と識別名を、1つのボタンで示す。表示名は、文字として示す機能だけで示す(CL-22)。
+  // 会話の一覧。会話ごとに、相手の表示名、識別名、プレゼンスを、1つのボタンで示す。表示名は、文字として示す機能だけで示す(CL-22)。
   import type { ChatState, Conversation } from '../chat/types';
+  import PresenceStatus from './PresenceStatus.svelte';
   import type { Texts } from './texts';
 
   let {
@@ -8,6 +9,7 @@
     conversations,
     status,
     more,
+    presence,
     currentPartnerId,
     openDisabled,
     onopen,
@@ -18,6 +20,7 @@
     conversations: Conversation[];
     status: ChatState['conversationList'];
     more: ChatState['moreConversations'];
+    presence: ChatState['presence'];
     currentPartnerId: string | null; // 開いている会話の相手
     openDisabled: boolean; // 会話を開けない(ログアウトの完了を待つ間)
     onopen: (partnerId: string) => void;
@@ -50,6 +53,7 @@
           >
             <span class="display-name">{conversation.partner.displayName}</span>
             <span class="handle">{conversation.partner.handle}</span>
+            <PresenceStatus {t} online={presence[conversation.partner.id]} />
           </button>
         </li>
       {/each}
