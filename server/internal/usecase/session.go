@@ -106,6 +106,8 @@ func (uc *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Logi
 		return inport.LoginOutput{}, fmt.Errorf("利用者の排他を得られなかった: %w", err)
 	}
 	defer release()
+	// 排他を待った後の、失敗を数える時刻、知らせ、有効期限は、取り直した時刻を使う。
+	at = uc.now()
 	current, found, err := uc.accounts.Find(ctx, account.User.ID)
 	if err != nil {
 		return inport.LoginOutput{}, fmt.Errorf("アカウントを引き直せなかった: %w", err)

@@ -143,14 +143,14 @@ func (uc *CompleteSecretReset) Execute(ctx context.Context, in inport.CompleteSe
 		return newSecretInvalid()
 	}
 
-	// 3. 利用者の排他の中で、以前の秘密と比べて、置き換える。
-	account, ended, err := uc.replace(ctx, in.Source, digest, reset.User, secret)
+	// 3. 利用者の排他の中で、以前の秘密と比べて、置き換える。以後の時刻は、排他を得た時点のものを使う。
+	account, ended, at, err := uc.replace(ctx, in.Source, digest, reset.User, secret)
 	if err != nil {
 		return err
 	}
 
 	// 4. 排他を返した後に、知らせ、記録、数を消すことの順に行う。数を消せなかった場合にも、完了の記録を残すためである。
-	uc.presence.endSessions(ctx, account.User.ID, ended, uc.now())
+	uc.presence.endSessions(ctx, account.User.ID, ended, at)
 	uc.events.Record(ctx, outport.Event{Kind: outport.EventSecretResetCompleted, Source: in.Source, User: account.User.ID})
 	// ログインの、連絡先ごとの数を消す。送信元ごとの数は、消さない(SR-D2)。
 	if err := uc.limiter.Reset(ctx, domain.RateKey{Limit: domain.LimitLoginFailurePerContact, Unit: account.Contact.String()}); err != nil {
@@ -159,12 +159,14 @@ func (uc *CompleteSecretReset) Execute(ctx context.Context, in inport.CompleteSe
 	return nil
 }
 
-// replace は、user の排他の中で、資格を引き直し、以前の秘密と比べて、置き換える。
+// replace は、user の排他の中で、資格を引き直し、以前の秘密と比べて、置き換える。排他を得た時点の時刻を、併せて返す。
 //
 // 資格の判定と、比較を、排他の中で行うのは、同じ資格での、同時の完了に、置き換えの前の秘密と同じかどうかを、
 // 重ねて示さないためである(SR-05、ADR-0027)。
-func (uc *CompleteSecretReset) replace(ctx context.Context, source string, digest domain.CredentialDigest, user domain.UserID, secret domain.Secret) (domain.Account, []domain.SessionMark, error) {
-	fail := func(err error) (domain.Account, []domain.SessionMark, error) { return domain.Account{}, nil, err }
+func (uc *CompleteSecretReset) replace(ctx context.Context, source string, digest domain.CredentialDigest, user domain.UserID, secret domain.Secret) (domain.Account, []domain.SessionMark, time.Time, error) {
+	fail := func(err error) (domain.Account, []domain.SessionMark, time.Time, error) {
+		return domain.Account{}, nil, time.Time{}, err
+	}
 
 	release, err := uc.locks.Acquire(ctx, user)
 	if err != nil {
@@ -173,7 +175,8 @@ func (uc *CompleteSecretReset) replace(ctx context.Context, source string, diges
 	defer release()
 
 	// 排他を待つ間に、期限が来ることがあるため、時刻を取り直す。
-	_, valid, err := findReset(ctx, uc.resets, uc.now(), digest)
+	at := uc.now()
+	_, valid, err := findReset(ctx, uc.resets, at, digest)
 	if err != nil {
 		return fail(err)
 	}
@@ -212,7 +215,7 @@ func (uc *CompleteSecretReset) replace(ctx context.Context, source string, diges
 	if err != nil {
 		return fail(fmt.Errorf("秘密を置き換えられなかった: %w", err))
 	}
-	return account, ended, nil
+	return account, ended, at, nil
 }
 
 // findReset は、変換した資格が一致する、再設定の資格を引き、at の時点で有効かを返す。
