@@ -31,6 +31,7 @@ func NewSweep(sessions outport.SessionStore, applications outport.ApplicationSto
 
 // Execute は、期限を過ぎたログイン状態を消して、結び付いた口へ知らせ、期限を過ぎた申し込みと、期間を過ぎた、数えるための値を消す。
 //
+// 期限を過ぎたログイン状態の利用者を、オフラインにするのは、AdvancePresence であり、この操作は、プレゼンスを変えない。
 // 1つが失敗しても、残りを行い、最初の失敗を返す。
 func (uc *Sweep) Execute(ctx context.Context, _ inport.SweepInput) error {
 	at := uc.now()
@@ -45,7 +46,7 @@ func (uc *Sweep) Execute(ctx context.Context, _ inport.SweepInput) error {
 	if err != nil {
 		keep(fmt.Errorf("期限を過ぎたログイン状態を、消せなかった: %w", err))
 	} else if len(expired) > 0 {
-		uc.delivery.Invalidate(expired)
+		uc.delivery.InvalidateExpired(expired)
 	}
 	if err := uc.applications.DeleteExpired(ctx, at); err != nil {
 		keep(fmt.Errorf("期限を過ぎた申し込みを、消せなかった: %w", err))

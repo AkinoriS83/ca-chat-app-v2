@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
 )
@@ -19,6 +20,7 @@ type ReadHistory struct {
 	events   outport.EventRecorder
 	users    outport.UserDirectory
 	store    outport.MessageStore
+	delivery outport.DeliveryRegistry
 	now      func() time.Time
 }
 
@@ -26,8 +28,8 @@ var _ inport.ReadHistory = (*ReadHistory)(nil)
 
 // NewReadHistory は、ReadHistory を作る。
 func NewReadHistory(sessions outport.SessionStore, events outport.EventRecorder, users outport.UserDirectory,
-	store outport.MessageStore, now func() time.Time) *ReadHistory {
-	return &ReadHistory{sessions: sessions, events: events, users: users, store: store, now: now}
+	store outport.MessageStore, delivery outport.DeliveryRegistry, now func() time.Time) *ReadHistory {
+	return &ReadHistory{sessions: sessions, events: events, users: users, store: store, delivery: delivery, now: now}
 }
 
 // Execute は、操作している利用者と、相手の間の会話の、最新の(起点があれば、起点より前の)メッセージを、会話の順序で返す。
@@ -35,6 +37,9 @@ func NewReadHistory(sessions outport.SessionStore, events outport.EventRecorder,
 // 判定は、ログイン状態、起点の形式、相手の順に行う(仕様「判定の順序」)。
 // 会話が成立していない場合は、空の結果を返す。会話は、成立させない(WS-05)。
 // 続きの有無を知るために、上限より1件多く求め、多い1件(最も古いもの)は、返さない。
+//
+// 会話を開く取得(起点なし)には、会話が成立している場合に限り、相手のプレゼンスを添える(PS-09、PS-13)。
+// 会話は、最初のメッセージの保管と同時に成立するため、メッセージが1件以上あることで、成立していると分かる。
 func (uc *ReadHistory) Execute(ctx context.Context, in inport.ReadHistoryInput) (inport.HistoryOutput, error) {
 	session, _, err := resolveSession(ctx, uc.sessions, uc.events, uc.now(), in.Caller)
 	if err != nil {
@@ -74,6 +79,11 @@ func (uc *ReadHistory) Execute(ctx context.Context, in inport.ReadHistoryInput) 
 	if more {
 		// 次の起点は、返すものの、最も古いメッセージの位置である。
 		result.Next = formatPositionCursor(outs[0].Position)
+	}
+	if before == nil && len(outs) > 0 {
+		partner := domain.UserID(in.PartnerID)
+		presence := toPresenceOutput(userPresence(partner, uc.delivery.Presences([]domain.UserID{partner})[partner]))
+		result.Presence = &presence
 	}
 	return result, nil
 }

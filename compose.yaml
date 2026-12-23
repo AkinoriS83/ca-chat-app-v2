@@ -2,7 +2,7 @@
 #
 # - 起動: docker compose up --build   → ブラウザで http://localhost:8080 を開く
 # - 検査のためのサービス(profiles: check)と、道具のためのサービス(profiles: tools)は、通常の起動では、動かない。
-#   make のターゲットから実行する。
+#   make のターゲットから実行する。forwarder だけは、docker compose の命令で、起動する(README「動作検証」)。
 # - 起動にも、検査にも、環境ファイル(.env)の CHAT_PG_PASSWORD_FILE が要る(README「端末を用意する」)。
 name: ca-chat-app-v2
 
@@ -80,6 +80,19 @@ services:
       - -c
       # ファイルの名前は、書いた時刻で始まるため、名前の順の、最後のものが、最新である。
       - 'latest="$$(ls /guidance | sort | tail -n 1)"; if [ -z "$$latest" ]; then echo "案内は、ない"; else cat "/guidance/$$latest"; fi'
+
+  # ブラウザとアプリの間の、TCP の中継。動作検証で、接続が、閉じられないまま、届かなくなる状態を作る(README「動作検証」)。
+  # 起動は docker compose up -d forwarder、止めるのは pause、動かし直すのは unpause。
+  forwarder:
+    profiles: ["tools"]
+    image: golang:1.27.5-bookworm
+    init: true
+    ports:
+      # アプリに届く口であるため、app のポートと同じく、端末の、自分自身を指すアドレスにだけ、公開する。この指定を、変えない(WS-D9、SEC-2)。
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./scripts:/scripts:ro
+    command: ["go", "run", "/scripts/tcp-forwarder.go", "0.0.0.0:8081", "app:8080"]
 
   # --- 検査のためのサービス。ポートを、端末に公開しない。
 

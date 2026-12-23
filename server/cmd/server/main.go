@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -73,7 +74,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	handler, sweep, cleanup, err := build(ctx, opts, logger)
+	handler, sweep, advancePresence, cleanup, err := build(ctx, opts, logger)
 	if err != nil {
 		logger.Error("起動できなかった", "error", err.Error())
 		return 1
@@ -90,10 +91,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(listener) }()
 	// 定期的な処理の入口を起動する。終了の合図で、終わる。
-	sweepDone := make(chan struct{})
+	var periodic sync.WaitGroup
+	periodic.Go(func() { interval.Run(ctx, sweep, interval.Period, logger) })
+	periodic.Go(func() { interval.RunPresence(ctx, advancePresence, interval.PresencePeriod) })
+	periodicDone := make(chan struct{})
 	go func() {
-		defer close(sweepDone)
-		interval.Run(ctx, sweep, interval.Period, logger)
+		defer close(periodicDone)
+		periodic.Wait()
 	}()
 	logger.Info("起動した", "addr", listener.Addr().String(), "allowed_hosts", strings.Join(opts.allowedHosts, ","))
 
@@ -110,7 +114,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	select {
-	case <-sweepDone:
+	case <-periodicDone:
 	case <-shutdownCtx.Done():
 	}
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -211,17 +215,17 @@ func openStores(ctx context.Context, opts options) (stores, error) {
 	return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), sessions: store.Sessions(), messages: store.Messages(), conversations: store.Conversations(), close: store.Close}, nil
 }
 
-// build は、部品を生成してつなぎ、要求を受け付ける口、定期的な処理の口、後始末の関数を返す。
+// build は、部品を生成してつなぎ、要求を受け付ける口、定期的な処理の口(2つ)、後始末の関数を返す。
 //
 // 生成の順は、出力側のアダプター(保管、配信、上限、秘密、案内、記録)、ユースケース、ハンドラーである。
 // 入力側のアダプターには、ユースケースを、入力ポートの口として渡す。入力ポートの口を実装する型を、ここには、書かない。
 // 定期的な処理の入口は、main が、戻り値の口を渡して、起動する。
 // 後始末の関数は、配信の接続を閉じ、保管先を閉じる。
-func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler, inport.Sweep, func(context.Context) error, error) {
+func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler, inport.Sweep, inport.AdvancePresence, func(context.Context) error, error) {
 	// アダプターは、出力ポートの型として、ユースケースに渡す。
 	st, err := openStores(ctx, opts)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	var delivery outport.DeliveryRegistry = memdelivery.New()
 	var limiter outport.RateLimiter = memratelimit.New()
@@ -234,23 +238,24 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		RequestRegistration:  usecase.NewRequestRegistration(st.accounts, st.applications, limiter, guidance, events, now),
 		CheckRegistration:    usecase.NewCheckRegistration(st.applications, now),
 		CompleteRegistration: usecase.NewCompleteRegistration(st.applications, st.accounts, limiter, hasher, events, now),
-		Login:                usecase.NewLogin(st.accounts, st.sessions, limiter, hasher, delivery, events, now),
-		Logout:               usecase.NewLogout(st.sessions, delivery, events, now),
+		Login:                usecase.NewLogin(st.accounts, st.sessions, limiter, hasher, delivery, st.conversations, events, now),
+		Logout:               usecase.NewLogout(st.sessions, delivery, st.conversations, events, now),
 		CurrentSession:       usecase.NewCurrentSession(st.sessions, now),
 		FindPartner:          usecase.NewFindPartner(st.sessions, st.users, limiter, events, now),
 		SendMessage:          usecase.NewSendMessage(st.sessions, events, st.users, st.messages, delivery, limiter, now),
-		ReadHistory:          usecase.NewReadHistory(st.sessions, events, st.users, st.messages, now),
-		ListConversations:    usecase.NewListConversations(st.sessions, events, st.conversations, now),
-		Subscribe:            usecase.NewSubscribe(st.sessions, events, delivery, now),
+		ReadHistory:          usecase.NewReadHistory(st.sessions, events, st.users, st.messages, delivery, now),
+		ListConversations:    usecase.NewListConversations(st.sessions, events, st.conversations, delivery, now),
+		Subscribe:            usecase.NewSubscribe(st.sessions, events, delivery, st.conversations, now),
 		StaticDir:            opts.static,
 		AllowedHosts:         opts.allowedHosts,
 		Logger:               logger,
 	})
 	var sweep inport.Sweep = usecase.NewSweep(st.sessions, st.applications, limiter, delivery, now)
+	var advancePresence inport.AdvancePresence = usecase.NewAdvancePresence(delivery, st.conversations, events, now)
 
 	cleanup := func(ctx context.Context) error {
 		handler.Close(ctx)
 		return st.close()
 	}
-	return handler, sweep, cleanup, nil
+	return handler, sweep, advancePresence, cleanup, nil
 }

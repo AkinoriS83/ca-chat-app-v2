@@ -73,6 +73,7 @@ type app struct {
 	t           *testing.T
 	handler     http.Handler
 	sweep       inport.Sweep
+	advance     inport.AdvancePresence
 	wsURL       string
 	logs        *syncBuffer
 	clock       *testClock
@@ -114,14 +115,14 @@ func startAppAt(t *testing.T, db, guidanceDir string) *app {
 // start は、組み立てて、配信の接続を受け付ける。
 func (a *app) start() {
 	a.t.Helper()
-	handler, sweep, cleanup, err := build(context.Background(), options{
+	handler, sweep, advance, cleanup, err := build(context.Background(), options{
 		db: a.db, static: a.static, allowedHosts: []string{"localhost", "127.0.0.1"},
 		guidanceDir: a.guidanceDir, publicURL: publicURL, now: a.clock.now,
 	}, slog.New(slog.NewTextHandler(a.logs, nil)))
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	a.handler, a.sweep, a.cleanup = handler, sweep, cleanup
+	a.handler, a.sweep, a.advance, a.cleanup = handler, sweep, advance, cleanup
 	a.srv = httptest.NewServer(handler)
 	a.wsURL = "ws" + strings.TrimPrefix(a.srv.URL, "http")
 }
@@ -152,6 +153,13 @@ func (a *app) runSweep() {
 	if err := a.sweep.Execute(context.Background(), inport.SweepInput{}); err != nil {
 		a.t.Fatalf("定期的な処理が、失敗した: %v", err)
 	}
+}
+
+// passTime は、時刻を d だけ進め、時間の経過による、プレゼンスの変化を進める口を、直接呼ぶ。
+func (a *app) passTime(d time.Duration) {
+	a.t.Helper()
+	a.clock.advance(d)
+	a.advance.Execute(context.Background(), inport.AdvancePresenceInput{})
 }
 
 // guidances は、書き出された案内を、書いた順に返す。
@@ -494,9 +502,10 @@ func historyPage(t *testing.T, resp response) (msgs []message, next *string) {
 }
 
 type conversation struct {
-	Partner      profile `json:"partner"`
-	LastPosition int64   `json:"lastPosition"`
-	LastSentAt   string  `json:"lastSentAt"`
+	Partner      profile  `json:"partner"`
+	LastPosition int64    `json:"lastPosition"`
+	LastSentAt   string   `json:"lastSentAt"`
+	Presence     presence `json:"presence"`
 }
 
 func (tb *tab) conversationsRaw(after *string) response {
@@ -609,13 +618,31 @@ func (a *app) streamStatus(cookie, mark string) int {
 	return resp.StatusCode
 }
 
-type frame struct {
-	Type    string  `json:"type"`
-	Message message `json:"message"`
+type presence struct {
+	UserID string `json:"userId"`
+	Online bool   `json:"online"`
+	Seq    uint64 `json:"seq"`
 }
 
-// nextFrame は、配信の接続に、次に届いたものを返す。届いていることを示す合図(alive)は、読み飛ばす。
+type frame struct {
+	Type     string   `json:"type"`
+	Message  message  `json:"message"`
+	Presence presence `json:"presence"`
+}
+
+// nextFrame は、配信の接続に、次に届いたものを返す。届いていることを示す合図(alive)と、
+// プレゼンスの変化は、読み飛ばす。プレゼンスを確かめるテストは、nextAnyFrame を使う。
 func nextFrame(t *testing.T, conn *websocket.Conn) frame {
+	t.Helper()
+	for {
+		if f := nextAnyFrame(t, conn); f.Type != "presence" {
+			return f
+		}
+	}
+}
+
+// nextAnyFrame は、配信の接続に、次に届いたものを返す。合図だけを、読み飛ばす。
+func nextAnyFrame(t *testing.T, conn *websocket.Conn) frame {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

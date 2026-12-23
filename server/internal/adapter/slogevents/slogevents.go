@@ -40,6 +40,8 @@ func kindName(kind outport.EventKind) string {
 		return "rate_limited"
 	case outport.EventGuidanceFailed:
 		return "guidance_failed"
+	case outport.EventPresenceDeliveryFailed:
+		return "presence_delivery_failed"
 	default:
 		return "unknown"
 	}
@@ -47,7 +49,10 @@ func kindName(kind outport.EventKind) string {
 
 // Record は、出来事を記録する。項目は、event、source、user_id、limit、error とし、ない項目は、書かない。
 func (r *Recorder) Record(ctx context.Context, event outport.Event) {
-	attrs := []slog.Attr{slog.String("event", kindName(event.Kind)), slog.String("source", event.Source)}
+	attrs := []slog.Attr{slog.String("event", kindName(event.Kind))}
+	if event.Source != "" {
+		attrs = append(attrs, slog.String("source", event.Source))
+	}
 	if event.User != "" {
 		attrs = append(attrs, slog.String("user_id", string(event.User)))
 	}

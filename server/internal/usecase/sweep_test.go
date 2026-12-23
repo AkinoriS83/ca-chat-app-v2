@@ -18,11 +18,11 @@ func TestSweep(t *testing.T) {
 	if err := fx.sweep().Execute(ctx, inport.SweepInput{}); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"sessions.deleteExpired", "delivery.invalidate", "applications.deleteExpired", "limiter.purge"}; !slices.Equal(fx.calls, want) {
+	if want := []string{"sessions.deleteExpired", "delivery.invalidateExpired", "applications.deleteExpired", "limiter.purge"}; !slices.Equal(fx.calls, want) {
 		t.Errorf("呼び出しの順が違う: got %v, want %v", fx.calls, want)
 	}
-	if !slices.Equal(fx.delivery.invalidated[0], fx.sessions.expired) {
-		t.Errorf("知らせの宛先が違う: %v", fx.delivery.invalidated)
+	if !slices.Equal(fx.delivery.expired[0], fx.sessions.expired) {
+		t.Errorf("知らせの宛先が違う: %v", fx.delivery.expired)
 	}
 	at := fx.clock.at
 	if !fx.sessions.expiredAt[0].Equal(at) || !fx.applications.purgedAt[0].Equal(at) || !fx.limiter.times[0].Equal(at) {
@@ -34,7 +34,7 @@ func TestSweep(t *testing.T) {
 	if err := fx.sweep().Execute(ctx, inport.SweepInput{}); err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(fx.calls, "delivery.invalidate") {
+	if slices.Contains(fx.calls, "delivery.invalidateExpired") {
 		t.Error("消したログイン状態がないのに、知らせた")
 	}
 }

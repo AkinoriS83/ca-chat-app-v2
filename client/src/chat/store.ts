@@ -21,6 +21,9 @@ export const noList = {
   moreConversations: 'none',
 } satisfies Partial<ChatState>;
 
+// プレゼンスについての状態の、空の値。
+export const noPresence = { presence: {} } satisfies Partial<ChatState>;
+
 const initialState: ChatState = {
   screen: 'starting',
   startFailed: false,
@@ -32,6 +35,7 @@ const initialState: ChatState = {
   registration: 'input',
   loggingOut: false,
   ...noList,
+  ...noPresence,
   ...noConversation,
   connection: 'none',
 };

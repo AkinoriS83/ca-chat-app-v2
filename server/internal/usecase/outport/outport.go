@@ -76,7 +76,7 @@ type MessageStore interface {
 	Latest(ctx context.Context, pair domain.Pair, before *int64, limit int) ([]domain.Message, error)
 }
 
-// ConversationDirectory は、会話の一覧を引く。
+// ConversationDirectory は、会話の一覧と、会話の相手を引く。
 type ConversationDirectory interface {
 	// List は、user が含まれる、成立している会話だけを、user から見た形で返す。
 	//   - 並びは、最後のメッセージの送信の日時、相手のIDの順に比べ、どちらも、大きい方を先とする。
@@ -85,6 +85,9 @@ type ConversationDirectory interface {
 	//     after が指す会話は、なくてもよい。after が nil の場合は、起点がない。
 	//   - limit 件までを返す。ない場合は、空を返す。
 	List(ctx context.Context, user domain.UserID, after *domain.ConversationRank, limit int) ([]domain.Conversation, error)
+	// Partners は、user と、会話が成立している、すべての利用者のIDを返す。件数を、限らない。
+	// 順は、定めない。同じ利用者を、重ねて返さず、user を含めない。ない場合は、空を返す。
+	Partners(ctx context.Context, user domain.UserID) ([]domain.UserID, error)
 }
 
 // SecretHasher は、秘密を、復元できない形に変換し、照合する(ADR-0012)。
@@ -138,22 +141,23 @@ type EventKind int
 
 // 出来事の種類の値。
 const (
-	EventLoginSucceeded        EventKind = iota + 1 // ログインの成功
-	EventLoginFailed                                // 照合の失敗
-	EventLogout                                     // ログアウト
-	EventRegistrationCompleted                      // 登録の完了
-	EventSessionRejected                            // ログイン状態がない、または、無効な操作の拒否
-	EventRateLimited                                // 上限の超過
-	EventGuidanceFailed                             // 案内の送信の失敗
+	EventLoginSucceeded         EventKind = iota + 1 // ログインの成功
+	EventLoginFailed                                 // 照合の失敗
+	EventLogout                                      // ログアウト
+	EventRegistrationCompleted                       // 登録の完了
+	EventSessionRejected                             // ログイン状態がない、または、無効な操作の拒否
+	EventRateLimited                                 // 上限の超過
+	EventGuidanceFailed                              // 案内の送信の失敗
+	EventPresenceDeliveryFailed                      // プレゼンスの変化を届ける処理の失敗(PS-15)
 )
 
 // Event は、記録する出来事。入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。
 type Event struct {
 	Kind   EventKind
-	Source string        // 送信元
+	Source string        // 送信元。要求に依らない出来事では、空
 	User   domain.UserID // 分かる場合。分からない場合は、空
 	Limit  string        // 上限の超過の場合の、上限の名前
-	Err    error         // 案内の送信の失敗の場合の、エラー
+	Err    error         // 処理の失敗(案内の送信、プレゼンスの変化を届ける処理)の場合の、エラー
 }
 
 // EventRecorder は、出来事を記録する。
@@ -166,16 +170,43 @@ type EventRecorder interface {
 type MessageSink interface {
 	// Deliver は、メッセージを届ける。
 	Deliver(msg domain.Message)
+	// DeliverPresence は、ほかの利用者のプレゼンスの変化を届ける。
+	DeliverPresence(p domain.UserPresence)
 	// SessionInvalidated は、ログイン状態が無効になったことを届ける。
 	SessionInvalidated()
 }
 
-// DeliveryRegistry は、配信の宛先を保持し、届ける。
+// PresenceStep は、利用者の状態の変わり方。ユースケースが、ドメインの変わり方に、時刻と、出来事の値を入れて作る(ADR-0024)。
+// 次の状態と、変化があったか(番号が進んだか)を返す。
+//
+// 配信のアダプターが、排他の中で呼ぶ。このため、出力ポートを呼ばず、待つ処理を行わない。
+// また、同じ状態には、同じ結果を返す。この約束は、機械的に検査されない。
+type PresenceStep func(current domain.Presence) (next domain.Presence, changed bool)
+
+// DeliveryRegistry は、配信の宛先と、利用者ごとの状態(オンラインかどうかと、猶予)を保持し、届ける。
+//
+// 状態は、渡された関数が決める。実装は、状態の中を見て判定せず、時刻を取得しない(ADR-0024)。
+// 状態を変える操作は、口の増減、関数の実行、返った状態への置き換えを、1つの操作として行い、
+// 置き換えた後の状態(after)と、関数が返した、変化があったか(changed)を、そのまま返す。変化を届けるのは、呼び出した側である。
 type DeliveryRegistry interface {
-	// Register は、口を、利用者と、ログイン状態に結び付けて、登録する。戻り値の関数は、登録を解除する。何度呼んでもよい。
-	Register(user domain.UserID, session domain.SessionMark, sink MessageSink) (unregister func())
+	// Register は、口を、利用者と、ログイン状態に結び付けて、登録し、user の状態に、step を当てる。
+	//
+	// 戻り値の関数は、その口の登録を解除し、user の状態に、渡された step を当てる。何度呼んでもよい。
+	// 既に除かれた口(2度目の呼び出し、無効にする操作の後)では、step を当てず、changed は false になる。
+	Register(user domain.UserID, session domain.SessionMark, sink MessageSink, step PresenceStep) (
+		unregister func(step PresenceStep) (after domain.Presence, changed bool), after domain.Presence, changed bool)
 	// Deliver は、宛先の利用者に結び付いた、すべての口へ、メッセージを渡す。失敗を返さない。
 	Deliver(recipients []domain.UserID, msg domain.Message)
-	// Invalidate は、sessions に結び付いた、すべての口へ、無効になったことを届け、登録を解除する。失敗を返さない。
-	Invalidate(sessions []domain.SessionMark)
+	// DeliverPresence は、宛先の利用者に結び付いた、すべての口へ、プレゼンスの変化を渡す。失敗を返さない。
+	DeliverPresence(recipients []domain.UserID, p domain.UserPresence)
+	// Invalidate は、session に結び付いた、すべての口へ、無効になったことを届けて、登録を解除し、user の状態に、step を当てる。
+	// user は、session の利用者である。口がない場合も、step を当てる。
+	Invalidate(user domain.UserID, session domain.SessionMark, step PresenceStep) (after domain.Presence, changed bool)
+	// InvalidateExpired は、有効期限を過ぎた sessions に結び付いた、すべての口へ、無効になったことを届け、登録を解除する。
+	// 状態を、変えない。状態の中の、有効期限を過ぎた登録は、時間の経過の変わり方が除く。
+	InvalidateExpired(sessions []domain.SessionMark)
+	// AdvancePresence は、保持している、すべての利用者の状態に、step を当て、変化があった利用者と、その状態を返す。
+	AdvancePresence(step PresenceStep) (changed map[domain.UserID]domain.Presence)
+	// Presences は、保持している状態を、そのまま返す。時刻で、判定しない。状態のない利用者は、何もない値とする。
+	Presences(users []domain.UserID) map[domain.UserID]domain.Presence
 }

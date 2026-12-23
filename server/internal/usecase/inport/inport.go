@@ -81,6 +81,12 @@ type Sweep interface {
 	Execute(ctx context.Context, in SweepInput) error
 }
 
+// AdvancePresence は、時間の経過による、プレゼンスの変化を進める(PS-D2、PS-D3)。定期的な処理の入口が、短い間隔で呼ぶ。
+type AdvancePresence interface {
+	// Execute は、失敗を返さない。変化を届ける処理の失敗は、ユースケースが記録し、ほかに、失敗する処理がないためである。
+	Execute(ctx context.Context, in AdvancePresenceInput)
+}
+
 // RequestRegistrationInput は、登録の申し込みの入力。
 type RequestRegistrationInput struct {
 	Source  string
@@ -148,6 +154,8 @@ type ReadHistoryInput struct {
 type HistoryOutput struct {
 	Messages []MessageOutput // 会話の順序(古いものが先)
 	Next     string          // より古いメッセージを求める起点。なければ、空
+	// Presence は、相手のプレゼンス。会話を開く取得(起点なし)で、会話が成立している場合にだけ、入れる。そのほかは、nil とする。
+	Presence *PresenceOutput
 }
 
 // ListConversationsInput は、会話の一覧を取得する操作の入力。
@@ -167,8 +175,9 @@ type ConversationListOutput struct {
 // ConversationOutput は、操作した利用者から見た、1つの会話。
 type ConversationOutput struct {
 	Partner      ProfileOutput
-	LastPosition int64     // 最後のメッセージの位置
-	LastSentAt   time.Time // 最後のメッセージの送信の日時
+	LastPosition int64          // 最後のメッセージの位置
+	LastSentAt   time.Time      // 最後のメッセージの送信の日時
+	Presence     PresenceOutput // 相手のプレゼンス
 }
 
 // SubscribeInput は、配信を受け始める操作の入力。
@@ -178,6 +187,9 @@ type SubscribeInput struct {
 
 // SweepInput は、定期的な処理の入力。項目を持たない。口のメソッドに、入力ポートの型を含めるために置く(ADR-0003)。
 type SweepInput struct{}
+
+// AdvancePresenceInput は、時間の経過を進める操作の入力。項目を持たない(SweepInput と同じ)。
+type AdvancePresenceInput struct{}
 
 // ProfileOutput は、利用者のプロフィール。連絡先を、含めない(RL-28)。
 // ID は、相手を指定する値でもある(RL-D6)。
@@ -211,6 +223,13 @@ type MessageOutput struct {
 	SendID    string // 受け取る利用者が、送信者である場合にだけ、入れる。そのほかは、空
 }
 
+// PresenceOutput は、端末へ渡す、ある利用者のプレゼンス。
+type PresenceOutput struct {
+	UserID string
+	Online bool
+	Seq    uint64 // 状態が変わるたびに増える番号。端末は、大きい方を採る(ADR-0026)
+}
+
 // Notice は、端末へ届ける知らせ。
 type Notice int
 
@@ -223,6 +242,7 @@ const (
 // ハンドラーが、配信の接続ごとに実装する。どの操作も、呼び出した側を、待たせない。
 type DeliverySink interface {
 	Deliver(out MessageOutput)
+	DeliverPresence(out PresenceOutput)
 	Notify(n Notice)
 }
 

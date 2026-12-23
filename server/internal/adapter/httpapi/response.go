@@ -102,16 +102,19 @@ type messageJSON struct {
 }
 
 // historyResponse は、履歴の応答。next は、より古いメッセージを求める起点であり、なければ、null とする(項目を省かない)。
+// presence は、相手のプレゼンスであり、添えない場合は、null とする(項目を省かない)。
 type historyResponse struct {
 	Messages []messageJSON `json:"messages"`
 	Next     *string       `json:"next"`
+	Presence *presenceJSON `json:"presence"`
 }
 
 // conversationJSON は、一覧の1つの会話。本文を、含めない(CL-21)。lastSentAt は、sentAt と同じ形である。
 type conversationJSON struct {
-	Partner      profileJSON `json:"partner"`
-	LastPosition int64       `json:"lastPosition"`
-	LastSentAt   string      `json:"lastSentAt"`
+	Partner      profileJSON  `json:"partner"`
+	LastPosition int64        `json:"lastPosition"`
+	LastSentAt   string       `json:"lastSentAt"`
+	Presence     presenceJSON `json:"presence"`
 }
 
 // conversationListResponse は、一覧の応答。next は、続きを求める起点であり、なければ、null とする(項目を省かない)。
@@ -127,6 +130,18 @@ type sentResponse struct {
 type streamFrame struct {
 	Type    string      `json:"type"`
 	Message messageJSON `json:"message"`
+}
+
+// presenceJSON は、ある利用者のプレゼンス。seq は、状態が変わるたびに増える番号である。
+type presenceJSON struct {
+	UserID string `json:"userId"`
+	Online bool   `json:"online"`
+	Seq    uint64 `json:"seq"`
+}
+
+type presenceFrame struct {
+	Type     string       `json:"type"`
+	Presence presenceJSON `json:"presence"`
 }
 
 // noticeFrame は、配信の、種類だけを持つもの(知らせと、合図)。
@@ -177,11 +192,16 @@ func toMessageJSON(out inport.MessageOutput) messageJSON {
 	}
 }
 
+func toPresenceJSON(out inport.PresenceOutput) presenceJSON {
+	return presenceJSON{UserID: out.UserID, Online: out.Online, Seq: out.Seq}
+}
+
 func toConversationJSON(out inport.ConversationOutput) conversationJSON {
 	return conversationJSON{
 		Partner:      toProfileJSON(out.Partner),
 		LastPosition: out.LastPosition,
 		LastSentAt:   out.LastSentAt.UTC().Format(sentAtLayout),
+		Presence:     toPresenceJSON(out.Presence),
 	}
 }
 

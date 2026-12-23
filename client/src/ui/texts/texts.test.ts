@@ -43,6 +43,8 @@ describe('ML-09: 理由の区別と、文言の中の値', () => {
     distinct(reasons.map((r) => t.conversation.reject[rejectText(r)]));
     // 切断と、復帰(RC-19)。
     distinct([t.connection.lost, t.connection.restored]);
+    // オンラインと、オフライン(PS-18)。
+    distinct([t.presence.online, t.presence.offline]);
     // 一覧がない場合と、取得できなかった場合。履歴の5つの文言(CL-24)。
     distinct([t.conversations.empty, t.conversations.failed]);
     distinct([

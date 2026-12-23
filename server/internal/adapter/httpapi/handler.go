@@ -53,6 +53,10 @@ type Handler struct {
 
 	// aliveInterval は、配信の接続へ、合図を送る間隔。streamAliveInterval を写す。テストだけが、短い値に替える。
 	aliveInterval time.Duration
+	// pingInterval と pingTimeout は、ping を送る間隔と、応答を待つ時間。streamPingInterval と streamPingTimeout を写す。
+	// テストだけが、短い値に替える。
+	pingInterval time.Duration
+	pingTimeout  time.Duration
 }
 
 // New は、Handler を作る。
@@ -63,6 +67,8 @@ func New(cfg Config) *Handler {
 		closing:      make(chan struct{}),
 
 		aliveInterval: streamAliveInterval,
+		pingInterval:  streamPingInterval,
+		pingTimeout:   streamPingTimeout,
 	}
 	for _, host := range cfg.AllowedHosts {
 		if host = strings.ToLower(strings.TrimSpace(host)); host != "" {

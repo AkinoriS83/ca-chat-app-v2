@@ -396,6 +396,7 @@ func TestStream_NoticeIsWrittenAndConnectionClosed(t *testing.T) {
 	sink.Notify(inport.NoticeSessionInvalidated) // 2度目は、何もしない
 	// 知らせの後のメッセージは、書かない。
 	sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: 2, SenderID: "alice", Body: "知らせの後"})
+	sink.DeliverPresence(inport.PresenceOutput{UserID: "alice", Online: true, Seq: 1}) // PS-14
 
 	_, data, err := conn.Read(ctx)
 	if err != nil {
@@ -427,7 +428,8 @@ func TestStreamSink_NoticeStopsDelivery(t *testing.T) {
 		t.Fatal("知らせが、記録されていない")
 	}
 	sink.Deliver(inport.MessageOutput{Position: 2})
+	sink.DeliverPresence(inport.PresenceOutput{UserID: "alice"})
 	if len(sink.queue) != 1 {
-		t.Errorf("知らせの後のメッセージを、待ち行列に入れた: %d", len(sink.queue))
+		t.Errorf("知らせの後に届いたものを、待ち行列に入れた: %d", len(sink.queue))
 	}
 }

@@ -25,12 +25,12 @@ func streamCaller(r *http.Request) inport.Caller {
 // streamQueueSize は、端末へ届ける口が持つ、待ち行列の大きさ。
 //
 // 想定規模の、通常のやり取りでは、いっぱいにならず、書き込みが進まない接続が、メモリに持つ量に、
-// 上限(メッセージ64件)を置ける値として、置く(計測は、していない)。
+// 上限(メッセージと、プレゼンスの変化を合わせて、64件)を置ける値として、置く(計測は、していない)。
 const streamQueueSize = 64
 
 // streamSink は、配信の接続ごとの、端末へ届ける口(inport.DeliverySink の実装)。
 type streamSink struct {
-	queue           chan inport.MessageOutput
+	queue           chan any      // 書き込むもの(streamFrame か、presenceFrame)。届いた順に入れる
 	overflow        chan struct{} // 待ち行列が、あふれたときに閉じる
 	once            sync.Once
 	invalidated     chan struct{} // ログイン状態が無効になった知らせを、受けたときに閉じる
@@ -41,7 +41,7 @@ var _ inport.DeliverySink = (*streamSink)(nil)
 
 func newStreamSink() *streamSink {
 	return &streamSink{
-		queue:       make(chan inport.MessageOutput, streamQueueSize),
+		queue:       make(chan any, streamQueueSize),
 		overflow:    make(chan struct{}),
 		invalidated: make(chan struct{}),
 	}
@@ -53,16 +53,25 @@ func newStreamSink() *streamSink {
 // その端末に、届かない。接続を閉じるため、端末は、切断として扱い、再接続して、取得で合わせる(RC-D1〜RC-D3)。
 // 1つの端末の待ちが、送信の応答と、ほかの端末への配信を、止めないようにするためである(ADR-0007「配信の失敗」)。
 func (s *streamSink) Deliver(out inport.MessageOutput) {
+	s.enqueue(streamFrame{Type: "message", Message: toMessageJSON(out)})
+}
+
+// DeliverPresence は、プレゼンスの変化を、メッセージと同じ待ち行列に入れる。待たない。いっぱいの場合の扱いも、同じである。
+func (s *streamSink) DeliverPresence(out inport.PresenceOutput) {
+	s.enqueue(presenceFrame{Type: "presence", Presence: toPresenceJSON(out)})
+}
+
+func (s *streamSink) enqueue(frame any) {
 	select {
 	case <-s.overflow:
 		return
 	case <-s.invalidated:
-		// 知らせの後に届いたメッセージは、渡さない(RL-18)。
+		// 知らせの後に届いたものは、渡さない(RL-18、PS-14)。
 		return
 	default:
 	}
 	select {
-	case s.queue <- out:
+	case s.queue <- frame:
 	default:
 		s.once.Do(func() { close(s.overflow) })
 	}
@@ -87,7 +96,17 @@ const writeTimeout = 10 * time.Second
 // 次の合図が、タブの待ちのうちに届くためである。2つの値の関係は、機械的に検査されない(レビューで確かめる)。
 const streamAliveInterval = 10 * time.Second
 
-// handleStream は、配信の接続(WebSocket)を開き、接続が閉じるまで、メッセージを書き込む。
+// streamPingInterval は、配信の接続へ、ping を送る間隔。streamPingTimeout は、その応答を待つ時間(ADR-0025)。
+//
+// 2つの和を、30秒より短くする。届かなくなった接続を、30秒のうちに判定して閉じるためである(PS-D2、PS-03)。
+// 待つ時間を縮めると、一時的な遅れで、届いている接続を、閉じやすくなる。
+// 値の関係は、機械的に検査されない(レビューで確かめる)。
+const (
+	streamPingInterval = 10 * time.Second
+	streamPingTimeout  = 15 * time.Second
+)
+
+// handleStream は、配信の接続(WebSocket)を開き、接続が閉じるまで、メッセージと、プレゼンスの変化を書き込む。
 func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 	// 1. 端末へ届ける口を作る。
 	sink := newStreamSink()
@@ -131,9 +150,15 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 		}
 		stop()
 	}()
+	// 応答がないときも、同じく、手順5を終わらせて、接続を閉じ、登録を解除する。
+	// 手順5と、別に動かすのは、応答を待つ間も、メッセージと、合図の書き込みを、止めないためである。
+	go func() {
+		h.pingUntilUnreachable(ctx, conn)
+		stop()
+	}()
 
 	// 5. 待ち行列から取り出して、接続へ書き込む。接続が閉じるか、書き込みに失敗するか、待ち行列があふれるか、
-	//    知らせを受けるまで、繰り返す。同じ繰り返しの中で、間隔ごとに、合図を書き込む。
+	//    ping への応答がないか、知らせを受けるまで、繰り返す。同じ繰り返しの中で、間隔ごとに、合図を書き込む。
 	//    合図は、メッセージを書き込んでいる間も、同じ間隔で送る(届いている間は、タブが、切断としないためである)。
 	alive := time.NewTicker(h.aliveInterval)
 	defer alive.Stop()
@@ -153,8 +178,8 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 		case <-sink.invalidated:
 			writeNotice(ctx, conn)
 			return
-		case out := <-sink.queue:
-			if err := writeFrame(ctx, conn, out); err != nil {
+		case frame := <-sink.queue:
+			if err := writeFrame(ctx, conn, frame); err != nil {
 				return
 			}
 		case <-alive.C:
@@ -165,9 +190,32 @@ func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// writeFrame は、メッセージを、通信の形に直して、接続へ書き込む。
-func writeFrame(ctx context.Context, conn *websocket.Conn, out inport.MessageOutput) error {
-	data, err := json.Marshal(streamFrame{Type: "message", Message: toMessageJSON(out)})
+// pingUntilUnreachable は、間隔ごとに ping を送り、応答を受け取れなくなるか、ctx が終わると、戻る(ADR-0025)。
+//
+// 応答するのは、ブラウザの、通信の処理であり、ページのプログラムの動きに依らない。応答は、CloseRead の読み取りが受け取る。
+// Ping は、待つ時間のほかに、ほかの書き込みの順番待ちと、ping の書き込みが、ライブラリの定める時間(5秒)を超えた場合も、
+// 失敗する。端末が、データを受け取らず、書き込みが進まない場合であり、同じく、届かなくなったものとして扱う。
+func (h *Handler) pingUntilUnreachable(ctx context.Context, conn *websocket.Conn) {
+	ticker := time.NewTicker(h.pingInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		pingCtx, cancel := context.WithTimeout(ctx, h.pingTimeout)
+		err := conn.Ping(pingCtx)
+		cancel()
+		if err != nil {
+			return
+		}
+	}
+}
+
+// writeFrame は、待ち行列から取り出したものを、接続へ書き込む。
+func writeFrame(ctx context.Context, conn *websocket.Conn, frame any) error {
+	data, err := json.Marshal(frame)
 	if err != nil {
 		return err
 	}

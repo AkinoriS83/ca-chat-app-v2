@@ -470,31 +470,78 @@ func (f *fakeConversations) List(_ context.Context, user domain.UserID, after *d
 	return out, nil
 }
 
+// Partners は、出力ポートの約束の通りに、convs の相手を、すべて返す。
+func (f *fakeConversations) Partners(_ context.Context, user domain.UserID) ([]domain.UserID, error) {
+	*f.calls = append(*f.calls, "conversations.partners:"+string(user))
+	if f.err != nil {
+		return nil, f.err
+	}
+	out := []domain.UserID{}
+	for _, c := range f.convs[user] {
+		out = append(out, c.Partner.ID)
+	}
+	return out, nil
+}
+
 type delivered struct {
 	recipients []domain.UserID
 	msg        domain.Message
 }
 
+type deliveredPresence struct {
+	recipients []domain.UserID
+	presence   domain.UserPresence
+}
+
+type endedCall struct {
+	user    domain.UserID
+	session domain.SessionMark
+}
+
+// fakeDelivery は、出力ポートの約束の通りに、利用者ごとの状態を持ち、渡された関数を当てる。
+// 変化は、口へ渡さず、宛先とともに残す。
 type fakeDelivery struct {
 	events *[]string
 	calls  *[]string
 
 	delivered    []delivered
+	presences    []deliveredPresence
+	states       map[domain.UserID]domain.Presence
 	registered   map[domain.UserID][]outport.MessageSink
 	sessions     []domain.SessionMark // 登録に結び付けた、ログイン状態
-	invalidated  [][]domain.SessionMark
+	ended        []endedCall          // Invalidate に渡された、利用者と、ログイン状態
+	expired      [][]domain.SessionMark
 	unregistered int
 }
 
 func newFakeDelivery(events, calls *[]string) *fakeDelivery {
-	return &fakeDelivery{events: events, calls: calls, registered: map[domain.UserID][]outport.MessageSink{}}
+	return &fakeDelivery{
+		events: events, calls: calls,
+		states: map[domain.UserID]domain.Presence{}, registered: map[domain.UserID][]outport.MessageSink{},
+	}
 }
 
-func (f *fakeDelivery) Register(user domain.UserID, session domain.SessionMark, sink outport.MessageSink) func() {
+func (f *fakeDelivery) apply(user domain.UserID, step outport.PresenceStep) (domain.Presence, bool) {
+	next, changed := step(f.states[user])
+	f.states[user] = next
+	return next, changed
+}
+
+func (f *fakeDelivery) Register(user domain.UserID, session domain.SessionMark, sink outport.MessageSink, step outport.PresenceStep) (
+	func(outport.PresenceStep) (domain.Presence, bool), domain.Presence, bool) {
 	*f.events = append(*f.events, "register")
 	f.registered[user] = append(f.registered[user], sink)
 	f.sessions = append(f.sessions, session)
-	return func() { f.unregistered++ }
+	removed := false
+	after, changed := f.apply(user, step)
+	return func(step outport.PresenceStep) (domain.Presence, bool) {
+		if removed {
+			return f.states[user], false
+		}
+		removed = true
+		f.unregistered++
+		return f.apply(user, step)
+	}, after, changed
 }
 
 func (f *fakeDelivery) Deliver(recipients []domain.UserID, msg domain.Message) {
@@ -502,19 +549,52 @@ func (f *fakeDelivery) Deliver(recipients []domain.UserID, msg domain.Message) {
 	f.delivered = append(f.delivered, delivered{recipients: recipients, msg: msg})
 }
 
-func (f *fakeDelivery) Invalidate(sessions []domain.SessionMark) {
+func (f *fakeDelivery) DeliverPresence(recipients []domain.UserID, p domain.UserPresence) {
+	*f.calls = append(*f.calls, "delivery.presence")
+	f.presences = append(f.presences, deliveredPresence{recipients: recipients, presence: p})
+}
+
+func (f *fakeDelivery) Invalidate(user domain.UserID, session domain.SessionMark, step outport.PresenceStep) (domain.Presence, bool) {
 	*f.calls = append(*f.calls, "delivery.invalidate")
-	f.invalidated = append(f.invalidated, sessions)
+	f.ended = append(f.ended, endedCall{user: user, session: session})
+	return f.apply(user, step)
+}
+
+func (f *fakeDelivery) InvalidateExpired(sessions []domain.SessionMark) {
+	*f.calls = append(*f.calls, "delivery.invalidateExpired")
+	f.expired = append(f.expired, sessions)
+}
+
+func (f *fakeDelivery) AdvancePresence(step outport.PresenceStep) map[domain.UserID]domain.Presence {
+	turned := map[domain.UserID]domain.Presence{}
+	for user := range f.states {
+		if after, changed := f.apply(user, step); changed {
+			turned[user] = after
+		}
+	}
+	return turned
+}
+
+func (f *fakeDelivery) Presences(users []domain.UserID) map[domain.UserID]domain.Presence {
+	out := map[domain.UserID]domain.Presence{}
+	for _, user := range users {
+		out[user] = f.states[user]
+	}
+	return out
 }
 
 // 入力ポートの、端末へ届ける口の、偽の実装。
 type fakeSink struct {
-	got     []inport.MessageOutput
-	notices []inport.Notice
+	got       []inport.MessageOutput
+	presences []inport.PresenceOutput
+	notices   []inport.Notice
 }
 
 func (f *fakeSink) Deliver(out inport.MessageOutput) { f.got = append(f.got, out) }
 func (f *fakeSink) Notify(n inport.Notice)           { f.notices = append(f.notices, n) }
+func (f *fakeSink) DeliverPresence(out inport.PresenceOutput) {
+	f.presences = append(f.presences, out)
+}
 
 type fixture struct {
 	events []string // メッセージの保管と、配信の、呼ばれた順
@@ -555,15 +635,15 @@ func (fx *fixture) sendMessage() *SendMessage {
 }
 
 func (fx *fixture) readHistory() *ReadHistory {
-	return NewReadHistory(fx.sessions, fx.recorder, fx.users, fx.store, fx.clock.now)
+	return NewReadHistory(fx.sessions, fx.recorder, fx.users, fx.store, fx.delivery, fx.clock.now)
 }
 
 func (fx *fixture) listConversations() *ListConversations {
-	return NewListConversations(fx.sessions, fx.recorder, fx.conversations, fx.clock.now)
+	return NewListConversations(fx.sessions, fx.recorder, fx.conversations, fx.delivery, fx.clock.now)
 }
 
 func (fx *fixture) subscribe() *Subscribe {
-	return NewSubscribe(fx.sessions, fx.recorder, fx.delivery, fx.clock.now)
+	return NewSubscribe(fx.sessions, fx.recorder, fx.delivery, fx.conversations, fx.clock.now)
 }
 
 func (fx *fixture) requestRegistration() *RequestRegistration {
@@ -579,11 +659,11 @@ func (fx *fixture) completeRegistration() *CompleteRegistration {
 }
 
 func (fx *fixture) login() *Login {
-	return NewLogin(fx.accounts, fx.sessions, fx.limiter, fx.hasher, fx.delivery, fx.recorder, fx.clock.now)
+	return NewLogin(fx.accounts, fx.sessions, fx.limiter, fx.hasher, fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) logout() *Logout {
-	return NewLogout(fx.sessions, fx.delivery, fx.recorder, fx.clock.now)
+	return NewLogout(fx.sessions, fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) currentSession() *CurrentSession {
@@ -596,6 +676,10 @@ func (fx *fixture) findPartner() *FindPartner {
 
 func (fx *fixture) sweep() *Sweep {
 	return NewSweep(fx.sessions, fx.applications, fx.limiter, fx.delivery, fx.clock.now)
+}
+
+func (fx *fixture) advancePresence() *AdvancePresence {
+	return NewAdvancePresence(fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
 }
 
 // addAccount は、登録を完了したアカウントを、偽の保管に加える。秘密は、secret である。

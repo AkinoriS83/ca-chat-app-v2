@@ -35,6 +35,9 @@ func TestRecord_Fields(t *testing.T) {
 			[]string{"event=rate_limited", "limit=login_failure_per_contact"}, []string{"error="}},
 		{outport.Event{Kind: outport.EventGuidanceFailed, Source: "s", Err: errors.New("書き出せなかった")},
 			[]string{"event=guidance_failed", "level=ERROR", "書き出せなかった"}, []string{"user_id="}},
+		// PS-15: 要求に依らない出来事では、送信元がない。
+		{outport.Event{Kind: outport.EventPresenceDeliveryFailed, Err: errors.New("引けなかった")},
+			[]string{"time=", "event=presence_delivery_failed", "level=ERROR", "引けなかった"}, []string{"source=", "user_id=", "limit="}},
 	}
 	for _, tt := range tests {
 		got := record(tt.event)

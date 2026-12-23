@@ -279,7 +279,12 @@ func (h *Handler) handleReadHistory(w http.ResponseWriter, r *http.Request) {
 	for _, msg := range out.Messages {
 		messages = append(messages, toMessageJSON(msg))
 	}
-	writeJSON(w, http.StatusOK, historyResponse{Messages: messages, Next: nextJSON(out.Next)})
+	resp := historyResponse{Messages: messages, Next: nextJSON(out.Next)}
+	if out.Presence != nil {
+		presence := toPresenceJSON(*out.Presence)
+		resp.Presence = &presence
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleListConversations は、会話の一覧を、並びの順に返す。問い合わせの引数 after に、起点を添えると、続きを返す。

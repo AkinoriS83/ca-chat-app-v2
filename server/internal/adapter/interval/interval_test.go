@@ -95,3 +95,34 @@ func TestRun_WaitsForPeriod(t *testing.T) {
 		t.Errorf("間隔の値が違う: %v", Period)
 	}
 }
+
+type fakeAdvance struct{ called chan struct{} }
+
+func (f *fakeAdvance) Execute(context.Context, inport.AdvancePresenceInput) { f.called <- struct{}{} }
+
+// 間隔を置いて呼び、停止の合図で、終わる。間隔は、1秒以下である(ADR-0024)。
+func TestRunPresence(t *testing.T) {
+	advance := &fakeAdvance{called: make(chan struct{}, 100)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RunPresence(ctx, advance, 5*time.Millisecond)
+	}()
+	for i := range 3 {
+		select {
+		case <-advance.called:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%d回目が、呼ばれなかった", i+1)
+		}
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("停止の合図で、終わらない")
+	}
+	if PresencePeriod != time.Second {
+		t.Errorf("間隔の値が違う: %v", PresencePeriod)
+	}
+}

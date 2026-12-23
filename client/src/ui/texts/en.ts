@@ -71,6 +71,10 @@ export const en: Texts = {
     more: 'Show more',
     moreFailed: 'More conversations could not be loaded. Please try again',
   },
+  presence: {
+    online: 'Online',
+    offline: 'Offline',
+  },
   conversation: {
     heading: (displayName) => `Conversation with ${displayName}`,
     historyFailed: 'The history could not be loaded. Open the conversation again',

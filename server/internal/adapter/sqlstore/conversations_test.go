@@ -285,6 +285,65 @@ func TestConversations_AfterIsNotInterpretedAsSQL(t *testing.T) {
 	})
 }
 
+// PS-09、PS-13: 返すのは、その利用者を含む、成立している会話の相手だけである。本人と、ほかの2人の会話の相手を、含まない。
+// 件数を、一覧の1回の件数(50件)で、限らない。IDは、完全に一致するものだけを、同じ利用者とする。
+func TestConversations_Partners(t *testing.T) {
+	onEachStore(t, func(t *testing.T, tg target) {
+		f := newListFixture(t, tg.open(t))
+		partnersOf := func(user domain.UserID) []domain.UserID {
+			t.Helper()
+			ids, err := f.s.Conversations().Partners(ctx, user)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ids == nil {
+				t.Fatal("相手が、nil である")
+			}
+			slices.Sort(ids)
+			return ids
+		}
+		// A は、組の中で、先にも、後にもなる。
+		smaller, a, larger := f.user(userID("1", 1)), f.user(userID("a", 2)), f.user(userID("f", 3))
+		other, stranger := f.user(userID("b", 4)), f.user(userID("c", 5))
+
+		if got := partnersOf(a); len(got) != 0 {
+			t.Errorf("会話がないのに、相手が返った: %v", got)
+		}
+		f.send(a, smaller)
+		f.send(smaller, a) // 同じ会話の、2件目。重ねて返さない
+		f.send(larger, a)
+		f.send(other, smaller) // A を含まない会話
+
+		for _, tt := range []struct {
+			user domain.UserID
+			want []domain.UserID
+		}{
+			{a, []domain.UserID{smaller, larger}},
+			{smaller, []domain.UserID{a, other}},
+			{larger, []domain.UserID{a}},
+			{other, []domain.UserID{smaller}},
+			{stranger, nil},
+			{domain.UserID(strings.ToUpper(string(a))), nil},
+			{domain.UserID(`' OR '1'='1`), nil},
+		} {
+			if got := partnersOf(tt.user); !slices.Equal(got, tt.want) {
+				t.Errorf("%s の相手が違う: got %v, want %v", tt.user, got, tt.want)
+			}
+		}
+
+		want := []domain.UserID{smaller, larger}
+		for i := range 51 {
+			p := f.user(userID("d", i+10))
+			f.send(p, a)
+			want = append(want, p)
+		}
+		slices.Sort(want)
+		if got := partnersOf(a); !slices.Equal(got, want) {
+			t.Errorf("51人以上の相手を、すべて返していない: %d人(want %d人)", len(got), len(want))
+		}
+	})
+}
+
 // CL-11: 101件のメッセージを、50件ずつ、起点(返した最も古いメッセージの位置)をつないで遡ると、すべてが、1度ずつ返る。
 // 起点の位置のメッセージは、含まない。起点の位置のメッセージは、なくてもよい。
 func TestLatest_Before(t *testing.T) {

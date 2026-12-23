@@ -58,6 +58,10 @@ export type Texts = {
     more: string; // 続きを求める操作
     moreFailed: string;
   };
+  presence: {
+    online: string; // オンラインの相手
+    offline: string; // オフラインの相手
+  };
   conversation: {
     heading: (displayName: string) => string;
     historyFailed: string;

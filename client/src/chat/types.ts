@@ -25,6 +25,15 @@ export type Conversation = {
 // 分けて取得した結果。next は、続きを求める起点であり、続きがなければ、null である。端末は、中身を解釈しない。
 export type Page<T> = { items: T[]; next: string | null };
 
+// 利用者のプレゼンス。seq は、その利用者の状態が変わるたびに増える番号であり、大きい方が、新しい。
+export type Presence = { userId: string; online: boolean; seq: number };
+
+// 一覧を取得した結果。presences は、返った会話の相手のプレゼンスである。
+export type ConversationPage = Page<Conversation> & { presences: Presence[] };
+
+// 履歴を取得した結果。presence は、会話を開く取得で、会話が成立している場合にだけ入る、相手のプレゼンスである。
+export type HistoryPage = Page<Message> & { presence: Presence | null };
+
 export type RejectReason =
   | 'body_empty'
   | 'body_too_long'
@@ -76,6 +85,8 @@ export type ChatState = {
   conversations: Conversation[]; // 会話の一覧。並びの順
   conversationList: 'none' | 'loading' | 'loaded' | 'failed'; // 一覧の、最初の取得
   moreConversations: 'none' | 'available' | 'loading' | 'failed'; // 一覧の続き(ない、求められる、待っている、取得できなかった)
+  // 利用者のIDごとの、オンラインかどうか。状態を持たない相手は、項目がなく、オンラインとも、オフラインとも、示さない。
+  presence: Readonly<Record<string, boolean>>;
   partner: Profile | null; // 開いている会話の相手
   history: 'none' | 'loading' | 'loaded' | 'failed';
   // より古いメッセージ。unknown は、会話を開く取得が、まだ成功していないこと(続きの有無が、分からない)を表す。
@@ -99,6 +110,7 @@ export type StreamHandlers = {
   onOpen: () => void; // 接続が成り立った
   onAlive: () => void; // 届いていることを示す合図を、受け取った
   onMessage: (m: Message) => void;
+  onPresence: (p: Presence) => void; // プレゼンスの変化を、受け取った
   onInvalidated: () => void; // ログイン状態が無効になった知らせを、受け取った
   onClose: () => void; // 閉じられた。成り立たなかった場合を含む
 };
@@ -124,9 +136,9 @@ export interface Transport {
   ): Promise<Result<null>>;
   findPartner(handle: string, signal: AbortSignal): Promise<Result<Profile>>;
   // 会話の一覧を、並びの順に取得する。after は、前の結果の next であり、先頭から取得する場合は、null である。
-  listConversations(after: string | null, signal: AbortSignal): Promise<Result<Page<Conversation>>>;
+  listConversations(after: string | null, signal: AbortSignal): Promise<Result<ConversationPage>>;
   // 会話を開いて、履歴を取得する。before は、前の結果の next であり、会話を開く場合は、null である。
-  readHistory(partner: string, before: string | null, signal: AbortSignal): Promise<Result<Page<Message>>>;
+  readHistory(partner: string, before: string | null, signal: AbortSignal): Promise<Result<HistoryPage>>;
   sendMessage(partner: string, sendId: string, body: string): Promise<Result<Message>>;
   // 配信の接続を開き、接続の出来事を伝える。戻り値は、接続を閉じる関数であり、呼んだ後は、どの出来事も、伝えない。
   // 待ち(成り立つまで、受け取らない時間)は、持たない。状態と手順が持つ。
