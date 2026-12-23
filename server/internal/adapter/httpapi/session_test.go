@@ -123,6 +123,10 @@ func TestNewOperations_InvalidRequests(t *testing.T) {
 		"/api/registrations":          `{"contact":"a@example.com"}`,
 		"/api/registrations/check":    `{"credential":"c"}`,
 		"/api/registrations/complete": validCompleteBody,
+		"/api/secret-resets":          `{"contact":"a@example.com"}`,
+		"/api/secret-resets/check":    `{"credential":"c"}`,
+		"/api/secret-resets/complete": validResetBody,
+		"/api/account/secret":         validChangeBody,
 		"/api/session/login":          `{"contact":"a@example.com","secret":"s"}`,
 		"/api/partner-lookup":         `{"handle":"bob_02"}`,
 	}
@@ -135,7 +139,7 @@ func TestNewOperations_InvalidRequests(t *testing.T) {
 		// 8,192 バイトを超える本体は、読まない。
 		rec := fx.do(asAlice(newRequest(http.MethodPost, path, `{"pad":"`+strings.Repeat("a", 8192)+`"}`)))
 		wantError(t, rec, http.StatusRequestEntityTooLarge, "request_too_large")
-		if len(fx.request.calls)+len(fx.check.calls)+len(fx.complete.calls)+len(fx.login.calls)+len(fx.find.calls) != 0 {
+		if len(fx.request.calls)+len(fx.check.calls)+len(fx.complete.calls)+len(fx.login.calls)+len(fx.find.calls)+fx.secretCalls() != 0 {
 			t.Errorf("%s: 形の正しくない要求で、ユースケースを呼んだ", path)
 		}
 	}
@@ -327,6 +331,10 @@ func TestCrossOrigin_NewOperationsAreRejected(t *testing.T) {
 		"/api/registrations":          `{"contact":"a@example.com"}`,
 		"/api/registrations/check":    `{"credential":"c"}`,
 		"/api/registrations/complete": validCompleteBody,
+		"/api/secret-resets":          `{"contact":"a@example.com"}`,
+		"/api/secret-resets/check":    `{"credential":"c"}`,
+		"/api/secret-resets/complete": validResetBody,
+		"/api/account/secret":         validChangeBody,
 		"/api/session/login":          `{"contact":"a@example.com","secret":"s"}`,
 		"/api/session/logout":         `{}`,
 		"/api/partner-lookup":         `{"handle":"bob_02"}`,
@@ -344,7 +352,7 @@ func TestCrossOrigin_NewOperationsAreRejected(t *testing.T) {
 				req.Header.Set(k, v)
 			}
 			wantError(t, fx.do(req), http.StatusForbidden, "forbidden")
-			if len(fx.request.calls)+len(fx.check.calls)+len(fx.complete.calls)+len(fx.login.calls)+len(fx.logout.calls)+len(fx.find.calls) != 0 {
+			if len(fx.request.calls)+len(fx.check.calls)+len(fx.complete.calls)+len(fx.login.calls)+len(fx.logout.calls)+len(fx.find.calls)+fx.secretCalls() != 0 {
 				t.Errorf("%s(%v): 別のオリジンからの要求で、ユースケースを呼んだ", path, header)
 			}
 		}

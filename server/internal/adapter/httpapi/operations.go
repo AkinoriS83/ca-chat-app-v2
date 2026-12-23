@@ -47,7 +47,7 @@ func caller(r *http.Request) inport.Caller {
 const (
 	// maxSendBodyBytes は、送信の要求の上限。4,000 文字の本文は、JSON の、どの表記でも、これに収まる。
 	maxSendBodyBytes = 65536
-	// maxFormBodyBytes は、登録、ログイン、相手の特定の要求の上限。
+	// maxFormBodyBytes は、登録、秘密の再設定と変更、ログイン、相手の特定の要求の上限。
 	// 最も大きい、登録の完了の入力が、JSON の、どの表記でも収まる値である。
 	maxFormBodyBytes = 8192
 )
@@ -143,6 +143,94 @@ func (h *Handler) handleCompleteRegistration(w http.ResponseWriter, r *http.Requ
 	})
 	if err != nil {
 		h.writeUseCaseError(w, r, "complete_registration", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleRequestSecretReset は、秘密の再設定の申し込みを受け付ける。
+// 成功の応答は、連絡先が登録されているかどうかと、案内の送信の成否に依らず、同じである(SR-03、SR-09)。
+// 表示言語(language)の扱いは、登録の申し込みと同じである。
+func (h *Handler) handleRequestSecretReset(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Contact  *string `json:"contact"`
+		Language any     `json:"language"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.Contact == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	language, _ := req.Language.(string)
+	in := inport.RequestSecretResetInput{Source: source(r), Contact: *req.Contact, Language: language}
+	if err := h.cfg.RequestSecretReset.Execute(r.Context(), in); err != nil {
+		h.writeUseCaseError(w, r, "request_secret_reset", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleCheckSecretReset は、再設定の資格が、有効かを確かめる。資格は、本体で受ける。
+func (h *Handler) handleCheckSecretReset(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Credential *string `json:"credential"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.Credential == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	in := inport.CheckSecretResetInput{Source: source(r), Credential: *req.Credential}
+	if err := h.cfg.CheckSecretReset.Execute(r.Context(), in); err != nil {
+		h.writeUseCaseError(w, r, "check_secret_reset", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleCompleteSecretReset は、秘密の再設定を完了する。
+// 開いたブラウザのログイン状態に依らないため、Cookie を、読まず、書かない(SR-02、SR-15)。
+func (h *Handler) handleCompleteSecretReset(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Credential *string `json:"credential"`
+		Secret     *string `json:"secret"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.Credential == nil || req.Secret == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	in := inport.CompleteSecretResetInput{Source: source(r), Credential: *req.Credential, Secret: *req.Secret}
+	if err := h.cfg.CompleteSecretReset.Execute(r.Context(), in); err != nil {
+		h.writeUseCaseError(w, r, "complete_secret_reset", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleChangeSecret は、秘密を変更する。対象は、呼び出した側の利用者であり、本体では、指定できない(SR-19)。
+// 操作したブラウザのログイン状態は、変わらないため、Cookie を、書かない(SR-16)。
+func (h *Handler) handleChangeSecret(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CurrentSecret *string `json:"currentSecret"`
+		NewSecret     *string `json:"newSecret"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.CurrentSecret == nil || req.NewSecret == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	in := inport.ChangeSecretInput{Caller: caller(r), Current: *req.CurrentSecret, New: *req.NewSecret}
+	if err := h.cfg.ChangeSecret.Execute(r.Context(), in); err != nil {
+		h.writeUseCaseError(w, r, "change_secret", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, emptyResponse{})

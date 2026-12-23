@@ -198,7 +198,18 @@ func (a *app) lastGuidance() string {
 // credentialIn は、案内の行き先から、確認のための資格を取り出す。
 func credentialIn(t *testing.T, guidance string) string {
 	t.Helper()
-	const marker = publicURL + "/#register="
+	return linkCredential(t, guidance, "register")
+}
+
+// resetCredentialIn は、案内の行き先から、再設定の資格を取り出す。
+func resetCredentialIn(t *testing.T, guidance string) string {
+	t.Helper()
+	return linkCredential(t, guidance, "reset")
+}
+
+func linkCredential(t *testing.T, guidance, name string) string {
+	t.Helper()
+	marker := publicURL + "/#" + name + "="
 	i := strings.Index(guidance, marker)
 	if i < 0 {
 		t.Fatalf("案内に、行き先がない: %s", guidance)
@@ -309,6 +320,27 @@ func (b *browser) completeRegistration(credential, handle, displayName, secret s
 	return b.post("/api/registrations/complete", "", map[string]string{
 		"credential": credential, "handle": handle, "displayName": displayName, "secret": secret,
 	})
+}
+
+// requestReset は、秘密の再設定を申し込む。表示言語は、日本語を添える。
+func (b *browser) requestReset(contact string) response {
+	b.a.t.Helper()
+	return b.requestResetIn(contact, "ja")
+}
+
+func (b *browser) requestResetIn(contact string, language any) response {
+	b.a.t.Helper()
+	return b.post("/api/secret-resets", "", map[string]any{"contact": contact, "language": language})
+}
+
+func (b *browser) checkReset(credential string) response {
+	b.a.t.Helper()
+	return b.post("/api/secret-resets/check", "", map[string]string{"credential": credential})
+}
+
+func (b *browser) completeReset(credential, secret string) response {
+	b.a.t.Helper()
+	return b.post("/api/secret-resets/complete", "", map[string]string{"credential": credential, "secret": secret})
 }
 
 func (b *browser) loginRaw(contact, secret string) response {
@@ -427,6 +459,11 @@ func (tb *tab) find(handle string) profile {
 		tb.b.a.t.Fatal(err)
 	}
 	return v.Partner
+}
+
+func (tb *tab) changeSecret(current, secret string) response {
+	tb.b.a.t.Helper()
+	return tb.do(http.MethodPost, "/api/account/secret", jsonBody(tb.b.a.t, map[string]string{"currentSecret": current, "newSecret": secret}))
 }
 
 func (tb *tab) logout() response {

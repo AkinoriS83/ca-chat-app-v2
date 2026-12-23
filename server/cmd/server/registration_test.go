@@ -413,6 +413,9 @@ func withoutVariable(t *testing.T, guidance string) string {
 	if strings.Contains(rest, "#register=") {
 		rest = strings.ReplaceAll(rest, credentialIn(t, guidance), "<credential>")
 	}
+	if strings.Contains(rest, "#reset=") {
+		rest = strings.ReplaceAll(rest, resetCredentialIn(t, guidance), "<credential>")
+	}
 	return rest
 }
 

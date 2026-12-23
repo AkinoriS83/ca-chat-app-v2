@@ -25,6 +25,8 @@ const (
 	codeContactInvalid      = "contact_invalid"
 	codeRegistrationInvalid = "registration_invalid"
 	codeInputInvalid        = "input_invalid"
+	codeResetInvalid        = "reset_invalid"
+	codeSecretMismatch      = "secret_mismatch"
 	codeRateLimited         = "rate_limited"
 	codeInternal            = "internal"
 )
@@ -45,6 +47,11 @@ func rejection(reason inport.Reason) (status int, code string) {
 		return http.StatusUnprocessableEntity, codeRegistrationInvalid
 	case inport.ReasonInputInvalid:
 		return http.StatusUnprocessableEntity, codeInputInvalid
+	case inport.ReasonResetInvalid:
+		return http.StatusUnprocessableEntity, codeResetInvalid
+	case inport.ReasonSecretMismatch:
+		// 401 は、ログイン状態がない場合の応答であり、分ける。
+		return http.StatusUnprocessableEntity, codeSecretMismatch
 	case inport.ReasonRateLimited:
 		return http.StatusTooManyRequests, codeRateLimited
 	case inport.ReasonSendID, inport.ReasonCursorInvalid:
@@ -89,7 +96,7 @@ type partnerResponse struct {
 	Partner profileJSON `json:"partner"`
 }
 
-// emptyResponse は、申し込み、資格の確認、登録の完了、ログアウトの、成功の応答({})。
+// emptyResponse は、登録と再設定の、申し込み、資格の確認、完了と、秘密の変更、ログアウトの、成功の応答({})。
 type emptyResponse struct{}
 
 type messageJSON struct {
