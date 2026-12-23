@@ -2,7 +2,7 @@
 
 本書は、今、コードが、どうなっているかを知るための、地図です。1枚だけ持ち、実装と一致させ続けます([CLAUDE.md](../CLAUDE.md)「開発の流れ」)。機能スライスの完了の処理で、実装に合わせて直します。
 
-- **書くもの**: どこに、何があるか(配置、層とパッケージ、境界要素の名前)。コードの1箇所からは、読めないもの(複数の箇所にまたがる約束と決まり、ADRにない理由と、開発者の判断、後のスライスに残した箇所、仮実装の箇所、検査が止める範囲を確かめた結果、レビューで確かめる事項)。
+- **書くもの**: どこに、何があるか(配置、層とパッケージ、境界要素の種類と、名前の付け方)。コードの1箇所からは、読めないもの(複数の箇所にまたがる約束と決まり、ADRにない理由と、開発者の判断、後のスライスに残した箇所、仮実装の箇所、検査が止める範囲を確かめた結果、レビューで確かめる事項)。
 - **書かないもの**: コードと、そのコメントから読める形(メソッドの形、経路、データの形、表の定義、起動時の指定、手順の細部)。置き場所を示して、参照にとどめる。機能を加えても、形を、本書に写さない(開発者の判断、2026-12-12。見直しは、2026-12-21 に行った)。
 - 振る舞いと受け入れ基準は、仕様(`docs/specs/`。IDの接頭辞は、仕様ごとに1つ)に、構造と技術要素の判断と、その理由は、ADR([一覧](adr/index.md))にある。本書では、繰り返さず、IDと、節の名前で参照する。
 - 起動、検査とテストの手順は、[README](../README.md)「手順」に、取得する個人データの一覧は、[docs/personal-data.md](personal-data.md) にある。
@@ -72,13 +72,14 @@ e2e/                         E2Eテスト(Playwright)
 
 ## 境界要素
 
-層の境界のインターフェイスと、境界を越えるためのデータ構造です。形(操作、引数と戻り値、項目)と、操作の約束は、コード(`inport/inport.go`、`outport/outport.go`)と、そのコメントにあります。数は、[スライスの完了時の記録](completion-records.md)にあります。
+層の境界のインターフェイスと、境界を越えるためのデータ構造です。本書には、種類、名前の付け方と、型の1つからは読めない決まりを書き、名前を、並べません。今ある型と、その形(操作、引数と戻り値、項目)、操作の約束は、コード(`inport/inport.go`、`outport/outport.go`)と、そのコメントにあります。スライスごとに、加えたもの、変えたものと、数は、[スライスの完了時の記録](completion-records.md)にあります。
 
 ### 入力ポート(`internal/usecase/inport`)
 
 ハンドラー、定期的な処理の入口と、ユースケースの間の境界です。
 
-- **呼ぶ口**: 操作ごとに、1つある。どれも、メソッド `Execute` を1つ持つ。`RequestRegistration`、`CheckRegistration`、`CompleteRegistration`、`Login`、`Logout`、`CurrentSession`、`FindPartner`、`SendMessage`、`ReadHistory`、`ListConversations`、`Subscribe`、`Sweep`、`AdvancePresence` である。
+- **呼ぶ口**: 操作ごとに、インターフェイスを、1つ置く。名前は、操作の名前(`Login`、`SendMessage` など)であり、メソッドは、`Execute` の1つである。定期的な処理の入口が呼ぶ口は、「アダプター」の表にあり、ほかは、ハンドラーが呼ぶ。
+- **データ構造**: 口の入力は、`<口の名前>Input` である。項目がない口にも、置く(口のメソッドに、入力ポートの型を含めるため。「レビューで確かめる事項」)。端末へ渡すものは、`〜Output` であり、複数の口と、配信とで、同じ型を使うものがある(`MessageOutput`、`ProfileOutput` など)。
 - **端末へ届ける口**(`DeliverySink`): ハンドラーが、配信の接続ごとに実装する。
 - **呼び出した側**(`Caller`): ハンドラーが、要求から取り出した値(送信元、資格、見分ける値)を、そのまま入れる。判定は、ユースケースが行う。
 - **拒否と、処理の失敗**: ユースケースが返すエラーのうち、`RejectedError`(理由 `Reason` を持つ)でないものは、すべて、処理の失敗である。理由から、応答への対応は、ハンドラーの、1つの関数にある(「アダプター」の「ハンドラー」)。
@@ -86,12 +87,15 @@ e2e/                         E2Eテスト(Playwright)
 
 ### 出力ポート(`internal/usecase/outport`)
 
-ユースケースと、出力側のアダプターの間の境界です。ドメインの型を、そのまま使います。実装するアダプターは、「アダプター」の表にあります。
+ユースケースと、出力側のアダプターの間の境界です。ドメインの型を、そのまま使います。
 
-- **インターフェイス**: 保管の6つ(`UserDirectory`、`AccountStore`、`ApplicationStore`、`SessionStore`、`MessageStore`、`ConversationDirectory`)と、`SecretHasher`(計算の枠 `HashSlot`)、`GuidanceSender`、`RateLimiter`、`EventRecorder`、`DeliveryRegistry` である。`MessageSink` は、出力ポートが定義する、端末へ届ける口であり、ユースケースが実装する。`PresenceStep` は、出力ポートが定義する、関数の型であり、ユースケースが作って、`DeliveryRegistry` の、状態を変える操作に渡す。関数を受け取る操作は、出力ポートで、これだけである([ADR-0024](adr/0024-presence-state.md)。[観察記録](observations.md) O-22)。
-- **約束は、コメントである**: 操作の約束(`AccountStore.Register` の、同時の呼び出しで、1つだけが成功すること。`MessageStore.Save` の、1つのトランザクションでの保管と、位置の連番。`ConversationDirectory.List` の並び。`RateLimiter.Take` を、1つの操作として行うこと。`DeliveryRegistry` の、状態を変える操作が、口の増減と、渡された関数の実行を、1つの操作として行うこと、など)は、`outport.go` のコメントにあり、コードとしては、強制されない。保管、上限、配信のアダプターのテストが、確かめる。`PresenceStep` の約束は、渡す側(ユースケース)についてのものであり、アダプターのテストでは、確かめられない(「レビューで確かめる事項」)。
-- 出力ポートが持つ、ドメインの型でないものは、記録の出来事(`Event`、`EventKind`)と、登録の完了の結果を表すエラーの値(`ErrApplicationNotFound`、`ErrHandleTaken`)である(開発者の判断、2026-12-14。[観察記録](observations.md) O-10)。ほかに、上の `PresenceStep` がある。`Event` は、入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。
-- 端末へ届ける口は、2つの境界に、1つずつある(`inport.DeliverySink`、`outport.MessageSink`)。2つをつなぐ変換は、ユースケースの `sessionSink`(公開しない型)である([ADR-0007](adr/0007-delivery-registry.md)、[ADR-0013](adr/0013-login-state.md))。
+- **インターフェイス**: 2つの種類がある。どれを、どのアダプターが実装するかは、「アダプター」の表にある。
+  - **保管**: 名前が、`Store`(書き込む操作を持つ)か、`Directory`(引くだけ)で終わる。すべて、保管のアダプター(`sqlstore`)が実装する。
+  - **そのほか**: 外側の手段ごとに、1つ置く。それぞれを、1つのアダプターが実装する。
+- **端末へ届ける口**: 2つの境界に、1つずつある(`inport.DeliverySink`、`outport.MessageSink`)。`MessageSink` は、出力ポートが定義し、アダプターではなく、ユースケースが実装する。2つをつなぐ変換は、ユースケースの `sessionSink`(公開しない型)である([ADR-0007](adr/0007-delivery-registry.md)、[ADR-0013](adr/0013-login-state.md))。
+- **関数の型**(`PresenceStep`): ユースケースが作って、配信の出力ポート(`DeliveryRegistry`)の、状態を変える操作に渡す。関数を受け取る操作は、出力ポートで、これだけである([ADR-0024](adr/0024-presence-state.md)。[観察記録](observations.md) O-22)。
+- **ドメインの型でないもの**: インターフェイスと、上の `PresenceStep` のほかに、出力ポートが定義するのは、記録の出来事(`Event`、`EventKind`)と、保管の操作の結果を表すエラーの値(`Err〜`)である(開発者の判断、2026-12-14。[観察記録](observations.md) O-10)。`Event` は、入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。
+- **約束は、コメントである**: 操作の約束(同時の呼び出しで、成功する数。1つのトランザクションで行う範囲。並び。1つの操作として行う範囲、など)は、`outport.go` の、インターフェイスと操作のコメントにあり、コードとしては、強制されない。保管、上限、配信のアダプターのテストが、確かめる。`PresenceStep` の約束は、渡す側(ユースケース)についてのものであり、アダプターのテストでは、確かめられない(「レビューで確かめる事項」)。
 
 ## ドメイン(`internal/domain`)
 
@@ -142,7 +146,7 @@ e2e/                         E2Eテスト(Playwright)
 |---|---|---|---|
 | `httpapi` | 入力側 | 入力ポートの口を呼ぶ。`DeliverySink` を実装する | 端末からの要求(配布物、操作、配信の接続)を受ける |
 | `interval` | 入力側 | `Sweep`、`AdvancePresence` を呼ぶ | 定期的な処理の入口(2つ。間隔が異なる)。判定を、持たない |
-| `sqlstore`(口は `sqldb`) | 出力側 | 保管の6つの出力ポート | 2つの保管先(PostgreSQL、SQLite)を、同じコードで扱う([ADR-0016](adr/0016-store-adapter-composition.md)) |
+| `sqlstore`(口は `sqldb`) | 出力側 | 保管の出力ポート(`〜Store`、`〜Directory`) | 2つの保管先(PostgreSQL、SQLite)を、同じコードで扱う([ADR-0016](adr/0016-store-adapter-composition.md)) |
 | `argon2hasher` | 出力側 | `SecretHasher`、`HashSlot` | 秘密の変換と照合([ADR-0012](adr/0012-secret-hashing.md)) |
 | `fileguidance` | 出力側 | `GuidanceSender` | 案内を、言語ごとの雛形から組み立てて、ファイルに書き出す([ADR-0014](adr/0014-guidance-delivery.md)、[ADR-0017](adr/0017-texts-by-language.md)、[ADR-0018](adr/0018-guidance-language.md)) |
 | `memratelimit` | 出力側 | `RateLimiter` | 上限を数える値を、メモリに持つ([ADR-0015](adr/0015-rate-limit.md)) |
