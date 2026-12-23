@@ -15,6 +15,7 @@ import (
 type Login struct {
 	accounts outport.AccountStore
 	sessions outport.SessionStore
+	locks    outport.UserLock
 	limiter  outport.RateLimiter
 	hasher   outport.SecretHasher
 	delivery outport.DeliveryRegistry
@@ -26,10 +27,10 @@ type Login struct {
 var _ inport.Login = (*Login)(nil)
 
 // NewLogin は、Login を作る。
-func NewLogin(accounts outport.AccountStore, sessions outport.SessionStore, limiter outport.RateLimiter, hasher outport.SecretHasher,
-	delivery outport.DeliveryRegistry, conversations outport.ConversationDirectory, events outport.EventRecorder, now func() time.Time) *Login {
+func NewLogin(accounts outport.AccountStore, sessions outport.SessionStore, locks outport.UserLock, limiter outport.RateLimiter,
+	hasher outport.SecretHasher, delivery outport.DeliveryRegistry, conversations outport.ConversationDirectory, events outport.EventRecorder, now func() time.Time) *Login {
 	return &Login{
-		accounts: accounts, sessions: sessions, limiter: limiter, hasher: hasher, delivery: delivery,
+		accounts: accounts, sessions: sessions, locks: locks, limiter: limiter, hasher: hasher, delivery: delivery,
 		presence: presenceAnnouncer{conversations: conversations, delivery: delivery, events: events}, events: events, now: now,
 	}
 }
@@ -53,11 +54,7 @@ func (uc *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Logi
 		if !ok {
 			return inport.LoginOutput{}, rateLimited(ctx, uc.events, in.Source, "", exceeded)
 		}
-		if err := uc.limiter.Add(ctx, at, perSource); err != nil {
-			return inport.LoginOutput{}, fmt.Errorf("照合の失敗を、数えられなかった: %w", err)
-		}
-		uc.events.Record(ctx, outport.Event{Kind: outport.EventLoginFailed, Source: in.Source})
-		return inport.LoginOutput{}, rejected(inport.ReasonLoginFailed)
+		return inport.LoginOutput{}, uc.failed(ctx, at, in.Source, "", perSource)
 	}
 	perContact := domain.RateKey{Limit: domain.LimitLoginFailurePerContact, Unit: contact.String()}
 
@@ -96,20 +93,28 @@ func (uc *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Logi
 	//    枠は、数に加えた後に、返す(手順2の defer)。次の試行が、枠を得て判定する時点で、この失敗が、数に入っているようにするためである。
 	//    先に返すと、同時に届いた試行の超過が、同時に行う計算の数から1を引いた数に、収まらない(ADR-0015)。
 	if !matched {
-		if err := uc.limiter.Add(ctx, at, perContact, perSource); err != nil {
-			return inport.LoginOutput{}, fmt.Errorf("照合の失敗を、数えられなかった: %w", err)
-		}
-		failed := outport.Event{Kind: outport.EventLoginFailed, Source: in.Source}
-		if found {
-			failed.User = account.User.ID
-		}
-		uc.events.Record(ctx, failed)
-		return inport.LoginOutput{}, rejected(inport.ReasonLoginFailed)
+		return inport.LoginOutput{}, uc.failed(ctx, at, in.Source, account.User.ID, perContact, perSource)
 	}
-	// 成功の経路では、保管の前に、枠を返す。保管先への書き込みの間、ほかの照合の計算を、待たせないためである。
+	// 照合を通った場合は、排他を待つ前に、枠を返す。排他と、保管先への書き込みの間、ほかの照合の計算を、待たせないためである。
 	slot.Release()
 
-	// 6. 成功。連絡先ごとの数を消す。送信元ごとの数は、消さない(RL-D5)。
+	// 6. 利用者の排他を得て、照合に使った秘密が、保管されたままであることを確かめる(ADR-0027)。排他は、ログイン状態を保管するまで、保つ。
+	//    照合の間に、秘密が置き換わっていれば、照合の失敗と同じ扱いとする。以前の秘密によるログイン状態を、残さないためである(SR-17)。
+	//    数を消し、前のログイン状態を無効にする前に、判定する。
+	release, err := uc.locks.Acquire(ctx, account.User.ID)
+	if err != nil {
+		return inport.LoginOutput{}, fmt.Errorf("利用者の排他を得られなかった: %w", err)
+	}
+	defer release()
+	current, found, err := uc.accounts.Find(ctx, account.User.ID)
+	if err != nil {
+		return inport.LoginOutput{}, fmt.Errorf("アカウントを引き直せなかった: %w", err)
+	}
+	if !found || current.SecretHash != account.SecretHash {
+		return inport.LoginOutput{}, uc.failed(ctx, at, in.Source, account.User.ID, perContact, perSource)
+	}
+
+	// 7. 成功。連絡先ごとの数を消す。送信元ごとの数は、消さない(RL-D5)。
 	if err := uc.limiter.Reset(ctx, perContact); err != nil {
 		return inport.LoginOutput{}, fmt.Errorf("連絡先ごとの数を、消せなかった: %w", err)
 	}
@@ -137,6 +142,15 @@ func (uc *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Logi
 		ExpiresAt:  session.ExpiresAt,
 		Session:    inport.SessionOutput{SessionMark: string(session.Mark), Me: toProfileOutput(account.User)},
 	}, nil
+}
+
+// failed は、照合の失敗を、keys の数に加え、記録して、拒否を返す。user は、アカウントがない場合は、空とする。
+func (uc *Login) failed(ctx context.Context, at time.Time, source string, user domain.UserID, keys ...domain.RateKey) error {
+	if err := uc.limiter.Add(ctx, at, keys...); err != nil {
+		return fmt.Errorf("照合の失敗を、数えられなかった: %w", err)
+	}
+	uc.events.Record(ctx, outport.Event{Kind: outport.EventLoginFailed, Source: source, User: user})
+	return rejected(inport.ReasonLoginFailed)
 }
 
 // Logout は、ログアウトする(UC-03)。

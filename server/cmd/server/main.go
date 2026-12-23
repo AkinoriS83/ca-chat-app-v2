@@ -25,6 +25,7 @@ import (
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/httpapi"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/interval"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/memdelivery"
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/memlock"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/memratelimit"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/slogevents"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/adapter/sqlstore"
@@ -185,6 +186,7 @@ type stores struct {
 	users         outport.UserDirectory
 	accounts      outport.AccountStore
 	applications  outport.ApplicationStore
+	resets        outport.ResetStore
 	sessions      outport.SessionStore
 	messages      outport.MessageStore
 	conversations outport.ConversationDirectory
@@ -212,12 +214,12 @@ func openStores(ctx context.Context, opts options) (stores, error) {
 			return stores{}, err
 		}
 	}
-	return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), sessions: store.Sessions(), messages: store.Messages(), conversations: store.Conversations(), close: store.Close}, nil
+	return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), resets: store.Resets(), sessions: store.Sessions(), messages: store.Messages(), conversations: store.Conversations(), close: store.Close}, nil
 }
 
 // build は、部品を生成してつなぎ、要求を受け付ける口、定期的な処理の口(2つ)、後始末の関数を返す。
 //
-// 生成の順は、出力側のアダプター(保管、配信、上限、秘密、案内、記録)、ユースケース、ハンドラーである。
+// 生成の順は、出力側のアダプター(保管、配信、排他、上限、秘密、案内、記録)、ユースケース、ハンドラーである。
 // 入力側のアダプターには、ユースケースを、入力ポートの口として渡す。入力ポートの口を実装する型を、ここには、書かない。
 // 定期的な処理の入口は、main が、戻り値の口を渡して、起動する。
 // 後始末の関数は、配信の接続を閉じ、保管先を閉じる。
@@ -228,6 +230,7 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		return nil, nil, nil, nil, err
 	}
 	var delivery outport.DeliveryRegistry = memdelivery.New()
+	var locks outport.UserLock = memlock.New()
 	var limiter outport.RateLimiter = memratelimit.New()
 	var hasher outport.SecretHasher = argon2hasher.New()
 	var guidance outport.GuidanceSender = fileguidance.New(opts.guidanceDir, opts.publicURL)
@@ -238,7 +241,7 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		RequestRegistration:  usecase.NewRequestRegistration(st.accounts, st.applications, limiter, guidance, events, now),
 		CheckRegistration:    usecase.NewCheckRegistration(st.applications, now),
 		CompleteRegistration: usecase.NewCompleteRegistration(st.applications, st.accounts, limiter, hasher, events, now),
-		Login:                usecase.NewLogin(st.accounts, st.sessions, limiter, hasher, delivery, st.conversations, events, now),
+		Login:                usecase.NewLogin(st.accounts, st.sessions, locks, limiter, hasher, delivery, st.conversations, events, now),
 		Logout:               usecase.NewLogout(st.sessions, delivery, st.conversations, events, now),
 		CurrentSession:       usecase.NewCurrentSession(st.sessions, now),
 		FindPartner:          usecase.NewFindPartner(st.sessions, st.users, limiter, events, now),
@@ -250,7 +253,7 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		AllowedHosts:         opts.allowedHosts,
 		Logger:               logger,
 	})
-	var sweep inport.Sweep = usecase.NewSweep(st.sessions, st.applications, limiter, delivery, now)
+	var sweep inport.Sweep = usecase.NewSweep(st.sessions, st.applications, st.resets, limiter, delivery, now)
 	var advancePresence inport.AdvancePresence = usecase.NewAdvancePresence(delivery, st.conversations, events, now)
 
 	cleanup := func(ctx context.Context) error {

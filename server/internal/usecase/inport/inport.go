@@ -97,7 +97,7 @@ type Subscribe interface {
 	Execute(ctx context.Context, in SubscribeInput, sink DeliverySink) (cancel func(), err error)
 }
 
-// Sweep は、定期的な処理。期限を過ぎたログイン状態、申し込み、上限を数えるための値を消す(RL-10、RL-18)。
+// Sweep は、定期的な処理。期限を過ぎたログイン状態、申し込み、再設定の資格、上限を数えるための値を消す(RL-10、RL-18、SR-11)。
 type Sweep interface {
 	Execute(ctx context.Context, in SweepInput) error
 }

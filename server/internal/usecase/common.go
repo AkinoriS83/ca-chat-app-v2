@@ -108,6 +108,34 @@ func findValidApplication(ctx context.Context, applications outport.ApplicationS
 	return app, nil
 }
 
+// findAccount は、秘密を置き換える利用者の、アカウントを引く。利用者の排他の中で呼ぶ。
+//
+// 利用者は、再設定の資格か、ログイン状態から決めたものであり、アカウントがない場合は、処理の失敗とする。
+func findAccount(ctx context.Context, accounts outport.AccountStore, user domain.UserID) (domain.Account, error) {
+	account, found, err := accounts.Find(ctx, user)
+	if err != nil {
+		return domain.Account{}, fmt.Errorf("アカウントを引けなかった: %w", err)
+	}
+	if !found {
+		return domain.Account{}, errors.New("利用者の、アカウントがない")
+	}
+	return account, nil
+}
+
+// newSecretInvalid は、新しい秘密が、条件を満たさない場合の拒否を返す(再設定、変更)。以前の秘密と同じ場合を含む(SR-D3)。
+func newSecretInvalid() error {
+	return &inport.RejectedError{Reason: inport.ReasonInputInvalid, Fields: []inport.Field{inport.FieldSecret}}
+}
+
+// guidanceLanguage は、案内の言語を決める。添えられた表示言語とし、対応する言語でない場合と、ない場合は、英語とする(ML-D3)。拒否しない。
+func guidanceLanguage(requested string) domain.Language {
+	language, ok := domain.ParseLanguage(requested)
+	if !ok {
+		return domain.LanguageEnglish
+	}
+	return language
+}
+
 // rateLimited は、上限の超過を記録して、拒否を返す。
 func rateLimited(ctx context.Context, events outport.EventRecorder, source string, user domain.UserID, exceeded domain.RateKey) error {
 	events.Record(ctx, outport.Event{Kind: outport.EventRateLimited, Source: source, User: user, Limit: exceeded.Limit.Name})

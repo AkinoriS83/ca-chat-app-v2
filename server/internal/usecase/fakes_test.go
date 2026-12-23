@@ -242,6 +242,70 @@ func (f *fakeApplications) DeleteExpired(_ context.Context, at time.Time) error 
 	return f.expireErr
 }
 
+type fakeResets struct {
+	calls    *[]string
+	rows     map[domain.CredentialDigest]domain.SecretReset
+	replaced []domain.SecretReset
+	purgedAt []time.Time
+
+	findErr, replaceErr, expireErr error
+}
+
+func (f *fakeResets) Replace(_ context.Context, reset domain.SecretReset) error {
+	*f.calls = append(*f.calls, "resets.replace")
+	if f.replaceErr != nil {
+		return f.replaceErr
+	}
+	f.replaced = append(f.replaced, reset)
+	f.rows[reset.Digest] = reset
+	return nil
+}
+
+func (f *fakeResets) Find(_ context.Context, digest domain.CredentialDigest) (domain.SecretReset, bool, error) {
+	*f.calls = append(*f.calls, "resets.find")
+	if f.findErr != nil {
+		return domain.SecretReset{}, false, f.findErr
+	}
+	reset, ok := f.rows[digest]
+	return reset, ok, nil
+}
+
+func (f *fakeResets) DeleteExpired(_ context.Context, at time.Time) error {
+	*f.calls = append(*f.calls, "resets.deleteExpired")
+	f.purgedAt = append(f.purgedAt, at)
+	return f.expireErr
+}
+
+// fakeLock は、待たせない。onAcquire は、排他を得た時点で呼ぶ。
+// 排他を待つ間に、ほかの要求が、先に終えた場合を、順を決めて作るためである。
+type fakeLock struct {
+	calls      *[]string
+	acquireErr error
+	onAcquire  func()
+	users      []domain.UserID // 排他を得た利用者
+	held       int             // 得たまま、返していない排他の数
+}
+
+func (f *fakeLock) Acquire(_ context.Context, user domain.UserID) (func(), error) {
+	*f.calls = append(*f.calls, "lock.acquire")
+	if f.acquireErr != nil {
+		return nil, f.acquireErr
+	}
+	f.users = append(f.users, user)
+	f.held++
+	if f.onAcquire != nil {
+		f.onAcquire()
+	}
+	released := false
+	return func() {
+		if !released {
+			released = true
+			f.held--
+			*f.calls = append(*f.calls, "lock.release")
+		}
+	}, nil
+}
+
 // fakeLimiter は、判定の結果を、テストが決める。exceeded に入れた単位は、上限に達している。
 type fakeLimiter struct {
 	calls    *[]string
@@ -654,6 +718,8 @@ type fixture struct {
 	sessions      *fakeSessions
 	accounts      *fakeAccounts
 	applications  *fakeApplications
+	resets        *fakeResets
+	locks         *fakeLock
 	limiter       *fakeLimiter
 	hasher        *fakeHasher
 	guidance      *fakeGuidance
@@ -669,6 +735,8 @@ func newFixture() *fixture {
 	fx.sessions = newFakeSessions(&fx.calls)
 	fx.accounts = &fakeAccounts{calls: &fx.calls, byContact: map[domain.Contact]domain.Account{}}
 	fx.applications = &fakeApplications{calls: &fx.calls, rows: map[domain.CredentialDigest]domain.Application{}}
+	fx.resets = &fakeResets{calls: &fx.calls, rows: map[domain.CredentialDigest]domain.SecretReset{}}
+	fx.locks = &fakeLock{calls: &fx.calls}
 	fx.limiter = &fakeLimiter{calls: &fx.calls, exceeded: map[domain.RateKey]bool{}}
 	fx.hasher = &fakeHasher{calls: &fx.calls}
 	fx.guidance = &fakeGuidance{calls: &fx.calls}
@@ -705,7 +773,7 @@ func (fx *fixture) completeRegistration() *CompleteRegistration {
 }
 
 func (fx *fixture) login() *Login {
-	return NewLogin(fx.accounts, fx.sessions, fx.limiter, fx.hasher, fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
+	return NewLogin(fx.accounts, fx.sessions, fx.locks, fx.limiter, fx.hasher, fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) logout() *Logout {
@@ -721,7 +789,23 @@ func (fx *fixture) findPartner() *FindPartner {
 }
 
 func (fx *fixture) sweep() *Sweep {
-	return NewSweep(fx.sessions, fx.applications, fx.limiter, fx.delivery, fx.clock.now)
+	return NewSweep(fx.sessions, fx.applications, fx.resets, fx.limiter, fx.delivery, fx.clock.now)
+}
+
+func (fx *fixture) requestSecretReset() *RequestSecretReset {
+	return NewRequestSecretReset(fx.accounts, fx.resets, fx.limiter, fx.guidance, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) checkSecretReset() *CheckSecretReset {
+	return NewCheckSecretReset(fx.resets, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) completeSecretReset() *CompleteSecretReset {
+	return NewCompleteSecretReset(fx.resets, fx.accounts, fx.locks, fx.limiter, fx.hasher, fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) changeSecret() *ChangeSecret {
+	return NewChangeSecret(fx.sessions, fx.accounts, fx.locks, fx.limiter, fx.hasher, fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) advancePresence() *AdvancePresence {
@@ -752,6 +836,23 @@ func (fx *fixture) addApplication(t *testing.T, contact string) string {
 		Contact: c, Digest: digestOf(credential), ExpiresAt: fx.clock.at.Add(domain.ApplicationTTL),
 	}
 	return credential
+}
+
+// addReset は、user の、有効な、再設定の資格を、偽の保管に加え、資格を返す。
+func (fx *fixture) addReset(user domain.UserID) string {
+	const credential = "reset-credential"
+	fx.resets.rows[digestOf(credential)] = domain.SecretReset{
+		User: user, Digest: digestOf(credential), ExpiresAt: fx.clock.at.Add(domain.ResetTTL),
+	}
+	return credential
+}
+
+// wantReleased は、計算の枠と、利用者の排他を、すべて返していることを確かめる。
+func (fx *fixture) wantReleased(t *testing.T, name string) {
+	t.Helper()
+	if fx.hasher.held != 0 || fx.locks.held != 0 {
+		t.Errorf("%s: 計算の枠、または、排他を、返していない: %d, %d", name, fx.hasher.held, fx.locks.held)
+	}
 }
 
 // wantRecorded は、記録した出来事が、want と、同じであることを確かめる。

@@ -68,6 +68,15 @@ func (a presenceAnnouncer) announce(ctx context.Context, user domain.UserID, aft
 	a.delivery.DeliverPresence(partners, userPresence(user, after))
 }
 
+// endSessions は、秘密の置き換えが消した、user のログイン状態 ended ごとに、結び付いた口へ知らせ、プレゼンスの変化を届ける(SR-15、SR-18)。
+// 保管先で消した後に、利用者の排他を返してから呼ぶ。失敗を返さない。届けられなくても、置き換えを、取り消さない(SR-24)。
+func (a presenceAnnouncer) endSessions(ctx context.Context, user domain.UserID, ended []domain.SessionMark, at time.Time) {
+	for _, mark := range ended {
+		after, changed := a.delivery.Invalidate(user, mark, sessionEndedStep(mark, at))
+		a.announce(ctx, user, after, changed)
+	}
+}
+
 // userPresence は、user の状態 p から、見る側へ届けるものを作る。
 func userPresence(user domain.UserID, p domain.Presence) domain.UserPresence {
 	return domain.UserPresence{User: user, Online: p.Online(), Seq: p.Seq()}
