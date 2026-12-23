@@ -42,6 +42,14 @@ func kindName(kind outport.EventKind) string {
 		return "guidance_failed"
 	case outport.EventPresenceDeliveryFailed:
 		return "presence_delivery_failed"
+	case outport.EventSecretResetCompleted:
+		return "secret_reset_completed"
+	case outport.EventSecretResetRejected:
+		return "secret_reset_rejected"
+	case outport.EventSecretChanged:
+		return "secret_changed"
+	case outport.EventSecretChangeFailed:
+		return "secret_change_failed"
 	default:
 		return "unknown"
 	}

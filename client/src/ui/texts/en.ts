@@ -20,6 +20,8 @@ export const en: Texts = {
     submit: 'Log in',
     toRequest: 'If you do not have an account, request registration.',
     toRequestButton: 'Go to registration',
+    toReset: 'If you forgot your password, request a password reset.',
+    toResetButton: 'Go to password reset',
   },
   request: {
     heading: 'Registration request',
@@ -37,6 +39,25 @@ export const en: Texts = {
     submit: 'Register',
     completed: 'Your registration is complete. Please log in',
     invalid: 'This link cannot be used. Request registration again. If you have already registered, you can log in',
+    toLogin: 'Go to login',
+  },
+  resetRequest: {
+    heading: 'Password reset request',
+    contact: 'Email address',
+    submit: 'Request a password reset',
+    accepted:
+      'We have sent you instructions. Open the link in them to set a new password. If they do not arrive, request a password reset again',
+    toLogin: 'Go to login',
+  },
+  reset: {
+    heading: 'Password reset',
+    secret: 'New password',
+    submit: 'Reset password',
+    completed: 'Your password has been reset. Please log in with your new password',
+    invalid:
+      'This link cannot be used. Request a password reset again. If you have already reset your password, you can log in with your new password',
+    secretInvalid:
+      'Enter a password of 10 to 128 characters, using English letters, digits, and symbols. You cannot reuse your previous password',
     toLogin: 'Go to login',
   },
   formError: {
@@ -58,6 +79,18 @@ export const en: Texts = {
   me: {
     heading: 'Logged-in user',
     logout: 'Log out',
+  },
+  secretChange: {
+    open: 'Change password',
+    heading: 'Change password',
+    currentSecret: 'Current password',
+    newSecret: 'New password',
+    submit: 'Change',
+    close: 'Close',
+    changed: 'Your password has been changed. Your other devices have been logged out',
+    newSecretInvalid:
+      'Enter a password of 10 to 128 characters, using English letters, digits, and symbols. It must be different from your current password',
+    mismatch: 'The current password is incorrect',
   },
   partner: {
     heading: 'Find a user',

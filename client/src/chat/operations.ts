@@ -1,12 +1,14 @@
-// 画面の操作。起動、登録の申し込みと完了、ログイン、ログアウト、相手の特定を行い、画面と、操作の待ちと、完了しなかった理由を持つ。
+// 画面の操作。起動、登録と再設定の申し込みと完了、ログイン、ログアウト、秘密の変更、相手の特定を行い、
+// 画面と、操作の待ちと、完了しなかった理由を持つ。
 // 状態と手順の、ほかの部分のファイルを、import しない。またがる出来事は、窓口(chat.ts)が配る。
 
 import { isSessionInvalid, WAIT_MS } from './request';
-import type { StoreFor } from './store';
-import type { ChatState, FormError, Language, Profile, Result, Transport } from './types';
+import { noSecretChange, type StoreFor } from './store';
+import type { ChatState, FormError, GuidedStep, Language, Profile, Result, SecretChangeError, Transport } from './types';
 
-// 案内の行き先の、場所の断片の、先頭。続く部分が、確認のための資格である。
+// 案内の行き先の、場所の断片の、先頭。続く部分が、資格(確認のための資格、再設定の資格)である。
 const REGISTER_FRAGMENT = '#register=';
+const RESET_FRAGMENT = '#reset=';
 
 // 画面の操作が書ける、状態の項目。
 type Own =
@@ -17,7 +19,11 @@ type Own =
   | 'invalidFields'
   | 'requestAccepted'
   | 'registration'
-  | 'loggingOut';
+  | 'reset'
+  | 'loggingOut'
+  | 'secretChange'
+  | 'secretChangeError'
+  | 'changingSecret';
 type Patch = Partial<Pick<ChatState, Own>>;
 
 // 窓口から受け取る関数。
@@ -33,7 +39,7 @@ export type OperationEvents = {
 export class Operations {
   // 起動のときに受け取った、場所の断片。起動を、やり直すときに使う。
   private fragment = '';
-  // 場所の断片から読んだ、確認のための資格。状態には、含めない(画面に示さないため)。
+  // 場所の断片から読んだ、資格。状態には、含めない(画面に示さないため)。
   private credential = '';
   // 画面の操作を始めるたびと、画面を替えるたびに、進める。前の操作の結果を、捨てるためである。
   private op = 0;
@@ -46,7 +52,7 @@ export class Operations {
 
   // 起動。fragment は、開いた場所の断片である。省くと、前に受け取った断片で、やり直す。
   //
-  // 断片が、案内の行き先のものである場合は、資格を確かめ、登録の入力の画面を示す。ログイン状態は、確かめない。
+  // 断片が、案内の行き先のものである場合は、資格を確かめ、登録か、再設定の、入力の画面を示す。ログイン状態は、確かめない。
   // そのほかの場合は、現在のログイン状態を取得し、あればチャットを、なければログインの画面を示す。
   start(fragment: string = this.fragment): void {
     this.fragment = fragment;
@@ -54,13 +60,17 @@ export class Operations {
 
     if (fragment.startsWith(REGISTER_FRAGMENT)) {
       this.credential = fragment.slice(REGISTER_FRAGMENT.length);
-      this.run(
+      this.check(
         (signal) => this.transport.checkRegistration(this.credential, signal),
-        (result) => {
-          if (result.kind === 'ok') return { screen: 'registration-form', registration: 'input' };
-          if (result.kind === 'rejected') return { screen: 'registration-form', registration: 'invalid' };
-          return { startFailed: true };
-        },
+        (step) => ({ screen: 'registration-form', registration: step }),
+      );
+      return;
+    }
+    if (fragment.startsWith(RESET_FRAGMENT)) {
+      this.credential = fragment.slice(RESET_FRAGMENT.length);
+      this.check(
+        (signal) => this.transport.checkSecretReset(this.credential, signal),
+        (step) => ({ screen: 'reset-form', reset: step }),
       );
       return;
     }
@@ -82,9 +92,16 @@ export class Operations {
     this.switchScreen('registration-request');
   }
 
-  // 登録の申し込みの画面から、ログインの画面へ戻る。
+  // ログインの画面から、再設定の申し込みの画面へ進む。
+  showResetRequest(): void {
+    if (this.store.state.screen !== 'login') return;
+    this.switchScreen('reset-request');
+  }
+
+  // 登録か、再設定の、申し込みの画面から、ログインの画面へ戻る。
   showLogin(): void {
-    if (this.store.state.screen !== 'registration-request') return;
+    const { screen } = this.store.state;
+    if (screen !== 'registration-request' && screen !== 'reset-request') return;
     this.switchScreen('login');
   }
 
@@ -92,14 +109,13 @@ export class Operations {
   // language は、操作した時点の表示言語である。状態には、持たない。
   requestRegistration(contact: string, language: Language): void {
     if (this.store.state.screen !== 'registration-request' || this.store.state.pending) return;
-    this.store.update({ requestAccepted: false });
-    this.run(
-      (signal) => this.transport.requestRegistration(contact, language, signal),
-      (result) =>
-        result.kind === 'ok'
-          ? { requestAccepted: true }
-          : { formError: toFormError(result, ['contact_invalid', 'rate_limited']) },
-    );
+    this.request((signal) => this.transport.requestRegistration(contact, language, signal));
+  }
+
+  // 再設定を申し込む。応答は、連絡先が登録済みかどうかに依らない。language は、登録の申し込みと、同じ扱いである。
+  requestSecretReset(contact: string, language: Language): void {
+    if (this.store.state.screen !== 'reset-request' || this.store.state.pending) return;
+    this.request((signal) => this.transport.requestSecretReset(contact, language, signal));
   }
 
   // 登録を完了する。ログイン状態は、与えられない。訪問者は、続けて、ログインする。
@@ -115,10 +131,25 @@ export class Operations {
         if (result.kind === 'rejected' && result.reason === 'registration_invalid') {
           return { registration: 'invalid' };
         }
-        const formError = toFormError(result, ['input_invalid', 'handle_taken', 'rate_limited']);
+        const formError = toReason<FormError>(result, ['input_invalid', 'handle_taken', 'rate_limited']);
         const invalidFields =
           formError === 'input_invalid' && result.kind === 'rejected' ? (result.fields ?? []) : [];
         return { formError, invalidFields };
+      },
+    );
+  }
+
+  // 再設定を完了する。ログイン状態は、与えられない。利用者は、続けて、新しい秘密で、ログインする。
+  completeSecretReset(secret: string): void {
+    const { screen, reset, pending } = this.store.state;
+    if (screen !== 'reset-form' || reset !== 'input' || pending) return;
+    this.run(
+      (signal) => this.transport.completeSecretReset(this.credential, secret, signal),
+      (result) => {
+        if (result.kind === 'ok') return { reset: 'completed' };
+        // 資格が無効な場合は、入力を、求め直さない。
+        if (result.kind === 'rejected' && result.reason === 'reset_invalid') return { reset: 'invalid' };
+        return { formError: toReason<FormError>(result, ['input_invalid']) };
       },
     );
   }
@@ -129,7 +160,7 @@ export class Operations {
     this.run(
       (signal) => this.transport.login(contact, secret, signal),
       (result) => {
-        if (result.kind !== 'ok') return { formError: toFormError(result, ['login_failed', 'rate_limited']) };
+        if (result.kind !== 'ok') return { formError: toReason<FormError>(result, ['login_failed', 'rate_limited']) };
         this.events.enterChat(result.value);
         return null;
       },
@@ -153,6 +184,39 @@ export class Operations {
     this.store.update({ loggingOut: true });
   }
 
+  // 秘密の変更の欄を開く。
+  openSecretChange(): void {
+    if (this.store.state.screen !== 'chat' || this.store.state.secretChange !== 'closed') return;
+    this.store.update({ secretChange: 'input' });
+  }
+
+  // 秘密の変更の欄を閉じ、表示を消す。変更の完了を待つ間は、閉じない。結果を、画面に示すためである。
+  closeSecretChange(): void {
+    if (this.store.state.changingSecret) return;
+    this.store.update(noSecretChange);
+  }
+
+  // ログインした利用者の秘密を変える。この端末のログイン状態と、配信の接続は、変わらない。
+  changeSecret(currentSecret: string, newSecret: string): void {
+    const { screen, secretChange, pending } = this.store.state;
+    if (screen !== 'chat' || secretChange !== 'input' || pending) return;
+    this.run(
+      (signal) => this.transport.changeSecret(currentSecret, newSecret, signal),
+      (result) => {
+        if (result.kind === 'ok') return { secretChange: 'changed', changingSecret: false };
+        if (isSessionInvalid(result)) {
+          this.events.sessionLost();
+          return null;
+        }
+        return {
+          secretChangeError: toReason<SecretChangeError>(result, ['rate_limited', 'input_invalid', 'secret_mismatch']),
+          changingSecret: false,
+        };
+      },
+    );
+    this.store.update({ changingSecret: true, secretChangeError: null });
+  }
+
   // 相手を特定して、会話を開く。同じ相手を特定し直すと、会話を開き直す。
   findPartner(handle: string): void {
     if (this.store.state.screen !== 'chat' || this.store.state.pending) return;
@@ -168,7 +232,7 @@ export class Operations {
           this.events.sessionLost();
           return null;
         }
-        return { formError: toFormError(result, ['partner_not_found', 'partner_is_self', 'rate_limited']) };
+        return { formError: toReason<FormError>(result, ['partner_not_found', 'partner_is_self', 'rate_limited']) };
       },
     );
   }
@@ -179,9 +243,33 @@ export class Operations {
   }
 
   // 待っている画面の操作(相手の特定)の結果を、捨て、待ちと、失敗の表示を消す(一覧から、会話を開いた)。
+  // 秘密の変更を待っている場合は、何もしない。サーバーで行われた変更の結果を、捨てないためである。
   cancel(): void {
+    if (this.store.state.changingSecret) return;
     this.op++;
     this.store.update({ pending: false, formError: null, invalidFields: [] });
+  }
+
+  // 案内の行き先の資格を確かめ、有効なら、入力を、無効なら、無効であることを示す。
+  private check(
+    call: (signal: AbortSignal) => Promise<Result<null>>,
+    show: (step: GuidedStep) => Patch,
+  ): void {
+    this.run(call, (result) => {
+      if (result.kind === 'ok') return show('input');
+      if (result.kind === 'rejected') return show('invalid');
+      return { startFailed: true };
+    });
+  }
+
+  // 申し込み(登録、再設定)を送り、受け付けられたかどうかを示す。
+  private request(call: (signal: AbortSignal) => Promise<Result<null>>): void {
+    this.store.update({ requestAccepted: false });
+    this.run(call, (result) =>
+      result.kind === 'ok'
+        ? { requestAccepted: true }
+        : { formError: toReason<FormError>(result, ['contact_invalid', 'rate_limited']) },
+    );
   }
 
   // 画面の操作を、1つ行う。10秒のうちに、結果が届かない場合は、応答を得られなかったものとして扱い、要求を取り消す。
@@ -211,7 +299,7 @@ export class Operations {
     void call(controller.signal).then(finish);
   }
 
-  private switchScreen(screen: 'login' | 'registration-request'): void {
+  private switchScreen(screen: 'login' | 'registration-request' | 'reset-request'): void {
     this.op++;
     this.store.update({ screen, pending: false, formError: null, invalidFields: [], requestAccepted: false });
   }
@@ -219,9 +307,7 @@ export class Operations {
 
 // 完了しなかった操作の結果を、画面が示す理由に直す。
 // その操作が示す理由(known)のほかの拒否と、処理の失敗、応答を得られなかった場合は、操作できなかったこととする。
-function toFormError(result: Result<unknown>, known: readonly FormError[]): FormError {
-  if (result.kind === 'rejected' && (known as readonly string[]).includes(result.reason)) {
-    return result.reason as FormError;
-  }
-  return 'unavailable';
+function toReason<R extends string>(result: Result<unknown>, known: readonly R[]): R | 'unavailable' {
+  if (result.kind !== 'rejected') return 'unavailable';
+  return known.find((reason) => reason === result.reason) ?? 'unavailable';
 }

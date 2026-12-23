@@ -15,9 +15,11 @@ const (
 	ApplicationTTL = 24 * time.Hour
 	// SessionTTL は、ログイン状態の有効期限。操作によって、延ばさない(RL-D4)。
 	SessionTTL = 14 * 24 * time.Hour
+	// ResetTTL は、再設定の資格の有効期限。
+	ResetTTL = time.Hour
 )
 
-// Credential は、資格。ログイン状態を示す資格と、確認のための資格は、同じ形である。
+// Credential は、資格。ログイン状態を示す資格、確認のための資格、再設定の資格は、同じ形である。
 //
 // サーバーが作る資格は、256ビットの乱数を、URL に使える Base64(詰め物なし、43文字)で表す。
 // 保管先には、資格そのものを置かず、変換した値(Digest)だけを置く(ADR-0013「保管する形」)。
@@ -70,6 +72,16 @@ type Application struct {
 
 // ValidAt は、t の時点で、有効期限の内であるかを返す。期限の時刻ちょうどは、無効である(RL-08)。
 func (a Application) ValidAt(t time.Time) bool { return t.Before(a.ExpiresAt) }
+
+// SecretReset は、秘密の再設定の申し込み。
+type SecretReset struct {
+	User      UserID
+	Digest    CredentialDigest // 再設定の資格を、変換した値
+	ExpiresAt time.Time
+}
+
+// ValidAt は、t の時点で、有効期限の内であるかを返す。期限の時刻ちょうどは、無効である(SR-05)。
+func (r SecretReset) ValidAt(t time.Time) bool { return t.Before(r.ExpiresAt) }
 
 // SessionMark は、ログイン状態を見分ける値。128ビットの乱数(16進の小文字、32文字)である。
 //

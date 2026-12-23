@@ -22,7 +22,7 @@ func loginKeys(contact string) (perContact, perSource domain.RateKey) {
 		domain.RateKey{Limit: domain.LimitLoginFailurePerSource, Unit: testSource}
 }
 
-// RL-12、RL-16、RL-17: 枠、判定、照合の順に行い、成功で、連絡先ごとの数を消して、新しいログイン状態を与える。
+// RL-12、RL-16、RL-17、SR-17: 枠、判定、照合の順に行い、枠を返した後に、利用者の排他の中で、秘密を引き直す。成功で、連絡先ごとの数を消して、新しいログイン状態を与える。
 func TestLogin_Success(t *testing.T) {
 	fx := newFixture()
 	fx.addAccount(t, testUsers[0], aliceContact, aliceSecret)
@@ -30,7 +30,8 @@ func TestLogin_Success(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"hasher.acquire", "limiter.check", "accounts.findByContact", "slot.verify", "slot.release", "limiter.reset", "sessions.create", "record"}
+	want := []string{"hasher.acquire", "limiter.check", "accounts.findByContact", "slot.verify", "slot.release",
+		"lock.acquire", "accounts.find", "limiter.reset", "sessions.create", "record", "lock.release"}
 	if !slices.Equal(fx.calls, want) {
 		t.Errorf("呼び出しの順が違う: got %v, want %v", fx.calls, want)
 	}
@@ -57,9 +58,10 @@ func TestLogin_Success(t *testing.T) {
 		t.Errorf("保管したログイン状態が違う: %+v", session)
 	}
 	fx.wantRecorded(t, outport.Event{Kind: outport.EventLoginSucceeded, Source: testSource, User: "alice"})
-	if fx.hasher.held != 0 {
-		t.Error("計算の枠を、返していない")
+	if !slices.Equal(fx.locks.users, []domain.UserID{"alice"}) {
+		t.Errorf("排他を得た利用者が違う: %v", fx.locks.users)
 	}
+	fx.wantReleased(t, "成功")
 }
 
 // RL-17: ログインの前に、端末が示した資格を、採らない。示された資格のログイン状態は、無効にして、知らせる。
@@ -182,6 +184,8 @@ func TestLogin_PortFailures(t *testing.T) {
 		{"アカウントを引けない", aliceSecret, func(fx *fixture) { fx.accounts.findErr = boom }},
 		{"照合できない", aliceSecret, func(fx *fixture) { fx.hasher.verifyErr = boom }},
 		{"失敗を数えられない", "wrong-secret", func(fx *fixture) { fx.limiter.addErr = boom }},
+		{"排他を得られない", aliceSecret, func(fx *fixture) { fx.locks.acquireErr = boom }},
+		{"アカウントを引き直せない", aliceSecret, func(fx *fixture) { fx.locks.onAcquire = func() { fx.accounts.findErr = boom } }},
 		{"数を消せない", aliceSecret, func(fx *fixture) { fx.limiter.resetErr = boom }},
 		{"前のログイン状態を消せない", aliceSecret, func(fx *fixture) { fx.sessions.deleteErr = boom }},
 		{"ログイン状態を保管できない", aliceSecret, func(fx *fixture) { fx.sessions.createErr = boom }},
@@ -202,8 +206,35 @@ func TestLogin_PortFailures(t *testing.T) {
 		if len(fx.sessions.rows) > len(testUsers) {
 			t.Errorf("%s: 失敗したのに、ログイン状態が増えた", tt.name)
 		}
-		if fx.hasher.held != 0 {
-			t.Errorf("%s: 計算の枠を、返していない", tt.name)
+		fx.wantReleased(t, tt.name)
+	}
+}
+
+// SR-17: 照合の後、ログイン状態を保管する前に、秘密が置き換わった場合は、照合の失敗として、数え、記録し、拒否する。
+// ログインの失敗の数と、同じブラウザの、前のログイン状態は、消さない。
+func TestLogin_SecretReplacedAfterVerify(t *testing.T) {
+	perContact, perSource := loginKeys(aliceContact)
+	replaced := map[string]func(fx *fixture){
+		"秘密が置き換わった": func(fx *fixture) { fx.addAccount(t, testUsers[0], aliceContact, "replaced-secret") },
+		"アカウントがない":  func(fx *fixture) { clear(fx.accounts.byContact) },
+	}
+	for name, during := range replaced {
+		fx := newFixture()
+		fx.addAccount(t, testUsers[0], aliceContact, aliceSecret)
+		fx.locks.onAcquire = func() { during(fx) }
+		_, err := fx.login().Execute(ctx, inport.LoginInput{Source: testSource, Contact: aliceContact, Secret: aliceSecret, PriorCredential: "cred-bob"})
+		wantRejected(t, err, inport.ReasonLoginFailed)
+		want := []string{"hasher.acquire", "limiter.check", "accounts.findByContact", "slot.verify", "slot.release",
+			"lock.acquire", "accounts.find", "limiter.add", "record", "lock.release"}
+		if !slices.Equal(fx.calls, want) {
+			t.Errorf("%s: 呼び出しの順が違う: got %v, want %v", name, fx.calls, want)
+		}
+		if len(fx.limiter.added) != 1 || !slices.Equal(fx.limiter.added[0], []domain.RateKey{perContact, perSource}) {
+			t.Errorf("%s: 数えた単位が違う: %+v", name, fx.limiter.added)
+		}
+		fx.wantRecorded(t, outport.Event{Kind: outport.EventLoginFailed, Source: testSource, User: "alice"})
+		if len(fx.sessions.rows) != len(testUsers) || len(fx.delivery.ended) != 0 {
+			t.Errorf("%s: 拒否したのに、ログイン状態が変わった", name)
 		}
 	}
 }

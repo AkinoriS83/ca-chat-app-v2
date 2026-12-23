@@ -7,6 +7,7 @@ package sqlstore
 //
 //   - users の、連絡先と、識別名の、重複を許さない制約が、重複を防ぐ(RL-07、RL-08)。値は、揃えた形で入る(RL-06)。
 //   - applications の主キー(連絡先)が、同じ連絡先の、有効な申し込みを、1つにする(RL-04)。
+//   - secret_resets の主キー(利用者)が、同じ利用者の、有効な、再設定の資格を、1つにする(SR-04)。
 //   - 資格の列(credential_digest)には、変換した値だけが入る(RL-26)。
 //   - conversations の user_low、user_high は、domain.Pair が並べ直した順の、2人のIDである。
 //     2人の組の、重複を許さない制約が、同じ2人の間の会話を、1つにする(WS-06)。id は、このパッケージの外に出さない。
@@ -32,6 +33,12 @@ CREATE TABLE IF NOT EXISTS sessions (
   credential_digest TEXT PRIMARY KEY,
   mark              TEXT NOT NULL UNIQUE,
   user_id           TEXT NOT NULL REFERENCES users (id),
+  expires_at_ms     BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS secret_resets (
+  user_id           TEXT PRIMARY KEY REFERENCES users (id),
+  credential_digest TEXT NOT NULL UNIQUE,
   expires_at_ms     BIGINT NOT NULL
 );
 
@@ -73,6 +80,12 @@ CREATE TABLE IF NOT EXISTS sessions (
   credential_digest TEXT PRIMARY KEY,
   mark              TEXT NOT NULL UNIQUE,
   user_id           TEXT NOT NULL REFERENCES users (id),
+  expires_at_ms     INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS secret_resets (
+  user_id           TEXT PRIMARY KEY REFERENCES users (id),
+  credential_digest TEXT NOT NULL UNIQUE,
   expires_at_ms     INTEGER NOT NULL
 );
 

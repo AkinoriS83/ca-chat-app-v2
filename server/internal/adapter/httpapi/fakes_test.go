@@ -19,7 +19,7 @@ import (
 
 // 入力ポートの、偽の実装。ハンドラーだけで決まる振る舞いを、ユースケースなしで確かめる。
 
-// fakeOp は、結果を持たない口(登録の申し込み、資格の確認、登録の完了、ログアウト)に、共通の部分。
+// fakeOp は、結果を持たない口(登録と再設定の、申し込み、資格の確認、完了と、秘密の変更、ログアウト)に、共通の部分。
 type fakeOp[In any] struct {
 	calls []In
 	err   error
@@ -49,6 +49,46 @@ type fakeCompleteRegistration struct {
 
 func (f *fakeCompleteRegistration) Execute(_ context.Context, in inport.CompleteRegistrationInput) error {
 	f.calls = append(f.calls, in)
+	return f.err
+}
+
+type fakeRequestSecretReset struct {
+	fakeOp[inport.RequestSecretResetInput]
+}
+
+func (f *fakeRequestSecretReset) Execute(_ context.Context, in inport.RequestSecretResetInput) error {
+	f.calls = append(f.calls, in)
+	return f.err
+}
+
+type fakeCheckSecretReset struct {
+	fakeOp[inport.CheckSecretResetInput]
+}
+
+func (f *fakeCheckSecretReset) Execute(_ context.Context, in inport.CheckSecretResetInput) error {
+	f.calls = append(f.calls, in)
+	return f.err
+}
+
+type fakeCompleteSecretReset struct {
+	fakeOp[inport.CompleteSecretResetInput]
+}
+
+func (f *fakeCompleteSecretReset) Execute(_ context.Context, in inport.CompleteSecretResetInput) error {
+	f.calls = append(f.calls, in)
+	return f.err
+}
+
+type fakeChangeSecret struct {
+	fakeOp[inport.ChangeSecretInput]
+	during func(ctx context.Context) // あれば、処理の間に呼ぶ
+}
+
+func (f *fakeChangeSecret) Execute(ctx context.Context, in inport.ChangeSecretInput) error {
+	f.calls = append(f.calls, in)
+	if f.during != nil {
+		f.during(ctx)
+	}
 	return f.err
 }
 
@@ -186,20 +226,24 @@ func (f *fakeSubscribe) waitCancelled(t *testing.T) {
 }
 
 type fixture struct {
-	request   *fakeRequestRegistration
-	check     *fakeCheckRegistration
-	complete  *fakeCompleteRegistration
-	login     *fakeLogin
-	logout    *fakeLogout
-	current   *fakeCurrentSession
-	find      *fakeFindPartner
-	send      *fakeSendMessage
-	history   *fakeReadHistory
-	list      *fakeListConversations
-	subscribe *fakeSubscribe
-	logs      *syncBuffer
-	staticDir string
-	handler   *Handler
+	request       *fakeRequestRegistration
+	check         *fakeCheckRegistration
+	complete      *fakeCompleteRegistration
+	resetRequest  *fakeRequestSecretReset
+	resetCheck    *fakeCheckSecretReset
+	resetComplete *fakeCompleteSecretReset
+	change        *fakeChangeSecret
+	login         *fakeLogin
+	logout        *fakeLogout
+	current       *fakeCurrentSession
+	find          *fakeFindPartner
+	send          *fakeSendMessage
+	history       *fakeReadHistory
+	list          *fakeListConversations
+	subscribe     *fakeSubscribe
+	logs          *syncBuffer
+	staticDir     string
+	handler       *Handler
 }
 
 // syncBuffer は、並行して書き込める、ログの書き込み先。
@@ -225,19 +269,23 @@ const indexHTML = "<!doctype html><title>テストの配布物</title>"
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	fx := &fixture{
-		request:   &fakeRequestRegistration{},
-		check:     &fakeCheckRegistration{},
-		complete:  &fakeCompleteRegistration{},
-		login:     &fakeLogin{},
-		logout:    &fakeLogout{},
-		current:   &fakeCurrentSession{},
-		find:      &fakeFindPartner{},
-		send:      &fakeSendMessage{},
-		history:   &fakeReadHistory{},
-		list:      &fakeListConversations{},
-		subscribe: &fakeSubscribe{cancelled: make(chan struct{}, 16)},
-		logs:      &syncBuffer{},
-		staticDir: t.TempDir(),
+		request:       &fakeRequestRegistration{},
+		check:         &fakeCheckRegistration{},
+		complete:      &fakeCompleteRegistration{},
+		resetRequest:  &fakeRequestSecretReset{},
+		resetCheck:    &fakeCheckSecretReset{},
+		resetComplete: &fakeCompleteSecretReset{},
+		change:        &fakeChangeSecret{},
+		login:         &fakeLogin{},
+		logout:        &fakeLogout{},
+		current:       &fakeCurrentSession{},
+		find:          &fakeFindPartner{},
+		send:          &fakeSendMessage{},
+		history:       &fakeReadHistory{},
+		list:          &fakeListConversations{},
+		subscribe:     &fakeSubscribe{cancelled: make(chan struct{}, 16)},
+		logs:          &syncBuffer{},
+		staticDir:     t.TempDir(),
 	}
 	if err := os.WriteFile(filepath.Join(fx.staticDir, "index.html"), []byte(indexHTML), 0o600); err != nil {
 		t.Fatal(err)
@@ -246,6 +294,10 @@ func newFixture(t *testing.T) *fixture {
 		RequestRegistration:  fx.request,
 		CheckRegistration:    fx.check,
 		CompleteRegistration: fx.complete,
+		RequestSecretReset:   fx.resetRequest,
+		CheckSecretReset:     fx.resetCheck,
+		CompleteSecretReset:  fx.resetComplete,
+		ChangeSecret:         fx.change,
 		Login:                fx.login,
 		Logout:               fx.logout,
 		CurrentSession:       fx.current,
@@ -259,6 +311,11 @@ func newFixture(t *testing.T) *fixture {
 		Logger:               slog.New(slog.NewTextHandler(fx.logs, nil)),
 	})
 	return fx
+}
+
+// secretCalls は、秘密の再設定と変更の口が、呼ばれた数を返す。
+func (fx *fixture) secretCalls() int {
+	return len(fx.resetRequest.calls) + len(fx.resetCheck.calls) + len(fx.resetComplete.calls) + len(fx.change.calls)
 }
 
 // do は、要求を、ハンドラーに渡して、応答を返す。Host は、既定で、localhost:8080 である。

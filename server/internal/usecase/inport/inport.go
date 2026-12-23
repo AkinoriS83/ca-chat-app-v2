@@ -43,6 +43,27 @@ type Logout interface {
 	Execute(ctx context.Context, in LogoutInput) error
 }
 
+// RequestSecretReset は、秘密の再設定を申し込む(UC-04)。
+type RequestSecretReset interface {
+	// Execute は、連絡先が登録されていない場合も、登録されている場合と、同じ結果を返す(SR-03)。
+	Execute(ctx context.Context, in RequestSecretResetInput) error
+}
+
+// CheckSecretReset は、再設定の資格が、有効かを確かめる(UC-04)。
+type CheckSecretReset interface {
+	Execute(ctx context.Context, in CheckSecretResetInput) error
+}
+
+// CompleteSecretReset は、秘密の再設定を完了する(UC-04)。
+type CompleteSecretReset interface {
+	Execute(ctx context.Context, in CompleteSecretResetInput) error
+}
+
+// ChangeSecret は、ログインしている利用者の秘密を変更する(UC-07)。
+type ChangeSecret interface {
+	Execute(ctx context.Context, in ChangeSecretInput) error
+}
+
 // CurrentSession は、現在のログイン状態を返す。
 type CurrentSession interface {
 	// Execute は、ログイン状態がない、または、無効な場合は、拒否とせず、loggedIn を false にする。
@@ -76,7 +97,7 @@ type Subscribe interface {
 	Execute(ctx context.Context, in SubscribeInput, sink DeliverySink) (cancel func(), err error)
 }
 
-// Sweep は、定期的な処理。期限を過ぎたログイン状態、申し込み、上限を数えるための値を消す(RL-10、RL-18)。
+// Sweep は、定期的な処理。期限を過ぎたログイン状態、申し込み、再設定の資格、上限を数えるための値を消す(RL-10、RL-18、SR-11)。
 type Sweep interface {
 	Execute(ctx context.Context, in SweepInput) error
 }
@@ -120,6 +141,33 @@ type LoginInput struct {
 // LogoutInput は、ログアウトの入力。
 type LogoutInput struct {
 	Caller Caller
+}
+
+// RequestSecretResetInput は、秘密の再設定の申し込みの入力。
+type RequestSecretResetInput struct {
+	Source   string
+	Contact  string
+	Language string // 扱いは、RequestRegistrationInput と同じである
+}
+
+// CheckSecretResetInput は、再設定の資格の確認の入力。Source は、無効な資格の拒否を記録するために使う。
+type CheckSecretResetInput struct {
+	Source     string
+	Credential string
+}
+
+// CompleteSecretResetInput は、秘密の再設定の完了の入力。
+type CompleteSecretResetInput struct {
+	Source     string
+	Credential string
+	Secret     string // 新しい秘密
+}
+
+// ChangeSecretInput は、秘密の変更の入力。
+type ChangeSecretInput struct {
+	Caller  Caller
+	Current string // 現在の秘密
+	New     string // 新しい秘密
 }
 
 // CurrentSessionInput は、現在のログイン状態を返す操作の入力。見分ける値を、求めない。
@@ -246,14 +294,14 @@ type DeliverySink interface {
 	Notify(n Notice)
 }
 
-// Field は、登録の入力のうち、正しくない項目。
+// Field は、登録、秘密の再設定、秘密の変更の入力のうち、正しくない項目。
 type Field int
 
 // 項目の値。
 const (
 	FieldHandle Field = iota + 1
 	FieldDisplayName
-	FieldSecret
+	FieldSecret // 再設定と変更では、新しい秘密
 )
 
 // Reason は、拒否の理由。
@@ -270,11 +318,13 @@ const (
 	ReasonBodyTooLong                           // 本文が、長さの上限を超える(WS-08)
 	ReasonContactInvalid                        // 申し込みの連絡先が、正しくない(RL-05)
 	ReasonRegistrationInvalid                   // 確認のための資格が、無効である。理由を、区別しない(RL-08)
-	ReasonInputInvalid                          // 識別名、表示名、秘密が、正しくない(RL-05)
+	ReasonInputInvalid                          // 識別名、表示名、秘密が、正しくない(RL-05、SR-06、SR-14)
 	ReasonHandleTaken                           // 識別名が、使われている(RL-07)
 	ReasonLoginFailed                           // 照合の失敗。理由を、区別しない(RL-15)
 	ReasonRateLimited                           // 上限を超えた。ログインの、連続した失敗を含む(RL-09、RL-16、RL-23)
 	ReasonCursorInvalid                         // 起点の形式が、正しくない(CL-19)
+	ReasonResetInvalid                          // 再設定の資格が、無効である。理由を、区別しない(SR-05)
+	ReasonSecretMismatch                        // 変更で、現在の秘密が違う(SR-13)
 )
 
 // RejectedError は、拒否を表すエラー。ユースケースが返す、これ以外のエラーは、すべて、処理の失敗である。
@@ -305,7 +355,7 @@ func (e *RejectedError) Error() string {
 	case ReasonRegistrationInvalid:
 		return "拒否: 確認のための資格が、無効である"
 	case ReasonInputInvalid:
-		return "拒否: 登録の入力が、正しくない"
+		return "拒否: 入力が、正しくない"
 	case ReasonHandleTaken:
 		return "拒否: 識別名が、使われている"
 	case ReasonLoginFailed:
@@ -314,6 +364,10 @@ func (e *RejectedError) Error() string {
 		return "拒否: 上限を超えた"
 	case ReasonCursorInvalid:
 		return "拒否: 起点の形式が、正しくない"
+	case ReasonResetInvalid:
+		return "拒否: 再設定の資格が、無効である"
+	case ReasonSecretMismatch:
+		return "拒否: 現在の秘密が違う"
 	default:
 		return "拒否"
 	}

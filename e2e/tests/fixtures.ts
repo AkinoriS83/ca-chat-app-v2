@@ -153,7 +153,16 @@ export async function latestGuidance(app: App): Promise<string> {
 
 // 案内の行き先から、場所の断片(「#register=<資格>」)を取り出す。
 export function registrationFragment(guidance: string): string {
-  const match = /#register=\S+/.exec(guidance);
+  return fragmentIn(guidance, /#register=\S+/);
+}
+
+// 再設定の案内の行き先から、場所の断片(「#reset=<資格>」)を取り出す。
+export function resetFragment(guidance: string): string {
+  return fragmentIn(guidance, /#reset=\S+/);
+}
+
+function fragmentIn(guidance: string, pattern: RegExp): string {
+  const match = pattern.exec(guidance);
   if (!match) throw new Error(`案内に、行き先がない:\n${guidance}`);
   return match[0];
 }
@@ -173,6 +182,14 @@ export async function applyForRegistration(app: App, contact: string): Promise<s
   const guidance = await latestGuidance(app);
   if (!guidance.includes(`To: ${contact}\n`)) throw new Error(`最新の案内が、この連絡先のものでない:\n${guidance}`);
   return registrationFragment(guidance);
+}
+
+// 秘密の再設定を申し込み、案内の、場所の断片を返す。画面を通さずに、操作の要求を送る。
+export async function applyForReset(app: App, contact: string): Promise<string> {
+  await postJSON(app, '/api/secret-resets', { contact });
+  const guidance = await latestGuidance(app);
+  if (!guidance.includes(`To: ${contact}\n`)) throw new Error(`最新の案内が、この連絡先のものでない:\n${guidance}`);
+  return resetFragment(guidance);
 }
 
 // 利用者を、登録する。画面を通さずに、操作の要求を送る。順に行う(最新の案内を、取り違えないため)。

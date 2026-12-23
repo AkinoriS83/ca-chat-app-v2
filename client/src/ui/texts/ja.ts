@@ -20,6 +20,8 @@ export const ja: Texts = {
     submit: 'ログイン',
     toRequest: 'アカウントがない場合は、登録を申し込んでください。',
     toRequestButton: '登録の申し込みへ',
+    toReset: 'パスワードを忘れた場合は、再設定を申し込んでください。',
+    toResetButton: 'パスワードの再設定へ',
   },
   request: {
     heading: '登録の申し込み',
@@ -36,6 +38,25 @@ export const ja: Texts = {
     submit: '登録する',
     completed: '登録が完了しました。ログインしてください',
     invalid: 'この案内は、使えません。もう一度、登録を申し込んでください。登録を済ませている場合は、ログインできます',
+    toLogin: 'ログインの画面へ',
+  },
+  resetRequest: {
+    heading: 'パスワードの再設定の申し込み',
+    contact: 'メールアドレス',
+    submit: '再設定を申し込む',
+    accepted:
+      '案内を送りました。案内の行き先を開いて、新しいパスワードを設定してください。届かない場合は、もう一度、申し込んでください',
+    toLogin: 'ログインの画面へ',
+  },
+  reset: {
+    heading: 'パスワードの再設定',
+    secret: '新しいパスワード',
+    submit: '再設定する',
+    completed: 'パスワードを再設定しました。新しいパスワードで、ログインしてください',
+    invalid:
+      'この案内は、使えません。もう一度、再設定を申し込んでください。再設定を済ませている場合は、新しいパスワードで、ログインできます',
+    secretInvalid:
+      'パスワードは、10〜128文字の、半角の英字、数字、記号で入力してください。これまでのパスワードと同じものは、使えません',
     toLogin: 'ログインの画面へ',
   },
   formError: {
@@ -56,6 +77,18 @@ export const ja: Texts = {
   me: {
     heading: 'ログインした利用者',
     logout: 'ログアウト',
+  },
+  secretChange: {
+    open: 'パスワードを変更する',
+    heading: 'パスワードの変更',
+    currentSecret: '現在のパスワード',
+    newSecret: '新しいパスワード',
+    submit: '変更する',
+    close: '閉じる',
+    changed: 'パスワードを変更しました。ほかの端末は、ログアウトされました',
+    newSecretInvalid:
+      'パスワードは、10〜128文字の、半角の英字、数字、記号で入力してください。現在のパスワードと同じものは、使えません',
+    mismatch: '現在のパスワードが違います',
   },
   partner: {
     heading: '相手の特定',

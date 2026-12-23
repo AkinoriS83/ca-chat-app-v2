@@ -57,7 +57,7 @@ func TestIDs(t *testing.T) {
 	}
 }
 
-// RL-08、RL-17: 有効期限の境界。期限の時刻ちょうどは、無効である。
+// RL-08、RL-17、SR-05: 有効期限の境界。期限の時刻ちょうどは、無効である。
 func TestValidAt(t *testing.T) {
 	issued := time.Date(2026, 12, 14, 4, 5, 6, 0, time.UTC)
 
@@ -76,6 +76,14 @@ func TestValidAt(t *testing.T) {
 	if session.ValidAt(issued.Add(14 * 24 * time.Hour)) {
 		t.Error("ログイン状態が、14日が経った時点で、有効である")
 	}
+
+	reset := SecretReset{ExpiresAt: issued.Add(ResetTTL)}
+	if !reset.ValidAt(issued) || !reset.ValidAt(issued.Add(time.Hour-time.Nanosecond)) {
+		t.Error("再設定の資格が、1時間の直前に、無効である")
+	}
+	if reset.ValidAt(issued.Add(time.Hour)) || reset.ValidAt(issued.Add(2*time.Hour)) {
+		t.Error("再設定の資格が、1時間が経った時点で、有効である")
+	}
 }
 
 // 上限の値(仕様「値」)。
@@ -88,8 +96,11 @@ func TestRateLimits(t *testing.T) {
 		LimitLoginFailurePerSource:         {30, 15 * time.Minute},
 		LimitPartnerLookupPerUser:          {30, time.Hour},
 		LimitSendPerUser:                   {60, time.Minute},
+		LimitSecretResetRequestPerContact:  {5, 24 * time.Hour},
+		LimitSecretResetRequestPerSource:   {20, time.Hour},
+		LimitSecretChangeFailurePerUser:    {10, 15 * time.Minute},
 	}
-	if len(want) != 7 {
+	if len(want) != 10 {
 		t.Fatal("上限の名前が、重なっている")
 	}
 	for limit, w := range want {

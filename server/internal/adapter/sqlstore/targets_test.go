@@ -33,6 +33,9 @@ type target struct {
 	// failInserts は、table への、行の追加を、失敗させる。allowInserts は、元に戻す。
 	failInserts  func(t *testing.T, s *Store, table string)
 	allowInserts func(t *testing.T, s *Store)
+	// failSessionDeletes は、ログイン状態の行を消すことを、失敗させる。allowSessionDeletes は、元に戻す。
+	failSessionDeletes  func(t *testing.T, s *Store)
+	allowSessionDeletes func(t *testing.T, s *Store)
 }
 
 var targets = []target{
@@ -44,6 +47,9 @@ var targets = []target{
 		},
 		failInserts:  failInsertsPostgres,
 		allowInserts: allowInsertsPostgres,
+
+		failSessionDeletes:  failSessionDeletesPostgres,
+		allowSessionDeletes: allowSessionDeletesPostgres,
 	},
 	{
 		name: "sqlite",
@@ -54,6 +60,9 @@ var targets = []target{
 		},
 		failInserts:  failInsertsSQLite,
 		allowInserts: allowInsertsSQLite,
+
+		failSessionDeletes:  failSessionDeletesSQLite,
+		allowSessionDeletes: allowSessionDeletesSQLite,
 	},
 }
 
@@ -96,7 +105,7 @@ func connectPostgres(t *testing.T) *Store {
 func openPostgres(t *testing.T) *Store {
 	t.Helper()
 	s := connectPostgres(t)
-	if _, err := s.db.Exec(ctx, `TRUNCATE sessions, applications, messages, conversations, users RESTART IDENTITY`); err != nil {
+	if _, err := s.db.Exec(ctx, `TRUNCATE sessions, secret_resets, applications, messages, conversations, users RESTART IDENTITY`); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -177,6 +186,53 @@ func failInsertsSQLite(t *testing.T, s *Store, table string) {
 func allowInsertsSQLite(t *testing.T, s *Store) {
 	t.Helper()
 	if _, err := s.db.Exec(ctx, `DROP TRIGGER fail_insert`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// failSessionDeletesPostgres は、PostgreSQL で、ログイン状態の行を消すことを、失敗させる。テストの終わりに、元に戻す。
+func failSessionDeletesPostgres(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.db.Exec(ctx, `
+CREATE OR REPLACE FUNCTION fail_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'テストのための失敗';
+END $$`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(ctx, `CREATE TRIGGER fail_delete BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION fail_delete()`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { allowSessionDeletesPostgres(t, s) })
+}
+
+// allowSessionDeletesPostgres は、failSessionDeletesPostgres を、元に戻す。何度呼んでもよい。
+func allowSessionDeletesPostgres(t *testing.T, _ *Store) {
+	t.Helper()
+	// 保管先を閉じた後の、後始末では、新しく開く。
+	url, password := postgresTarget(t)
+	fresh, err := OpenPostgres(ctx, url, password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fresh.Close() }()
+	if _, err := fresh.db.Exec(ctx, `DROP TRIGGER IF EXISTS fail_delete ON sessions`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// failSessionDeletesSQLite は、SQLite で、ログイン状態の行を消すことを、失敗させる。後始末は、しない(failInsertsSQLite と同じ)。
+func failSessionDeletesSQLite(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.db.Exec(ctx, `CREATE TRIGGER fail_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// allowSessionDeletesSQLite は、failSessionDeletesSQLite を、元に戻す。
+func allowSessionDeletesSQLite(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.db.Exec(ctx, `DROP TRIGGER fail_delete`); err != nil {
 		t.Fatal(err)
 	}
 }

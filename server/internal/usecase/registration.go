@@ -36,11 +36,7 @@ func NewRequestRegistration(accounts outport.AccountStore, applications outport.
 func (uc *RequestRegistration) Execute(ctx context.Context, in inport.RequestRegistrationInput) error {
 	at := uc.now()
 
-	// 案内の言語は、添えられた表示言語とする。対応する言語でない場合と、ない場合は、英語とする(ML-D3)。拒否しない。
-	language, ok := domain.ParseLanguage(in.Language)
-	if !ok {
-		language = domain.LanguageEnglish
-	}
+	language := guidanceLanguage(in.Language)
 
 	// 1. 連絡先を検証する。正しくない場合は、数えない。
 	contact, err := domain.NewContact(in.Contact)

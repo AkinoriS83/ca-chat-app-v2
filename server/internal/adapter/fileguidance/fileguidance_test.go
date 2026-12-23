@@ -115,6 +115,42 @@ func TestSendRegistration(t *testing.T) {
 	}
 }
 
+// SR-08: 再設定の案内は、言語ごとの件名と本文で書き、行き先、有効期限、心当たりがない場合の扱いだけを含む。宛先は、1つである。
+func TestSendSecretReset(t *testing.T) {
+	cred := credential()
+	link := "http://localhost:8080/#reset=" + cred.Reveal()
+	expiresAt := time.Date(2026, 1, 5, 9, 3, 59, 0, time.FixedZone("JST", 9*60*60)) // 協定世界時の 2026-01-05 00:03
+	wants := map[domain.Language]string{
+		domain.LanguageJapanese: "To: someone+tag@example.com\n" +
+			"Subject: パスワードの再設定のご案内\n" +
+			"\n" +
+			"次の行き先を開いて、新しいパスワードを設定してください。\n" +
+			link + "\n" +
+			"\n" +
+			"有効期限: 2026/01/05 00:03(協定世界時)\n" +
+			"この案内に、心当たりがない場合は、何もしなくて構いません。パスワードは、変わりません。\n",
+		domain.LanguageEnglish: "To: someone+tag@example.com\n" +
+			"Subject: Instructions for resetting your password\n" +
+			"\n" +
+			"Open the following link to set a new password.\n" +
+			link + "\n" +
+			"\n" +
+			"Valid until: Jan 5, 2026, 12:03 AM (Coordinated Universal Time, UTC)\n" +
+			"If you did not request this, you do not need to do anything. Your password will not change.\n",
+	}
+	for _, language := range languages {
+		dir := t.TempDir()
+		s := New(dir, "http://localhost:8080/")
+		if err := s.SendSecretReset(ctx, domain.RestoreContact("someone+tag@example.com"), language, cred, expiresAt); err != nil {
+			t.Fatal(err)
+		}
+		contents := readAll(t, dir)
+		if len(contents) != 1 || contents[0] != wants[language] {
+			t.Errorf("%s: 案内の内容が違う: %q\nwant: %q", language, contents, wants[language])
+		}
+	}
+}
+
 // ML-D4、ML-15: 有効期限の形。協定世界時でない時刻を渡しても、協定世界時で示す。午前0時と、正午の表記。
 func TestFormatExpiry(t *testing.T) {
 	jst := time.FixedZone("JST", 9*60*60)
@@ -203,7 +239,7 @@ func TestTemplates_SameFilesForEachLanguage(t *testing.T) {
 	if !slices.Equal(files["ja"], files["en"]) {
 		t.Errorf("2つの言語で、ファイルの組が違う: ja %v, en %v", files["ja"], files["en"])
 	}
-	if want := []string{kindAlreadyRegistered + ".txt", kindRegistration + ".txt"}; !slices.Equal(files["ja"], want) {
+	if want := []string{kindAlreadyRegistered + ".txt", kindRegistration + ".txt", kindSecretReset + ".txt"}; !slices.Equal(files["ja"], want) {
 		t.Errorf("ファイルの組が、案内の種類と違う: %v, want %v", files["ja"], want)
 	}
 }
@@ -216,7 +252,8 @@ func TestTemplates_ComposeEveryLanguageAndKind(t *testing.T) {
 		values  any
 		markers []string
 	}{
-		{kind: kindRegistration, values: registrationValues{Link: "@@link@@", ExpiresAt: "@@expires@@"}, markers: []string{"@@link@@", "@@expires@@"}},
+		{kind: kindRegistration, values: linkValues{Link: "@@link@@", ExpiresAt: "@@expires@@"}, markers: []string{"@@link@@", "@@expires@@"}},
+		{kind: kindSecretReset, values: linkValues{Link: "@@link@@", ExpiresAt: "@@expires@@"}, markers: []string{"@@link@@", "@@expires@@"}},
 		{kind: kindAlreadyRegistered, values: alreadyRegisteredValues{}},
 	}
 	for _, language := range languages {
@@ -247,7 +284,7 @@ func TestTemplates_ComposeEveryLanguageAndKind(t *testing.T) {
 
 // 差し込んだ値は、変換されずに、そのまま書かれる。
 func TestCompose_WritesValuesAsIs(t *testing.T) {
-	_, body, err := compose(`{{define "subject"}}s{{end}}{{define "body"}}{{.Link}}{{end}}`, registrationValues{Link: "<b>&</b>"})
+	_, body, err := compose(`{{define "subject"}}s{{end}}{{define "body"}}{{.Link}}{{end}}`, linkValues{Link: "<b>&</b>"})
 	if err != nil || body != "<b>&</b>" {
 		t.Errorf("値が、そのまま書かれない: %q, %v", body, err)
 	}
@@ -276,30 +313,37 @@ func TestWrite_OneFilePerGuidance(t *testing.T) {
 	}
 }
 
-// RL-11、ML-16: 書けない場合は、失敗を返す。エラーの文面に、言語を含め、宛先と、資格を含めない。
+// linkSenders は、資格を含む行き先を示す案内を書き出す、2つの操作を返す。
+func linkSenders(s *Sender) []func(context.Context, domain.Contact, domain.Language, domain.Credential, time.Time) error {
+	return []func(context.Context, domain.Contact, domain.Language, domain.Credential, time.Time) error{s.SendRegistration, s.SendSecretReset}
+}
+
+// RL-11、ML-16、SR-09: 書けない場合は、失敗を返す。エラーの文面に、言語を含め、宛先と、資格を含めない。
 func TestWrite_Failure(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "missing"), "http://localhost:8080")
 	cred := credential()
 	for _, language := range languages {
 		want := "language=" + language.String()
-		err := s.SendRegistration(ctx, domain.RestoreContact("someone@example.com"), language, cred, time.Now())
-		if err == nil {
-			t.Fatal("置き場所がないのに、失敗が返らない")
+		for _, send := range linkSenders(s) {
+			err := send(ctx, domain.RestoreContact("someone@example.com"), language, cred, time.Now())
+			if err == nil {
+				t.Fatal("置き場所がないのに、失敗が返らない")
+			}
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("エラーの文面に、%s がない: %v", want, err)
+			}
+			if strings.Contains(err.Error(), "someone@example.com") || strings.Contains(err.Error(), cred.Reveal()) {
+				t.Errorf("エラーの文面に、宛先、または、資格が含まれている: %v", err)
+			}
 		}
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("エラーの文面に、%s がない: %v", want, err)
-		}
-		if strings.Contains(err.Error(), "someone@example.com") || strings.Contains(err.Error(), cred.Reveal()) {
-			t.Errorf("エラーの文面に、宛先、または、資格が含まれている: %v", err)
-		}
-		err = s.SendAlreadyRegistered(ctx, domain.RestoreContact("someone@example.com"), language)
+		err := s.SendAlreadyRegistered(ctx, domain.RestoreContact("someone@example.com"), language)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("置き場所がないのに、言語を含む失敗が返らない: %v", err)
 		}
 	}
 }
 
-// ML-16: 組み立てに失敗した場合は、何も書き出さず、エラーの文面に、言語を含める。
+// ML-16、SR-09: 組み立てに失敗した場合は、何も書き出さず、エラーの文面に、言語を含める。
 func TestCompose_Failure(t *testing.T) {
 	broken := []string{
 		`{{define "body"}}本文{{end}}`,                                       // 件名がない
@@ -314,14 +358,16 @@ func TestCompose_Failure(t *testing.T) {
 			s := New(dir, "http://localhost:8080")
 			s.template = func(domain.Language, string) (string, error) { return tmpl, nil }
 			want := "language=" + language.String()
-			err := s.SendRegistration(ctx, domain.RestoreContact("someone@example.com"), language, cred, time.Now())
-			if err == nil || !strings.Contains(err.Error(), want) {
-				t.Errorf("%q: 言語を含む失敗が返らない: %v", tmpl, err)
+			for _, send := range linkSenders(s) {
+				err := send(ctx, domain.RestoreContact("someone@example.com"), language, cred, time.Now())
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("%q: 言語を含む失敗が返らない: %v", tmpl, err)
+				}
+				if err != nil && (strings.Contains(err.Error(), "someone@example.com") || strings.Contains(err.Error(), cred.Reveal())) {
+					t.Errorf("エラーの文面に、宛先、または、資格が含まれている: %v", err)
+				}
 			}
-			if err != nil && (strings.Contains(err.Error(), "someone@example.com") || strings.Contains(err.Error(), cred.Reveal())) {
-				t.Errorf("エラーの文面に、宛先、または、資格が含まれている: %v", err)
-			}
-			err = s.SendAlreadyRegistered(ctx, domain.RestoreContact("someone@example.com"), language)
+			err := s.SendAlreadyRegistered(ctx, domain.RestoreContact("someone@example.com"), language)
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Errorf("%q: 言語を含む失敗が返らない: %v", tmpl, err)
 			}

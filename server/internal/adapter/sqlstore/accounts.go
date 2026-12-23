@@ -77,13 +77,23 @@ var _ outport.AccountStore = Accounts{}
 // Accounts は、アカウントの保管を返す。
 func (s *Store) Accounts() Accounts { return Accounts{db: s.db} }
 
+// Find は、利用者のIDが一致するアカウントを引く。
+func (s Accounts) Find(ctx context.Context, id domain.UserID) (domain.Account, bool, error) {
+	return scanAccount(s.db.QueryRow(ctx,
+		`SELECT id, handle, display_name, contact, secret_hash FROM users WHERE id = $1`, string(id)))
+}
+
 // FindByContact は、連絡先が一致するアカウントを引く。
 func (s Accounts) FindByContact(ctx context.Context, contact domain.Contact) (domain.Account, bool, error) {
+	return scanAccount(s.db.QueryRow(ctx,
+		`SELECT id, handle, display_name, contact, secret_hash FROM users WHERE contact = $1`, contact.String()))
+}
+
+// scanAccount は、引いた行から、アカウントを組み立て直す。
+func scanAccount(result sqldb.Row) (domain.Account, bool, error) {
 	var row userRow
 	var storedContact, secretHash string
-	found, err := s.db.QueryRow(ctx,
-		`SELECT id, handle, display_name, contact, secret_hash FROM users WHERE contact = $1`, contact.String()).Scan(
-		&row.id, &row.handle, &row.displayName, &storedContact, &secretHash)
+	found, err := result.Scan(&row.id, &row.handle, &row.displayName, &storedContact, &secretHash)
 	if err != nil {
 		return domain.Account{}, false, fmt.Errorf("sqlstore: アカウントを引けなかった: %w", err)
 	}
@@ -146,6 +156,70 @@ ON CONFLICT DO NOTHING`,
 	return err
 }
 
+// ResetSecret は、1つのトランザクションで、再設定の資格を消し、秘密を置き換え、すべてのログイン状態を消す。約束は、出力ポートにある。
+//
+// 資格の行を消すことを、最初の書き込みとする。PostgreSQL では、同じ資格での、同時の呼び出しは、行を消す時点で、
+// 先のトランザクションの終わりを待ち、後のものは、消える行がなくなる。SQLite では、書き込みが、1つずつ順に行われる。
+func (s Accounts) ResetSecret(ctx context.Context, reset domain.CredentialDigest, user domain.UserID, from, to domain.SecretHash) ([]domain.SessionMark, error) {
+	var ended []domain.SessionMark
+	err := s.db.InTx(ctx, func(tx *sqldb.Tx) (err error) {
+		ended, err = resetSecret(ctx, tx, reset, user, from, to)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ended, nil
+}
+
+func resetSecret(ctx context.Context, tx *sqldb.Tx, reset domain.CredentialDigest, user domain.UserID, from, to domain.SecretHash) ([]domain.SessionMark, error) {
+	deleted, err := tx.Exec(ctx,
+		`DELETE FROM secret_resets WHERE credential_digest = $1 AND user_id = $2`, reset.String(), string(user))
+	if err != nil {
+		return nil, fmt.Errorf("sqlstore: 再設定の資格を消せなかった: %w", err)
+	}
+	if deleted == 0 {
+		return nil, outport.ErrResetNotFound
+	}
+	// 除くログイン状態は、ない。変換した資格は、空にならないため、空の値は、どの行とも一致しない。
+	return replaceSecret(ctx, tx, user, from, to, domain.CredentialDigest{})
+}
+
+// ChangeSecret は、1つのトランザクションで、秘密を置き換え、keep を除く、ログイン状態を消す。約束は、出力ポートにある。
+func (s Accounts) ChangeSecret(ctx context.Context, user domain.UserID, from, to domain.SecretHash, keep domain.CredentialDigest) ([]domain.SessionMark, error) {
+	var ended []domain.SessionMark
+	err := s.db.InTx(ctx, func(tx *sqldb.Tx) (err error) {
+		ended, err = replaceSecret(ctx, tx, user, from, to, keep)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ended, nil
+}
+
+// replaceSecret は、変換した秘密を、from のままである場合に限って書き換え、user のログイン状態を、keep を除いて消す。
+//
+// PostgreSQL では、同じ利用者での、同時の呼び出しは、書き換える時点で、先のトランザクションの終わりを待ち、
+// 後のものは、条件に合う行がなくなる。
+func replaceSecret(ctx context.Context, tx *sqldb.Tx, user domain.UserID, from, to domain.SecretHash, keep domain.CredentialDigest) ([]domain.SessionMark, error) {
+	updated, err := tx.Exec(ctx,
+		`UPDATE users SET secret_hash = $1 WHERE id = $2 AND secret_hash = $3`, to.String(), string(user), from.String())
+	if err != nil {
+		return nil, fmt.Errorf("sqlstore: 秘密を書き換えられなかった: %w", err)
+	}
+	if updated == 0 {
+		return nil, outport.ErrSecretChanged
+	}
+	var ended []domain.SessionMark
+	err = tx.Query(ctx, collectMarks(&ended),
+		`DELETE FROM sessions WHERE user_id = $1 AND credential_digest <> $2 RETURNING mark`, string(user), keep.String())
+	if err != nil {
+		return nil, fmt.Errorf("sqlstore: 利用者のログイン状態を、消せなかった: %w", err)
+	}
+	return ended, nil
+}
+
 // --- 申し込み(outport.ApplicationStore)
 
 // Applications は、outport.ApplicationStore の実装。
@@ -193,6 +267,59 @@ func (a Applications) Find(ctx context.Context, digest domain.CredentialDigest) 
 func (a Applications) DeleteExpired(ctx context.Context, at time.Time) error {
 	if _, err := a.db.Exec(ctx, `DELETE FROM applications WHERE expires_at_ms <= $1`, at.UnixMilli()); err != nil {
 		return fmt.Errorf("sqlstore: 期限を過ぎた申し込みを、消せなかった: %w", err)
+	}
+	return nil
+}
+
+// --- 秘密の再設定の資格(outport.ResetStore)
+
+// Resets は、outport.ResetStore の実装。
+type Resets struct {
+	db *sqldb.DB
+}
+
+var _ outport.ResetStore = Resets{}
+
+// Resets は、再設定の資格の保管を返す。
+func (s *Store) Resets() Resets { return Resets{db: s.db} }
+
+// replaceReset は、資格を保管する文。同じ利用者の資格があれば、資格と期限を書き換える。
+const replaceReset = `
+INSERT INTO secret_resets (user_id, credential_digest, expires_at_ms) VALUES ($1, $2, $3)
+ON CONFLICT (user_id) DO UPDATE SET credential_digest = excluded.credential_digest, expires_at_ms = excluded.expires_at_ms`
+
+// Replace は、資格を保管する。1つの文で行う。
+func (r Resets) Replace(ctx context.Context, reset domain.SecretReset) error {
+	if _, err := r.db.Exec(ctx, replaceReset, string(reset.User), reset.Digest.String(), reset.ExpiresAt.UnixMilli()); err != nil {
+		return fmt.Errorf("sqlstore: 再設定の資格を保管できなかった: %w", err)
+	}
+	return nil
+}
+
+// Find は、変換した資格が一致するものを引く。有効期限を、判定しない。
+func (r Resets) Find(ctx context.Context, digest domain.CredentialDigest) (domain.SecretReset, bool, error) {
+	var user, storedDigest string
+	var expiresAtMs int64
+	found, err := r.db.QueryRow(ctx,
+		`SELECT user_id, credential_digest, expires_at_ms FROM secret_resets WHERE credential_digest = $1`, digest.String()).Scan(
+		&user, &storedDigest, &expiresAtMs)
+	if err != nil {
+		return domain.SecretReset{}, false, fmt.Errorf("sqlstore: 再設定の資格を引けなかった: %w", err)
+	}
+	if !found {
+		return domain.SecretReset{}, false, nil
+	}
+	return domain.SecretReset{
+		User:      domain.UserID(user),
+		Digest:    domain.RestoreCredentialDigest(storedDigest),
+		ExpiresAt: time.UnixMilli(expiresAtMs).UTC(),
+	}, true, nil
+}
+
+// DeleteExpired は、有効期限が、at 以前の資格を消す(SR-11)。
+func (r Resets) DeleteExpired(ctx context.Context, at time.Time) error {
+	if _, err := r.db.Exec(ctx, `DELETE FROM secret_resets WHERE expires_at_ms <= $1`, at.UnixMilli()); err != nil {
+		return fmt.Errorf("sqlstore: 期限を過ぎた、再設定の資格を、消せなかった: %w", err)
 	}
 	return nil
 }
@@ -271,16 +398,21 @@ RETURNING mark, expires_at_ms, user_id,
 // DeleteExpired は、有効期限が、at 以前のログイン状態を消し、消したものの、見分ける値を返す。
 func (s Sessions) DeleteExpired(ctx context.Context, at time.Time) ([]domain.SessionMark, error) {
 	var marks []domain.SessionMark
-	err := s.db.Query(ctx, func(scan func(dest ...any) error) error {
-		var mark string
-		if err := scan(&mark); err != nil {
-			return err
-		}
-		marks = append(marks, domain.SessionMark(mark))
-		return nil
-	}, `DELETE FROM sessions WHERE expires_at_ms <= $1 RETURNING mark`, at.UnixMilli())
+	err := s.db.Query(ctx, collectMarks(&marks), `DELETE FROM sessions WHERE expires_at_ms <= $1 RETURNING mark`, at.UnixMilli())
 	if err != nil {
 		return nil, fmt.Errorf("sqlstore: 期限を過ぎたログイン状態を、消せなかった: %w", err)
 	}
 	return marks, nil
+}
+
+// collectMarks は、消した行の、見分ける値を、marks に加える関数を返す。
+func collectMarks(marks *[]domain.SessionMark) func(scan func(dest ...any) error) error {
+	return func(scan func(dest ...any) error) error {
+		var mark string
+		if err := scan(&mark); err != nil {
+			return err
+		}
+		*marks = append(*marks, domain.SessionMark(mark))
+		return nil
+	}
 }

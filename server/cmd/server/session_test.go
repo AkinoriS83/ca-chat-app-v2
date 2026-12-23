@@ -347,6 +347,7 @@ func TestStaleTabAfterAnotherUserLogsIn(t *testing.T) {
 		"遡る操作":    aliceTab.olderRaw(carol.me.ID, "5"),
 		"一覧の取得":   aliceTab.conversationsRaw(nil),
 		"送信":      aliceTab.sendRaw(carol.me.ID, sendBody(t, id1, "アリスのつもりの送信")),
+		"秘密の変更":   aliceTab.changeSecret(secretOf+"bob", validSecret),
 		"ログアウト":   aliceTab.logout(),
 	}
 	want := responses["相手の特定"]
@@ -375,6 +376,7 @@ func TestStaleTabAfterAnotherUserLogsIn(t *testing.T) {
 		t.Fatal("ボブの資格が、破棄された")
 	}
 	bobTab.send(carol.me.ID, id2, "ボブの送信")
+	a.browser().login("bob@example.com", secretOf+"bob") // ボブの秘密は、変わっていない
 	if s := parseSession(t, b.do("GET", "/api/session", "", nil)); s == nil || s.Me.Handle != "bob_01" {
 		t.Errorf("ボブのログイン状態が、残っていない: %+v", s)
 	}
@@ -411,6 +413,8 @@ func TestOperationsRequireSession(t *testing.T) {
 			"一覧の続き(起点の形式)": b.do("GET", "/api/conversations?after=x", at.mark, nil),
 			"送信":           b.do("POST", messagesPath(bob.me.ID), at.mark, sendBody(t, id1, "a")),
 			"送信(居ない)":      b.do("POST", messagesPath(noSuchUser), at.mark, sendBody(t, id1, "a")),
+			"秘密の変更":        (&tab{b: b, mark: at.mark}).changeSecret(secretOf+"alice", validSecret),
+			"秘密の変更(形式)":    (&tab{b: b, mark: at.mark}).changeSecret("", "short"),
 			"ログアウト":        b.do("POST", "/api/session/logout", at.mark, []byte(`{}`)),
 		} {
 			if want == nil {
@@ -427,8 +431,9 @@ func TestOperationsRequireSession(t *testing.T) {
 	if got := bob.history(alice.me.ID); len(got) != 0 {
 		t.Errorf("拒否した送信が、保管された: %+v", got)
 	}
-	// 拒否の後も、アリスのログイン状態は、有効である。
+	// 拒否の後も、アリスのログイン状態は、有効である。秘密は、変わっていない。
 	alice.history(bob.me.ID)
+	a.browser().login("alice@example.com", secretOf+"alice")
 }
 
 // RL-20、RL-21、RL-22: 相手の特定。大文字で入力しても、特定できる。識別名の一部では、特定できない。

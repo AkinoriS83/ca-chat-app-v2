@@ -209,6 +209,22 @@ export function createTransport(): Transport {
       });
     },
 
+    requestSecretReset(contact, language, signal) {
+      return request('POST', '/api/secret-resets', parseEmpty, { json: { contact, language }, signal });
+    },
+
+    checkSecretReset(credential, signal) {
+      return request('POST', '/api/secret-resets/check', parseEmpty, { json: { credential }, signal });
+    },
+
+    completeSecretReset(credential, secret, signal) {
+      return request('POST', '/api/secret-resets/complete', parseEmpty, { json: { credential, secret }, signal });
+    },
+
+    changeSecret(currentSecret, newSecret, signal) {
+      return request('POST', '/api/account/secret', parseEmpty, { json: { currentSecret, newSecret }, signal });
+    },
+
     findPartner(handle, signal) {
       return request(
         'POST',

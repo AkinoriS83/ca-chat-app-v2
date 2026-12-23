@@ -9,12 +9,14 @@
     error,
     onlogin,
     onregister,
+    onreset,
   }: {
     t: Texts;
     pending: boolean;
     error: FormError | null;
     onlogin: (contact: string, secret: string) => void;
     onregister: () => void;
+    onreset: () => void;
   } = $props();
 
   let contact = $state('');
@@ -46,5 +48,9 @@
   <p class="aside">
     {t.login.toRequest}
     <button type="button" onclick={onregister}>{t.login.toRequestButton}</button>
+  </p>
+  <p class="aside">
+    {t.login.toReset}
+    <button type="button" onclick={onreset}>{t.login.toResetButton}</button>
   </p>
 </section>

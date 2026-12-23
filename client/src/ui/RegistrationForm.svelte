@@ -1,6 +1,6 @@
 <script lang="ts">
   // 登録の入力の画面。案内の行き先から開く。
-  import type { Field, FormError, RegistrationStep } from '../chat/types';
+  import type { Field, FormError, GuidedStep } from '../chat/types';
   import type { Texts } from './texts';
 
   let {
@@ -13,7 +13,7 @@
     ontologin,
   }: {
     t: Texts;
-    step: RegistrationStep;
+    step: GuidedStep;
     pending: boolean;
     error: FormError | null;
     invalidFields: Field[];

@@ -49,6 +49,21 @@ export type Texts = {
   connectionLost: string; // 切断の表示
   dateTime: RegExp; // 送信の日時の形(ML-D4)
   subjectRegistration: string; // 案内の件名
+  toReset: string; // 再設定の申し込みへ進む操作
+  resetRequest: string; // 再設定の申し込みの見出し
+  resetRequestButton: string;
+  reset: string; // 再設定の入力の見出し
+  newSecret: string; // 新しい秘密。再設定と変更で、同じである
+  resetButton: string;
+  resetCompleted: string;
+  resetSecretInvalid: string;
+  openSecretChange: string; // 秘密の変更の欄を、開く操作
+  secretChange: string; // 秘密の変更の見出し
+  currentSecret: string;
+  changeButton: string;
+  changed: string;
+  changeSecretInvalid: string;
+  subjectReset: string;
 };
 
 export const TEXTS: Record<Lang, Texts> = {
@@ -98,6 +113,23 @@ export const TEXTS: Record<Lang, Texts> = {
     connectionLost: 'サーバーとの接続が、切れています。再接続を試みています',
     dateTime: /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/,
     subjectRegistration: '登録の手続きのご案内',
+    toReset: 'パスワードの再設定へ',
+    resetRequest: 'パスワードの再設定の申し込み',
+    resetRequestButton: '再設定を申し込む',
+    reset: 'パスワードの再設定',
+    newSecret: '新しいパスワード',
+    resetButton: '再設定する',
+    resetCompleted: 'パスワードを再設定しました。新しいパスワードで、ログインしてください',
+    resetSecretInvalid:
+      'パスワードは、10〜128文字の、半角の英字、数字、記号で入力してください。これまでのパスワードと同じものは、使えません',
+    openSecretChange: 'パスワードを変更する',
+    secretChange: 'パスワードの変更',
+    currentSecret: '現在のパスワード',
+    changeButton: '変更する',
+    changed: 'パスワードを変更しました。ほかの端末は、ログアウトされました',
+    changeSecretInvalid:
+      'パスワードは、10〜128文字の、半角の英字、数字、記号で入力してください。現在のパスワードと同じものは、使えません',
+    subjectReset: 'パスワードの再設定のご案内',
   },
   en: {
     lang: 'en',
@@ -146,6 +178,23 @@ export const TEXTS: Record<Lang, Texts> = {
     // AM、PM の前の空白は、種類を問わない。
     dateTime: /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [1-9]\d?, \d{4}, (1[0-2]|[1-9]):\d{2}\s(AM|PM)$/u,
     subjectRegistration: 'Instructions for your registration',
+    toReset: 'Go to password reset',
+    resetRequest: 'Password reset request',
+    resetRequestButton: 'Request a password reset',
+    reset: 'Password reset',
+    newSecret: 'New password',
+    resetButton: 'Reset password',
+    resetCompleted: 'Your password has been reset. Please log in with your new password',
+    resetSecretInvalid:
+      'Enter a password of 10 to 128 characters, using English letters, digits, and symbols. You cannot reuse your previous password',
+    openSecretChange: 'Change password',
+    secretChange: 'Change password',
+    currentSecret: 'Current password',
+    changeButton: 'Change',
+    changed: 'Your password has been changed. Your other devices have been logged out',
+    changeSecretInvalid:
+      'Enter a password of 10 to 128 characters, using English letters, digits, and symbols. It must be different from your current password',
+    subjectReset: 'Instructions for resetting your password',
   },
 };
 

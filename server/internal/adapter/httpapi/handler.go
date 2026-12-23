@@ -22,6 +22,10 @@ type Config struct {
 	RequestRegistration  inport.RequestRegistration
 	CheckRegistration    inport.CheckRegistration
 	CompleteRegistration inport.CompleteRegistration
+	RequestSecretReset   inport.RequestSecretReset
+	CheckSecretReset     inport.CheckSecretReset
+	CompleteSecretReset  inport.CompleteSecretReset
+	ChangeSecret         inport.ChangeSecret
 	Login                inport.Login
 	Logout               inport.Logout
 	CurrentSession       inport.CurrentSession
@@ -84,6 +88,10 @@ func New(cfg Config) *Handler {
 	mux.HandleFunc("POST /api/registrations", h.handleRequestRegistration)
 	mux.HandleFunc("POST /api/registrations/check", h.handleCheckRegistration)
 	mux.HandleFunc("POST /api/registrations/complete", h.handleCompleteRegistration)
+	mux.HandleFunc("POST /api/secret-resets", h.handleRequestSecretReset)
+	mux.HandleFunc("POST /api/secret-resets/check", h.handleCheckSecretReset)
+	mux.HandleFunc("POST /api/secret-resets/complete", h.handleCompleteSecretReset)
+	mux.HandleFunc("POST /api/account/secret", h.handleChangeSecret)
 	mux.HandleFunc("GET /api/session", h.handleCurrentSession)
 	mux.HandleFunc("POST /api/session/login", h.handleLogin)
 	mux.HandleFunc("POST /api/session/logout", h.handleLogout)

@@ -135,6 +135,8 @@ func TestRejections_SameResponseForSendAndHistory(t *testing.T) {
 		{inport.ReasonHandleTaken, http.StatusConflict, "handle_taken"},
 		{inport.ReasonContactInvalid, http.StatusUnprocessableEntity, "contact_invalid"},
 		{inport.ReasonRegistrationInvalid, http.StatusUnprocessableEntity, "registration_invalid"},
+		{inport.ReasonResetInvalid, http.StatusUnprocessableEntity, "reset_invalid"},
+		{inport.ReasonSecretMismatch, http.StatusUnprocessableEntity, "secret_mismatch"},
 		{inport.ReasonRateLimited, http.StatusTooManyRequests, "rate_limited"},
 		{inport.ReasonSendID, http.StatusBadRequest, "invalid_request"},
 		{inport.ReasonCursorInvalid, http.StatusBadRequest, "invalid_request"},
@@ -324,6 +326,7 @@ func TestFailure_ResponseHasCodeOnly(t *testing.T) {
 	fx := newFixture(t)
 	fx.request.err, fx.check.err, fx.complete.err = internal, internal, internal
 	fx.login.err, fx.logout.err, fx.current.err, fx.find.err = internal, internal, internal, internal
+	fx.resetRequest.err, fx.resetCheck.err, fx.resetComplete.err, fx.change.err = internal, internal, internal, internal
 	fx.send.err = internal
 	fx.history.err = internal
 	fx.list.err = internal
@@ -333,6 +336,10 @@ func TestFailure_ResponseHasCodeOnly(t *testing.T) {
 		"request_registration":  newRequest(http.MethodPost, "/api/registrations", `{"contact":"a@example.com"}`),
 		"check_registration":    newRequest(http.MethodPost, "/api/registrations/check", `{"credential":"c"}`),
 		"complete_registration": newRequest(http.MethodPost, "/api/registrations/complete", validCompleteBody),
+		"request_secret_reset":  newRequest(http.MethodPost, "/api/secret-resets", `{"contact":"a@example.com"}`),
+		"check_secret_reset":    newRequest(http.MethodPost, "/api/secret-resets/check", `{"credential":"c"}`),
+		"complete_secret_reset": newRequest(http.MethodPost, "/api/secret-resets/complete", validResetBody),
+		"change_secret":         newRequest(http.MethodPost, "/api/account/secret", validChangeBody),
 		"login":                 newRequest(http.MethodPost, "/api/session/login", `{"contact":"a@example.com","secret":"s"}`),
 		"logout":                newRequest(http.MethodPost, "/api/session/logout", `{}`),
 		"current_session":       newRequest(http.MethodGet, "/api/session", ""),
@@ -416,6 +423,10 @@ func TestUnknownAPIRoute(t *testing.T) {
 		newRequest(http.MethodGet, "/api/registrations", ""),
 		newRequest(http.MethodGet, "/api/registrations/check?credential=c", ""),
 		newRequest(http.MethodGet, "/api/registrations/complete", ""),
+		newRequest(http.MethodGet, "/api/secret-resets", ""),
+		newRequest(http.MethodGet, "/api/secret-resets/check?credential=c", ""),
+		newRequest(http.MethodGet, "/api/secret-resets/complete", ""),
+		newRequest(http.MethodGet, "/api/account/secret", ""),
 		newRequest(http.MethodGet, "/api/session/login", ""),
 		newRequest(http.MethodGet, "/api/session/logout", ""),
 		newRequest(http.MethodPost, "/api/session", "{}"),
@@ -426,7 +437,7 @@ func TestUnknownAPIRoute(t *testing.T) {
 		rec := fx.do(req)
 		wantError(t, rec, http.StatusNotFound, "not_found")
 	}
-	if fx.send.callCount() != 0 || len(fx.login.calls) != 0 || len(fx.logout.calls) != 0 || len(fx.find.calls) != 0 ||
+	if fx.send.callCount() != 0 || fx.secretCalls() != 0 || len(fx.login.calls) != 0 || len(fx.logout.calls) != 0 || len(fx.find.calls) != 0 ||
 		len(fx.request.calls) != 0 || len(fx.check.calls) != 0 || len(fx.complete.calls) != 0 || len(fx.current.calls) != 0 {
 		t.Error("経路に当たらない要求で、ユースケースを呼んだ")
 	}
