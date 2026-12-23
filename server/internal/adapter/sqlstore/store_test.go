@@ -62,6 +62,8 @@ func count(t *testing.T, s *Store, table string) int {
 		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
 	case "applications":
 		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM applications`).Scan(&n)
+	case "secret_resets":
+		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM secret_resets`).Scan(&n)
 	case "sessions":
 		_, err = s.db.QueryRow(ctx, `SELECT COUNT(*) FROM sessions`).Scan(&n)
 	default:

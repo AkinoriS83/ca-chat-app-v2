@@ -146,12 +146,52 @@ type registerCall struct {
 	account     domain.Account
 }
 
+// replaceCall は、秘密の置き換えの呼び出し。reset は、再設定、keep は、変更の場合にだけ入る。
+type replaceCall struct {
+	user        domain.UserID
+	from, to    domain.SecretHash
+	reset, keep domain.CredentialDigest
+}
+
 type fakeAccounts struct {
 	calls     *[]string
 	byContact map[domain.Contact]domain.Account
 	registers []registerCall
+	replaces  []replaceCall
+	ended     []domain.SessionMark // 秘密の置き換えが、消したものとして返す値
 
-	findErr, registerErr error
+	findErr, registerErr, replaceErr error
+}
+
+func (f *fakeAccounts) Find(_ context.Context, id domain.UserID) (domain.Account, bool, error) {
+	*f.calls = append(*f.calls, "accounts.find")
+	if f.findErr != nil {
+		return domain.Account{}, false, f.findErr
+	}
+	for _, account := range f.byContact {
+		if account.User.ID == id {
+			return account, true, nil
+		}
+	}
+	return domain.Account{}, false, nil
+}
+
+func (f *fakeAccounts) ResetSecret(_ context.Context, reset domain.CredentialDigest, user domain.UserID, from, to domain.SecretHash) ([]domain.SessionMark, error) {
+	*f.calls = append(*f.calls, "accounts.resetSecret")
+	return f.replace(replaceCall{user: user, from: from, to: to, reset: reset})
+}
+
+func (f *fakeAccounts) ChangeSecret(_ context.Context, user domain.UserID, from, to domain.SecretHash, keep domain.CredentialDigest) ([]domain.SessionMark, error) {
+	*f.calls = append(*f.calls, "accounts.changeSecret")
+	return f.replace(replaceCall{user: user, from: from, to: to, keep: keep})
+}
+
+func (f *fakeAccounts) replace(call replaceCall) ([]domain.SessionMark, error) {
+	f.replaces = append(f.replaces, call)
+	if f.replaceErr != nil {
+		return nil, f.replaceErr
+	}
+	return f.ended, nil
 }
 
 func (f *fakeAccounts) FindByContact(_ context.Context, contact domain.Contact) (domain.Account, bool, error) {

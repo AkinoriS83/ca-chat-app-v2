@@ -28,7 +28,7 @@ var (
 	ErrHandleTaken = errors.New("outport: 識別名が、使われている")
 )
 
-// 秘密の置き換えの結果を表すエラー。
+// 秘密の置き換え(AccountStore の ResetSecret、ChangeSecret)の結果を表すエラー。
 var (
 	// ErrResetNotFound は、再設定の資格の行がない。
 	ErrResetNotFound = errors.New("outport: 再設定の資格がない")
@@ -36,8 +36,16 @@ var (
 	ErrSecretChanged = errors.New("outport: 保管されている秘密が、照合に使った値と異なる")
 )
 
-// AccountStore は、利用者と、認証に必要な情報を保管する。扱うのは、登録の完了と、ログインの照合だけである。
+// AccountStore は、利用者と、認証に必要な情報を保管する。扱うのは、登録の完了、ログインの照合、秘密の置き換えだけである。
+//
+// 秘密の置き換え(ResetSecret、ChangeSecret)は、1つのトランザクションで、変換した秘密を、to に書き換え、
+// user のログイン状態を消して、消したものの、見分ける値を返す(ADR-0027)。どちらも、次を約束する。
+//   - 保管されている、変換した秘密が、from と同じでなければ、何も変えず、ErrSecretChanged を返す。
+//   - 途中で失敗した場合は、何も変えない。
+//   - 秘密の照合と、有効期限を、判定しない。呼ぶ側は、user の排他(UserLock)の中で判定し、呼ぶ。
 type AccountStore interface {
+	// Find は、利用者のIDが一致するアカウントを引く。
+	Find(ctx context.Context, id domain.UserID) (account domain.Account, found bool, err error)
 	// FindByContact は、連絡先が一致するアカウントを引く。
 	FindByContact(ctx context.Context, contact domain.Contact) (account domain.Account, found bool, err error)
 	// Register は、1つのトランザクションで、申し込みを消し(使用済み)、利用者を作る。
@@ -46,6 +54,14 @@ type AccountStore interface {
 	//   - 同じ申し込み、または、同じ識別名で、同時に呼ばれた場合、成功するのは、1つだけである。
 	//   - 途中で失敗した場合は、利用者を作らず、申し込みを残す。
 	Register(ctx context.Context, application domain.CredentialDigest, account domain.Account) error
+	// ResetSecret は、再設定の資格を消し(使用済み)、秘密を置き換え、user の、すべてのログイン状態を消す。
+	//   - 資格の行(変換した資格と、user が、ともに一致するもの)がなければ、何も変えず、ErrResetNotFound を返す。
+	//   - ErrSecretChanged の場合は、資格の行も、残す。
+	//   - 同じ資格で、同時に呼ばれた場合、成功するのは、1つだけである。
+	ResetSecret(ctx context.Context, reset domain.CredentialDigest, user domain.UserID, from, to domain.SecretHash) (ended []domain.SessionMark, err error)
+	// ChangeSecret は、秘密を置き換え、user のログイン状態を、keep のものを除いて消す。keep の行を、書き換えない。
+	// 同じ from で、同時に呼ばれた場合、成功するのは、1つだけである。
+	ChangeSecret(ctx context.Context, user domain.UserID, from, to domain.SecretHash, keep domain.CredentialDigest) (ended []domain.SessionMark, err error)
 }
 
 // ApplicationStore は、登録の申し込みを保管する。
