@@ -69,12 +69,14 @@ check_models() {
 
 # セクションのモデルと effort を求め、model と effort に置く。
 # 優先の順は、起動のときの上書き(セクション、default)、設定のセクション、設定の default。
-# 使わせないツール(disallowed、カンマ区切り)は、設定のセクション、設定の default の順に求める。上書きはできない。
+# 使わせないツール(disallowed、カンマ区切り)と、サブエージェントのモデル(subagent_model。ない場合は、空)は、
+# 設定のセクション、設定の default の順に求める。上書きはできない。
 resolve() {
   local section="$1" key item value
   model="$(jq -r --arg s "$section" '.sections[$s].model // .default.model' "$config")"
   effort="$(jq -r --arg s "$section" '.sections[$s].effort // .default.effort' "$config")"
   disallowed="$(jq -r --arg s "$section" '.sections[$s].disallowed_tools // .default.disallowed_tools // [] | join(",")' "$config")"
+  subagent_model="$(jq -r --arg s "$section" '.sections[$s].subagent_model // .default.subagent_model // ""' "$config")"
   for key in default "$section"; do
     for item in ${RELAY_MODELS:-}; do
       [[ "$item" == "$key="* ]] || continue
@@ -215,14 +217,17 @@ run_claude() {
 
   local args=(--print "$prompt" --model "$model" --effort "$effort" --permission-mode "$permission_mode"
     --output-format stream-json --verbose --append-system-prompt-file "$tools/system-prompt.md")
-  # サブエージェントを起こすツールなどを、使わせない(サブエージェントは、会話を引き継いで並行して動き、
-  # 消費の量を、数倍にするため。implement、revise、pr では、使わせる)。値を複数取る引数のため、後ろに置く。
+  # 設定が挙げるツールを、使わせない。値を複数取る引数のため、後ろに置く。
   [[ -z "$disallowed" ]] || args+=(--disallowedTools "$disallowed")
   # 報告のファイル(作業のディレクトリの外)を、読めるようにする。値を複数取る引数のため、最後に置く。
   args+=(--add-dir "$out")
+  # サブエージェントを、本体と別のモデルで動かす。会話を引き継ぐサブエージェント(fork)は、本体のモデルで
+  # 動き、この指定が効かないため、起こせなくする。指定がないセクションでは、何も渡さない(本体のモデルで動く)。
+  local vars=()
+  [[ -z "$subagent_model" ]] || vars+=(CLAUDE_CODE_SUBAGENT_MODEL="$subagent_model" CLAUDE_CODE_FORK_SUBAGENT=0)
 
-  echo "relay: $name を始めます(モデル $model、effort $effort、使わせないツール ${disallowed:-なし})。"
-  (cd "$repo" && claude "${args[@]}" < /dev/null > "$stream" 2> "$out/$name.err") || rc=$?
+  echo "relay: $name を始めます(モデル $model、effort $effort、サブエージェントのモデル ${subagent_model:-本体と同じ}、使わせないツール ${disallowed:-なし})。"
+  (cd "$repo" && env "${vars[@]}" claude "${args[@]}" < /dev/null > "$stream" 2> "$out/$name.err") || rc=$?
   # 流れの result の行を、取り出す。途中で終わった場合の、壊れた行は、読み飛ばす。
   # result は、会話が区切れるたびに出る(背景の実行の通知で、会話が続いた場合など)。最後のものを、結果とする
   # (--output-format json の出力と、同じ形)。
@@ -233,7 +238,7 @@ run_claude() {
   note ""
   note "## $name"
   note ""
-  note "モデル \`$model\`、effort \`$effort\`、使わせないツール \`${disallowed:-なし}\`"
+  note "モデル \`$model\`、effort \`$effort\`、サブエージェントのモデル \`${subagent_model:-本体と同じ}\`、使わせないツール \`${disallowed:-なし}\`"
   note ""
   # 使わせないツールが、セッションの使えるツールの一覧(init)から、外れたか。
   if [[ -n "$disallowed" ]]; then
