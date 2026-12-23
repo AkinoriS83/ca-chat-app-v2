@@ -6,6 +6,7 @@ import {
   BOB,
   type User,
   applyForRegistration,
+  applyForReset,
   expect,
   registerUsers,
   test,
@@ -322,4 +323,65 @@ test('ML-12: 表示言語が日本語の利用者と、英語の利用者が、�
       .locator('time')
       .evaluateAll((elements) => elements.map((element) => element.getAttribute('datetime')));
   expect(await sentAt(alice, ja)).toEqual(await sentAt(dave, en));
+});
+
+test('SR-26: 再設定の申し込み、再設定の入力、秘密の変更の画面で、表示言語を選ぶと、入力した内容を残して、拒否の文言を含めて替わる', async ({
+  browser,
+  app,
+  ui,
+  t,
+}) => {
+  await registerUsers(app, DAVE);
+  const other = otherTexts(t);
+  // 選んだ後の画面を確かめ、英語の側では、日本語の文字が現れないことを確かめて(ML-08)、元の表示言語に戻す。
+  const inBoth = async (page: Page, check: (texts: Texts) => Promise<void>) => {
+    for (const texts of [t, other, t]) {
+      await choose(page, texts);
+      await expectLanguage(page, texts);
+      await check(texts);
+      if (texts.lang === 'en') expect(await shownTexts(page)).not.toMatch(JAPANESE);
+    }
+  };
+
+  // 再設定の申し込み。登録されていない連絡先でも、案内を送ったことだけが示される。
+  const page = await ui.openLoginScreen(await browser.newContext(), app);
+  await page.getByRole('button', { name: t.toReset }).click();
+  await page.getByLabel(t.contact).fill('nobody@example.com');
+  await page.getByRole('button', { name: t.resetRequestButton }).click();
+  await inBoth(page, async (texts) => {
+    await expect(page.getByRole('heading', { name: texts.resetRequest, exact: true })).toBeVisible();
+    await expect(page.getByRole('status')).toContainText(texts.accepted);
+    await expect(page.getByLabel(texts.contact)).toHaveValue('nobody@example.com');
+  });
+
+  // 再設定の入力。
+  const form = await (await browser.newContext()).newPage();
+  await form.goto(`${app.url}/${await applyForReset(app, DAVE.contact)}`);
+  await form.getByLabel(t.newSecret).fill('123456789');
+  await form.getByRole('button', { name: t.resetButton, exact: true }).click();
+  await inBoth(form, async (texts) => {
+    await expect(form.getByRole('heading', { name: texts.reset, exact: true })).toBeVisible();
+    await expect(form.getByRole('alert')).toHaveText(texts.resetSecretInvalid);
+    await expect(form.getByLabel(texts.newSecret)).toHaveValue('123456789');
+  });
+
+  // 無効な資格。
+  const invalid = await (await browser.newContext()).newPage();
+  await invalid.goto(`${app.url}/#reset=invalid`);
+  await inBoth(invalid, async (texts) => {
+    await expect(invalid.getByRole('alert')).toContainText(texts.invalid);
+  });
+
+  // 秘密の変更。
+  const chat = await ui.login(await browser.newContext(), app, DAVE);
+  await chat.getByRole('button', { name: t.openSecretChange, exact: true }).click();
+  await chat.getByLabel(t.currentSecret).fill(DAVE.secret);
+  await chat.getByLabel(t.newSecret).fill('123456789');
+  await chat.getByRole('button', { name: t.changeButton, exact: true }).click();
+  await inBoth(chat, async (texts) => {
+    await expect(chat.getByRole('heading', { name: texts.secretChange, exact: true })).toBeVisible();
+    await expect(chat.getByRole('alert')).toHaveText(texts.changeSecretInvalid);
+    await expect(chat.getByLabel(texts.currentSecret)).toHaveValue(DAVE.secret);
+    await expect(chat.getByLabel(texts.newSecret)).toHaveValue('123456789');
+  });
 });
