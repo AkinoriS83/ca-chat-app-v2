@@ -43,6 +43,14 @@ describe('ML-09: 理由の区別と、文言の中の値', () => {
     distinct(reasons.map((r) => t.conversation.reject[rejectText(r)]));
     // 切断と、復帰(RC-19)。
     distinct([t.connection.lost, t.connection.restored]);
+    // 再設定の入力の、3つの表示。秘密の変更の、完了しなかった理由(SR-26)。
+    distinct([t.reset.completed, t.reset.invalid, t.reset.secretInvalid, t.formError.unavailable]);
+    distinct([
+      t.secretChange.newSecretInvalid,
+      t.secretChange.mismatch,
+      t.formError.rate_limited,
+      t.formError.unavailable,
+    ]);
     // オンラインと、オフライン(PS-18)。
     distinct([t.presence.online, t.presence.offline]);
     // 一覧がない場合と、取得できなかった場合。履歴の5つの文言(CL-24)。

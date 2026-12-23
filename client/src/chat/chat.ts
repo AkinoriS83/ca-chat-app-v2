@@ -11,7 +11,7 @@ import { OpenConversation } from './conversation';
 import { ConversationList } from './list';
 import { Operations } from './operations';
 import { PresenceBoard } from './presence';
-import { noConversation, noList, noPresence, Store } from './store';
+import { noConversation, noList, noPresence, noSecretChange, Store } from './store';
 import type { ChatState, Language, Profile, Transport } from './types';
 
 // 公開している定数。置き場所は、使う部分と、共通の補助である。
@@ -122,6 +122,30 @@ export class Chat {
     this.operations.logout();
   }
 
+  showResetRequest(): void {
+    this.operations.showResetRequest();
+  }
+
+  requestSecretReset(contact: string, language: Language): void {
+    this.operations.requestSecretReset(contact, language);
+  }
+
+  completeSecretReset(secret: string): void {
+    this.operations.completeSecretReset(secret);
+  }
+
+  openSecretChange(): void {
+    this.operations.openSecretChange();
+  }
+
+  closeSecretChange(): void {
+    this.operations.closeSecretChange();
+  }
+
+  changeSecret(currentSecret: string, newSecret: string): void {
+    this.operations.changeSecret(currentSecret, newSecret);
+  }
+
   findPartner(handle: string): void {
     this.operations.findPartner(handle);
   }
@@ -140,6 +164,7 @@ export class Chat {
   //
   // 相手の特定の完了を待つ間も、開ける。待ちを終え、後から届いた特定の結果は、捨てる。特定の失敗の表示は、消す。
   // ログアウトの完了を待つ間は、開けない(仕様「会話の一覧を見る」5)。
+  // 秘密の変更の完了を待つ間も、開ける。変更の待ちは、終えない。変更の結果を、画面に示すためである。
   openFromList(partnerId: string): void {
     if (this.store.state.screen !== 'chat' || this.store.state.loggingOut) return;
     const conversation = this.store.state.conversations.find((c) => c.partner.id === partnerId);
@@ -187,6 +212,7 @@ export class Chat {
       me,
       pending: false,
       loggingOut: false,
+      ...noSecretChange,
       formError: null,
       invalidFields: [],
       ...noList,
@@ -216,6 +242,7 @@ export class Chat {
       me: null,
       pending: false,
       loggingOut: false,
+      ...noSecretChange,
       formError: null,
       invalidFields: [],
       requestAccepted: false,

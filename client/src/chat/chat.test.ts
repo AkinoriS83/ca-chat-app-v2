@@ -91,6 +91,22 @@ class FakeTransport implements Transport {
     return this.op('completeRegistration', [credential, handle, displayName, secret], signal);
   }
 
+  requestSecretReset(contact: string, language: Language, signal: AbortSignal): Promise<Result<null>> {
+    return this.op('requestSecretReset', [contact, language], signal);
+  }
+
+  checkSecretReset(credential: string, signal: AbortSignal): Promise<Result<null>> {
+    return this.op('checkSecretReset', [credential], signal);
+  }
+
+  completeSecretReset(credential: string, secret: string, signal: AbortSignal): Promise<Result<null>> {
+    return this.op('completeSecretReset', [credential, secret], signal);
+  }
+
+  changeSecret(currentSecret: string, newSecret: string, signal: AbortSignal): Promise<Result<null>> {
+    return this.op('changeSecret', [currentSecret, newSecret], signal);
+  }
+
   findPartner(handle: string, signal: AbortSignal): Promise<Result<Profile>> {
     return this.op('findPartner', [handle], signal);
   }
@@ -238,6 +254,9 @@ function expectLoggedOut(state: ChatState): void {
     pending: false,
     loggingOut: false,
     formError: null,
+    secretChange: 'closed',
+    secretChangeError: null,
+    changingSecret: false,
     conversations: [],
     conversationList: 'none',
     moreConversations: 'none',
@@ -1298,6 +1317,248 @@ describe('一覧から会話を開く(CL-05)', () => {
     expect(chat.getState()).toMatchObject({ pending: false, loggingOut: false, formError: 'unavailable' });
     chat.openFromList(BOB.id);
     expect(chat.getState().partner).toEqual(BOB);
+  });
+});
+
+describe('再設定の申し込み(SR-01)', () => {
+  async function openResetRequest(): Promise<void> {
+    await openLoginScreen();
+    chat.showResetRequest();
+  }
+
+  it('ログインの画面から、再設定の申し込みへ進み、戻れる', async () => {
+    await openResetRequest();
+    expect(chat.getState().screen).toBe('reset-request');
+    chat.showLogin();
+    expect(chat.getState().screen).toBe('login');
+  });
+
+  it('申し込みが受け付けられると、案内を送ったことを示す。申し込みには、操作した時点の表示言語を添える(SR-08)', async () => {
+    await openResetRequest();
+    chat.requestSecretReset('alice@example.com', 'ja');
+    expect(chat.getState()).toMatchObject({ pending: true, requestAccepted: false });
+    expect(transport.lastOp('requestSecretReset').args).toEqual(['alice@example.com', 'ja']);
+    // 完了を待っている間は、重ねて、申し込まない。
+    chat.requestSecretReset('alice@example.com', 'ja');
+    expect(transport.ops.filter((o) => o.name === 'requestSecretReset')).toHaveLength(1);
+    await resolveOp('requestSecretReset', { kind: 'ok', value: null });
+    expect(chat.getState()).toMatchObject({ pending: false, requestAccepted: true, formError: null });
+
+    // もう一度、申し込める。申し込み直すと、前の表示を消す。
+    chat.requestSecretReset('alice@example.com', 'en');
+    expect(chat.getState().requestAccepted).toBe(false);
+    expect(transport.lastOp('requestSecretReset').args).toEqual(['alice@example.com', 'en']);
+  });
+
+  it('受け付けた表示は、画面を替えると、消える。登録の申し込みの画面には、現れない', async () => {
+    await openResetRequest();
+    chat.requestSecretReset('alice@example.com', 'ja');
+    await resolveOp('requestSecretReset', { kind: 'ok', value: null });
+    chat.showLogin();
+    chat.showRegistrationRequest();
+    expect(chat.getState()).toMatchObject({ screen: 'registration-request', requestAccepted: false });
+  });
+
+  it.each(['contact_invalid', 'rate_limited'] as const)('拒否(%s)を、理由として示す', async (reason) => {
+    await openResetRequest();
+    chat.requestSecretReset('x', 'ja');
+    await resolveOp('requestSecretReset', { kind: 'rejected', reason });
+    expect(chat.getState()).toMatchObject({ pending: false, requestAccepted: false, formError: reason });
+  });
+
+  it.each(UNAVAILABLE)('処理の失敗と、応答を得られない場合($kind)は、操作できなかったことを示す(SR-24)', async (result) => {
+    await openResetRequest();
+    chat.requestSecretReset('alice@example.com', 'ja');
+    await resolveOp('requestSecretReset', result);
+    expect(chat.getState()).toMatchObject({ pending: false, requestAccepted: false, formError: 'unavailable' });
+  });
+});
+
+describe('再設定の入力(SR-02、SR-05、SR-06)', () => {
+  async function openResetForm(): Promise<void> {
+    chat.start('#reset=credential-1');
+    await resolveOp('checkSecretReset', { kind: 'ok', value: null });
+  }
+
+  it('案内の行き先から開くと、資格を確かめ、有効なら、入力を示す。ログイン状態は、確かめない', async () => {
+    chat.start('#reset=credential-1');
+    expect(transport.ops.map((o) => o.name)).toEqual(['checkSecretReset']);
+    expect(transport.lastOp('checkSecretReset').args).toEqual(['credential-1']);
+    await resolveOp('checkSecretReset', { kind: 'ok', value: null });
+    expect(chat.getState()).toMatchObject({ screen: 'reset-form', reset: 'input' });
+  });
+
+  it('資格が無効な場合は、無効であることを示し、完了を求めない', async () => {
+    chat.start('#reset=credential-1');
+    await resolveOp('checkSecretReset', { kind: 'rejected', reason: 'reset_invalid' });
+    expect(chat.getState()).toMatchObject({ screen: 'reset-form', reset: 'invalid' });
+    chat.completeSecretReset('battery-staple');
+    expect(transport.ops.filter((o) => o.name === 'completeSecretReset')).toHaveLength(0);
+  });
+
+  it.each(UNAVAILABLE)('資格を確かめられなかった場合($kind)は、操作できなかったことを示し、やり直せる', async (result) => {
+    chat.start('#reset=credential-1');
+    await resolveOp('checkSecretReset', result);
+    expect(chat.getState()).toMatchObject({ screen: 'starting', startFailed: true });
+    chat.start();
+    expect(transport.lastOp('checkSecretReset').args).toEqual(['credential-1']);
+  });
+
+  it('完了すると、終えたことを示す。ログイン状態は、与えられない(配信の接続を、開かない)', async () => {
+    await openResetForm();
+    chat.completeSecretReset('battery-staple');
+    expect(transport.lastOp('completeSecretReset').args).toEqual(['credential-1', 'battery-staple']);
+    await resolveOp('completeSecretReset', { kind: 'ok', value: null });
+    expect(chat.getState()).toMatchObject({ screen: 'reset-form', reset: 'completed', me: null, pending: false });
+    expect(transport.streams).toHaveLength(0);
+  });
+
+  it('新しい秘密が、条件を満たさない場合は、理由を示し、同じ案内のまま、入力し直せる', async () => {
+    await openResetForm();
+    chat.completeSecretReset('short');
+    await resolveOp('completeSecretReset', { kind: 'rejected', reason: 'input_invalid', fields: ['secret'] });
+    expect(chat.getState()).toMatchObject({ reset: 'input', formError: 'input_invalid', pending: false });
+    chat.completeSecretReset('battery-staple');
+    expect(chat.getState().formError).toBeNull();
+    expect(transport.lastOp('completeSecretReset').args).toEqual(['credential-1', 'battery-staple']);
+  });
+
+  it('資格が無効であるとして拒否された場合は、入力を求め直さず、無効であることを示す', async () => {
+    await openResetForm();
+    chat.completeSecretReset('battery-staple');
+    await resolveOp('completeSecretReset', { kind: 'rejected', reason: 'reset_invalid' });
+    expect(chat.getState()).toMatchObject({ reset: 'invalid', formError: null, pending: false });
+  });
+
+  it.each(UNAVAILABLE)('処理の失敗と、応答を得られない場合($kind)は、操作できなかったことを示す(SR-24)', async (result) => {
+    await openResetForm();
+    chat.completeSecretReset('battery-staple');
+    await resolveOp('completeSecretReset', result);
+    expect(chat.getState()).toMatchObject({ reset: 'input', formError: 'unavailable', pending: false });
+  });
+});
+
+describe('秘密の変更(SR-12〜SR-14、SR-16)', () => {
+  // 会話が1つある一覧を示し、変更の欄を開いた状態にする。
+  async function openSecretChange(): Promise<void> {
+    await loginWithList([conv(BOB, 2, T1)]);
+    chat.openSecretChange();
+  }
+
+  it('欄を開いて、変更すると、変更したことを示す。チャットの画面と、配信の接続は、そのまま使える', async () => {
+    await loginWithList([conv(BOB, 2, T1)]);
+    expect(chat.getState().secretChange).toBe('closed');
+    // 欄を開いていない間は、変更を求めない。
+    chat.changeSecret('correct-horse', 'battery-staple');
+    expect(transport.ops.filter((o) => o.name === 'changeSecret')).toHaveLength(0);
+
+    chat.openSecretChange();
+    expect(chat.getState().secretChange).toBe('input');
+    chat.changeSecret('correct-horse', 'battery-staple');
+    expect(chat.getState()).toMatchObject({ pending: true, changingSecret: true, loggingOut: false });
+    expect(transport.lastOp('changeSecret').args).toEqual(['correct-horse', 'battery-staple']);
+    await resolveOp('changeSecret', { kind: 'ok', value: null });
+    expect(chat.getState()).toMatchObject({
+      screen: 'chat',
+      me: ALICE,
+      secretChange: 'changed',
+      secretChangeError: null,
+      changingSecret: false,
+      pending: false,
+    });
+    expect(transport.streams).toHaveLength(1);
+    expect(transport.lastStream().closed).toBe(false);
+    expect(transport.forgotten).toBe(0);
+  });
+
+  it.each(['secret_mismatch', 'input_invalid', 'rate_limited'] as const)(
+    '拒否(%s)を、変更の欄の理由として示し、入力し直せる。相手の特定の欄には、示さない',
+    async (reason) => {
+      await openSecretChange();
+      chat.changeSecret('wrong-secret', 'battery-staple');
+      await resolveOp('changeSecret', { kind: 'rejected', reason });
+      expect(chat.getState()).toMatchObject({
+        secretChange: 'input',
+        secretChangeError: reason,
+        formError: null,
+        changingSecret: false,
+        pending: false,
+      });
+      chat.changeSecret('correct-horse', 'battery-staple');
+      expect(chat.getState()).toMatchObject({ secretChangeError: null, pending: true });
+    },
+  );
+
+  it.each(UNAVAILABLE)('処理の失敗と、応答を得られない場合($kind)は、操作できなかったことを示す(SR-24)', async (result) => {
+    await openSecretChange();
+    chat.changeSecret('correct-horse', 'battery-staple');
+    await resolveOp('changeSecret', result);
+    expect(chat.getState()).toMatchObject({
+      screen: 'chat',
+      secretChange: 'input',
+      secretChangeError: 'unavailable',
+      changingSecret: false,
+      pending: false,
+    });
+  });
+
+  it('10秒のうちに、結果が届かない場合は、操作できなかったことを示し、要求を取り消す', async () => {
+    await openSecretChange();
+    chat.changeSecret('correct-horse', 'battery-staple');
+    const call = transport.lastOp('changeSecret');
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(chat.getState()).toMatchObject({ secretChangeError: 'unavailable', changingSecret: false, pending: false });
+    expect(call.signal.aborted).toBe(true);
+  });
+
+  it('欄を閉じると、表示を消す。開き直すと、入力を求める', async () => {
+    await openSecretChange();
+    chat.changeSecret('wrong-secret', 'battery-staple');
+    await resolveOp('changeSecret', { kind: 'rejected', reason: 'secret_mismatch' });
+    chat.closeSecretChange();
+    expect(chat.getState()).toMatchObject({ secretChange: 'closed', secretChangeError: null });
+    chat.openSecretChange();
+    expect(chat.getState()).toMatchObject({ secretChange: 'input', secretChangeError: null });
+  });
+
+  it('変更の完了を待つ間は、欄を閉じず、重ねて求めず、ログアウトと、相手の特定を、行わない', async () => {
+    await openSecretChange();
+    chat.changeSecret('correct-horse', 'battery-staple');
+    const count = transport.ops.length;
+    chat.closeSecretChange();
+    chat.changeSecret('correct-horse', 'battery-staple');
+    chat.logout();
+    chat.findPartner('carol_03');
+    expect(transport.ops).toHaveLength(count);
+    expect(chat.getState()).toMatchObject({ secretChange: 'input', changingSecret: true });
+  });
+
+  it('変更の完了を待つ間に、一覧から会話を開いても、待ちは続き、変更の結果を示す(SR-12)', async () => {
+    await openSecretChange();
+    chat.changeSecret('correct-horse', 'battery-staple');
+    chat.openFromList(BOB.id);
+    expect(chat.getState()).toMatchObject({ partner: BOB, pending: true, changingSecret: true });
+    await resolveOp('changeSecret', { kind: 'ok', value: null });
+    expect(chat.getState()).toMatchObject({ partner: BOB, secretChange: 'changed', pending: false });
+  });
+
+  it('session_invalid で拒否されると、ログインの画面に替え、欄の状態も消す(RL-38)', async () => {
+    await openSecretChange();
+    chat.changeSecret('correct-horse', 'battery-staple');
+    await resolveOp('changeSecret', { kind: 'rejected', reason: 'session_invalid' });
+    expectLoggedOut(chat.getState());
+    expect(transport.forgotten).toBe(1);
+  });
+
+  it('変更の完了を待つ間に、ログイン状態を失うと、ログインの画面に替え、後から届いた結果を捨てる', async () => {
+    await openSecretChange();
+    chat.changeSecret('correct-horse', 'battery-staple');
+    const call = transport.lastOp('changeSecret');
+    transport.lastStream().onInvalidated();
+    expectLoggedOut(chat.getState());
+    call.result.resolve({ kind: 'ok', value: null });
+    await settle();
+    expectLoggedOut(chat.getState());
   });
 });
 

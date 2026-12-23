@@ -24,6 +24,13 @@ export const noList = {
 // プレゼンスについての状態の、空の値。
 export const noPresence = { presence: {} } satisfies Partial<ChatState>;
 
+// 秘密の変更の欄についての状態の、空の値(閉じている)。
+export const noSecretChange = {
+  secretChange: 'closed',
+  secretChangeError: null,
+  changingSecret: false,
+} satisfies Partial<ChatState>;
+
 const initialState: ChatState = {
   screen: 'starting',
   startFailed: false,
@@ -33,7 +40,9 @@ const initialState: ChatState = {
   invalidFields: [],
   requestAccepted: false,
   registration: 'input',
+  reset: 'input',
   loggingOut: false,
+  ...noSecretChange,
   ...noList,
   ...noPresence,
   ...noConversation,

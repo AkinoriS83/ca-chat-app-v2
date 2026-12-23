@@ -22,6 +22,8 @@ export type Texts = {
     submit: string;
     toRequest: string; // 登録へ進む案内
     toRequestButton: string;
+    toReset: string; // 再設定へ進む案内
+    toResetButton: string;
   };
   request: {
     heading: string;
@@ -40,11 +42,38 @@ export type Texts = {
     invalid: string;
     toLogin: string;
   };
+  resetRequest: {
+    heading: string;
+    contact: string;
+    submit: string;
+    accepted: string; // 登録されていない連絡先でも、同じである
+    toLogin: string;
+  };
+  reset: {
+    heading: string;
+    secret: string;
+    submit: string;
+    completed: string;
+    invalid: string;
+    secretInvalid: string; // 新しい秘密の条件。以前の秘密と同じ場合を含む
+    toLogin: string;
+  };
   formError: Record<FormError, string>;
   fieldError: Record<Field, string>;
   me: {
     heading: string;
     logout: string;
+  };
+  secretChange: {
+    open: string;
+    heading: string;
+    currentSecret: string;
+    newSecret: string;
+    submit: string;
+    close: string;
+    changed: string;
+    newSecretInvalid: string; // 新しい秘密の条件。現在の秘密と同じ場合を含む
+    mismatch: string; // 現在の秘密が違う
   };
   partner: {
     heading: string; // 見出しと、入力の名前(読み上げ)

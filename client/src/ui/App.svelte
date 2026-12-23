@@ -13,6 +13,9 @@
   import PresenceStatus from './PresenceStatus.svelte';
   import RegistrationForm from './RegistrationForm.svelte';
   import RegistrationRequest from './RegistrationRequest.svelte';
+  import ResetForm from './ResetForm.svelte';
+  import ResetRequest from './ResetRequest.svelte';
+  import SecretChange from './SecretChange.svelte';
   import { textsByLanguage } from './texts';
 
   let {
@@ -84,6 +87,7 @@
       error={view.formError}
       onlogin={(contact, secret) => chat.login(contact, secret)}
       onregister={() => chat.showRegistrationRequest()}
+      onreset={() => chat.showResetRequest()}
     />
   {:else if view.screen === 'registration-request'}
     <RegistrationRequest
@@ -102,6 +106,24 @@
       error={view.formError}
       invalidFields={view.invalidFields}
       oncomplete={(handle, displayName, secret) => chat.completeRegistration(handle, displayName, secret)}
+      {ontologin}
+    />
+  {:else if view.screen === 'reset-request'}
+    <ResetRequest
+      {t}
+      pending={view.pending}
+      error={view.formError}
+      accepted={view.requestAccepted}
+      onrequest={(contact) => chat.requestSecretReset(contact, language)}
+      onback={() => chat.showLogin()}
+    />
+  {:else if view.screen === 'reset-form'}
+    <ResetForm
+      {t}
+      step={view.reset}
+      pending={view.pending}
+      error={view.formError}
+      oncomplete={(secret) => chat.completeSecretReset(secret)}
       {ontologin}
     />
   {:else if view.me}
@@ -124,6 +146,16 @@
         <span class="handle">{view.me.handle}</span>
       </p>
       <button type="button" disabled={view.pending} onclick={() => chat.logout()}>{t.me.logout}</button>
+      <SecretChange
+        {t}
+        step={view.secretChange}
+        pending={view.pending}
+        changing={view.changingSecret}
+        error={view.secretChangeError}
+        onopen={() => chat.openSecretChange()}
+        onclose={() => chat.closeSecretChange()}
+        onsubmit={(currentSecret, newSecret) => chat.changeSecret(currentSecret, newSecret)}
+      />
     </section>
 
     <!-- 幅が足りる画面では、左に、相手の特定と、会話の一覧を、右に、会話を置く。足りない画面では、縦に並べる。 -->
