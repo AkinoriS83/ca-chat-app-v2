@@ -101,7 +101,10 @@ gh workflow run relay.yml --ref main -f branch=feature/profile -f from=implement
 セクションごとのモデルと effort は、[config.json](config.json) の `sections` にあります(開発者の判断、2026-12-18。`spec`、`adr` と、`default` のモデルは、開発者の判断、2026-12-21)。`sections` にないセクションは、`default` を使います。
 
 - 起こすときに、`models` で上書きできます。`<名前>=<モデル>:<effort>` を、空白で区切って並べます(例: `implement=claude-fable-5-2:high default=:medium`)。モデルか、effort の一方は、省けます。`default=` は、すべてのセクションに当たります。
-- spec、adr、design、review では、サブエージェントを起こすツール(`Agent`、`Task`、`Workflow`)を、使わせません(`disallowed_tools`。消費の量を、数倍にしうるため。起こすときには、上書きできません)。
+- 本体のモデルが Fable のセクション(spec、adr、design、review、revise)では、サブエージェントを、`subagent_model` のモデルで動かします(開発者の判断、2026-12-23)。`subagent_model` がないセクションでは、サブエージェントは、本体のモデルで動きます。起こすときには、上書きできません。
+  - 仕組みは、Claude Code の環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` です。本体が、サブエージェントを起こすときに、モデルを渡した場合は、そちらが優先されます。会話を引き継ぐサブエージェント(fork)は、本体のモデルで動き、この指定が効かないため、`subagent_model` があるセクションでは、起こせなくします(`CLAUDE_CODE_FORK_SUBAGENT=0`)。出所は、Claude Code Docs(<https://code.claude.com/docs/en/env-vars>、<https://code.claude.com/docs/en/sub-agents>。2026-12-23 に、AIが、ページの要約を通して読んだ)です。
+  - 手元の 2.1.355 で、本体を Fable として、同じ環境変数で1回起こし、`general-purpose` と `Explore` が、`subagent_model` のモデルで動くことと、fork を起こせないことを、セッションの流れで確かめました(2026-12-23)。ランナーの上では、確かめていません。実行の記録の「モデルごとの消費」で、確かめられます。サブエージェントの effort は、指定していません(本体の effort が、別のモデルのサブエージェントに引き継がれるかは、確かめていません)。
+- spec、adr、design、review では、`Workflow`(多数のエージェントを起こすツール)を、使わせません(`disallowed_tools`。消費の量を、数倍にしうるため。起こすときには、上書きできません)。
 - 導入する Claude Code の版(`claude_code_version`)は、開発者の手元の版(2.1.355。2026-12-22)に合わせてあります。手で改めます。
 - セッションの、許可の方式(`permission_mode`)は、`auto` です(操作ごとに、別のモデルが、行ってよいかを判定する)。対応するモデルは、Claude Code Docs「Permission modes」に、Opus 4.6 以降、Sonnet 4.6 以降、Haiku 5.5、Fable とあります(2026-12-18 に、AIが、ページの要約を通して読んだ)。対応しないモデルを指定すると、承認が要る操作が退けられ、セクションが止まります。
 - `timezone` は、開発者の判断に添える日付を求めるための、時間帯です。
