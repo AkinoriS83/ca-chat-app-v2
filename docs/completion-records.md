@@ -331,3 +331,63 @@
 
 - O-21 と O-24 には、実装と、実装のレビューの指摘の反映の工程で、実装の後に確かめた事実を、追記した。
 - 完了の処理の工程では、当たる出来事は、なかった。
+
+## 秘密の再設定と変更(2026-12-24)
+
+数えたのは、AIです。対象は、完了の処理の時点の、サーバーのコード(`server/`)です。形と約束は、[アーキテクチャ概要](architecture.md)「境界要素」にあります。
+
+### 境界要素
+
+| 境界 | 種類 | 加えたもの | 変えたもの | 取り除いたもの |
+|---|---|---|---|---|
+| 入力ポート(`inport`) | 呼ぶ口のインターフェイス | `RequestSecretReset`、`CheckSecretReset`、`CompleteSecretReset`、`ChangeSecret`(4) | なし(`Sweep` は、コメントだけを変えた) | なし |
+| 入力ポート | 入力のデータ構造 | `RequestSecretResetInput`、`CheckSecretResetInput`、`CompleteSecretResetInput`、`ChangeSecretInput`(4) | なし | なし |
+| 入力ポート | 結果のデータ構造 | なし | なし | なし |
+| 入力ポート | 拒否の型 | なし | `Reason`(`ReasonResetInvalid`、`ReasonSecretMismatch` を加えた。値は、16)。`RejectedError` は、文面だけを変えた。`Field` は、コメントだけを変えた(`FieldSecret` を、再設定と変更の、新しい秘密にも使う) | なし |
+| 出力ポート(`outport`) | インターフェイス | `ResetStore`(3)、`UserLock`(1)。括弧は、メソッドの数 | `AccountStore`(`Find`、`ResetSecret`、`ChangeSecret` を加えた。メソッドは、2から、5)、`GuidanceSender`(`SendSecretReset` を加えた。メソッドは、2から、3) | なし |
+| 出力ポート | データ構造 | エラーの値 `ErrResetNotFound`、`ErrSecretChanged` | `EventKind`(4つを加えた。値は、12)。`Event` は、変えていない | なし |
+| そのほかの種類 | — | なし | なし | なし |
+
+- 完了の時点の数は、次の通りである。インターフェイスは、33(入力ポートに、呼ぶ口が17と、端末へ届ける口が1。出力ポートに、14と、端末へ届ける口が1)、メソッドは、67(入力ポートに20、出力ポートに47)である。入力ポートのデータ構造は、26(呼び出した側が1、入力が17、結果が8)、拒否の型は、2つである。
+- 前のスライスの境界要素のうち、今の操作の形を変えたものは、ない。`AccountStore` と `GuidanceSender` には、操作を加えただけである。前のスライスのユースケースのうち、作り方(受け取る出力ポート)が変わったのは、`Login`(`UserLock` を加えた)と、`Sweep`(`ResetStore` を加えた)である。
+- `UserLock.Acquire` は、排他を返すための関数を、戻り値で返す。関数を引数に取る操作は、出力ポートで、1つ(`PresenceStep` を受け取る、`DeliveryRegistry` の操作)のままである([観察記録](observations.md) O-26)。
+- 複数の表(利用者、ログイン状態、再設定の資格)を書く、置き換えの操作は、`AccountStore` に置いた。ログイン状態の行を消す操作が、`SessionStore` のほかにも、ある形になった([観察記録](observations.md) O-27)。
+- 出力ポートの操作の引数と戻り値に、ドメインの型(`domain.SecretReset`)を加えた。ドメインの型であり、境界を越えるためのデータ構造には、数えない。
+- ウォーキングスケルトンの完了の時点から、変えていない境界要素は、`inport.MessageOutput` である。
+- **端末へ届ける口の、2つをつなぐ変換**と、境界を越えるための変換の関数は、変えていない(`sessionSink`、`toMessageOutput`、`toProfileOutput`、`toPresenceOutput`)。本スライスの4つの口は、結果のデータ構造を持たない。
+
+### パススルーなユースケースメソッド
+
+| メソッド | 判定 | 理由 |
+|---|---|---|
+| `RequestSecretReset.Execute`、`CompleteSecretReset.Execute`、`ChangeSecret.Execute` | 数えない | 加えた。判定(連絡先の検証、上限、資格の有効期限、新しい秘密の検証、以前の秘密、現在の秘密との照合)を持ち、複数の出力ポートを呼ぶ |
+| `CheckSecretReset.Execute` | 数えない | 加えた。有効期限の判定(ドメインの `ValidAt`)を持ち、出力ポートの呼び出しは、`ResetStore.Find` と、無効な場合の記録(`EventRecorder.Record`)の、2つである。`CheckRegistration.Execute`(迷うもの)と、形は近いが、拒否を記録する分、出力ポートの呼び出しが、1つでないため、迷うものには、していない |
+| `Login.Execute` | 数えない | このスライスで、利用者の排他を得て、アカウントを引き直す判定が加わった。前から、複数の判定を持つ |
+| `Sweep.Execute` | 数えない | 期限を過ぎた、再設定の資格を消す呼び出しが、1つ加わった。理由は、登録とログインの節の通りである |
+| `CheckRegistration.Execute`、`CurrentSession.Execute`、`AdvancePresence.Execute` | 数えない。迷うものである | 変えていない。理由は、登録とログイン、プレゼンスの節の通りである |
+| そのほかの8つ(`RequestRegistration`、`CompleteRegistration`、`Logout`、`FindPartner`、`SendMessage`、`ReadHistory`、`ListConversations`、`Subscribe`) | 数えない | 判定と、呼ぶ出力ポートは、変えていない(`RequestRegistration` は、案内の言語を決める記述を、共通の関数に移した) |
+
+- パススルーは、0である。迷うものは、3つであり、数えていない。
+- `sessionSink` の操作は、数え方の通り、パススルーに数えず、境界要素の側に書いた。
+
+### 構造の検査が検出した違反
+
+| 数えるもの | 数 |
+|---|---|
+| 構造の検査が検出した違反 | 0件(記録した出来事に、ない) |
+| 開発者のレビューで見つけた違反 | 0件(記録した出来事に、ない) |
+| 検査の道具と設定を、初めて整える間の調整(違反に数えない) | 0件(記録した出来事に、ない)。このスライスでは、構造の検査の設定(`server/.go-arch-lint.yml`)に、`memlock` の割り当てを加えた。`server/.golangci.yml` は、変えていない |
+
+- 数は、[観察記録](observations.md)に記録した出来事から数えた。O-25 と O-26 は、設計の工程で、ADRの案を、2度、改めた出来事である(AIが、書く前に、1度。開発者のレビューで、1度)。コードの違反ではなく、上の数には、含めていない。
+- 完了の処理の時点(2026-12-24)で、`make check` は、すべて通った。構造の検査の違反は、0件である(`make check` の中の、サーバーの自動テストは、前の結果のキャッシュを使ったため、別に、キャッシュを使わずに実行し、通った)。
+
+### このスライスの間に記録した出来事
+
+| 種別 | 数 | 項目 |
+|---|---|---|
+| 妨げ | 1 | O-25 |
+| 助け | 2 | O-28、O-29 |
+| どちらとも言えない | 2 | O-26、O-27 |
+
+- O-27 には、詳細設計の工程で、開発者の見解を、追記した。
+- 完了の処理の工程では、当たる出来事は、なかった。
