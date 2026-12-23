@@ -28,6 +28,14 @@ var (
 	ErrHandleTaken = errors.New("outport: 識別名が、使われている")
 )
 
+// 秘密の置き換えの結果を表すエラー。
+var (
+	// ErrResetNotFound は、再設定の資格の行がない。
+	ErrResetNotFound = errors.New("outport: 再設定の資格がない")
+	// ErrSecretChanged は、保管されている、変換した秘密が、照合に使った値と異なる。
+	ErrSecretChanged = errors.New("outport: 保管されている秘密が、照合に使った値と異なる")
+)
+
 // AccountStore は、利用者と、認証に必要な情報を保管する。扱うのは、登録の完了と、ログインの照合だけである。
 type AccountStore interface {
 	// FindByContact は、連絡先が一致するアカウントを引く。
@@ -48,6 +56,27 @@ type ApplicationStore interface {
 	Find(ctx context.Context, digest domain.CredentialDigest) (app domain.Application, found bool, err error)
 	// DeleteExpired は、有効期限が、at 以前の申し込みを消す。
 	DeleteExpired(ctx context.Context, at time.Time) error
+}
+
+// ResetStore は、秘密の再設定の資格を保管する。
+type ResetStore interface {
+	// Replace は、資格を保管する。同じ利用者の資格があれば、置き換える(以前の資格では、引けなくなる)。1つの操作として行う。
+	Replace(ctx context.Context, reset domain.SecretReset) error
+	// Find は、変換した資格が一致するものを引く。有効期限を、判定しない。
+	Find(ctx context.Context, digest domain.CredentialDigest) (reset domain.SecretReset, found bool, err error)
+	// DeleteExpired は、有効期限が、at 以前のものを消す。
+	DeleteExpired(ctx context.Context, at time.Time) error
+}
+
+// UserLock は、利用者ごとの排他(ADR-0027)。
+// 秘密を置き換える操作と、ログイン状態の保管は、その利用者の排他の中で行う。この約束は、機械的に検査されない。
+type UserLock interface {
+	// Acquire は、user の排他を得る。ほかの要求が得ている間は、返されるか、ctx が終わるまで待つ。
+	// ctx が終わった場合は、得ずに、失敗を返す。ほかの利用者の排他を、待たない。
+	//
+	// 戻り値の関数は、排他を返す。何度呼んでもよい。
+	// 1つの要求が、同時に得るのは、1人の利用者の排他だけとする。得たまま、同じ利用者の排他を得ようとすると、止まる。
+	Acquire(ctx context.Context, user domain.UserID) (release func(), err error)
 }
 
 // SessionStore は、ログイン状態を保管する。
@@ -149,6 +178,10 @@ const (
 	EventRateLimited                                 // 上限の超過
 	EventGuidanceFailed                              // 案内の送信の失敗
 	EventPresenceDeliveryFailed                      // プレゼンスの変化を届ける処理の失敗(PS-15)
+	EventSecretResetCompleted                        // 秘密の再設定の完了
+	EventSecretResetRejected                         // 無効な、再設定の資格を示した要求の拒否
+	EventSecretChanged                               // 秘密の変更
+	EventSecretChangeFailed                          // 変更での、現在の秘密の照合の失敗
 )
 
 // Event は、記録する出来事。入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。

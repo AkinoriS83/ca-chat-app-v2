@@ -24,4 +24,7 @@ var (
 	LimitLoginFailurePerSource         = RateLimit{Name: "login_failure_per_source", Max: 30, Window: 15 * time.Minute}
 	LimitPartnerLookupPerUser          = RateLimit{Name: "partner_lookup_per_user", Max: 30, Window: time.Hour}
 	LimitSendPerUser                   = RateLimit{Name: "send_per_user", Max: 60, Window: time.Minute}
+	LimitSecretResetRequestPerContact  = RateLimit{Name: "secret_reset_request_per_contact", Max: 5, Window: 24 * time.Hour}
+	LimitSecretResetRequestPerSource   = RateLimit{Name: "secret_reset_request_per_source", Max: 20, Window: time.Hour}
+	LimitSecretChangeFailurePerUser    = RateLimit{Name: "secret_change_failure_per_user", Max: 10, Window: 15 * time.Minute}
 )

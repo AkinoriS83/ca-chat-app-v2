@@ -21,6 +21,7 @@ components:
   argon2hasher: { in: internal/adapter/argon2hasher/** }
   fileguidance: { in: internal/adapter/fileguidance/** }
   memratelimit: { in: internal/adapter/memratelimit/** }
+  memlock:      { in: internal/adapter/memlock/** }
   slogevents:   { in: internal/adapter/slogevents/** }
   memdelivery:  { in: internal/adapter/memdelivery/** }
   main:         { in: cmd/server/** }
@@ -40,6 +41,7 @@ deps:
   argon2hasher: { mayDependOn: [outport, domain], canUse: [xcrypto] }
   fileguidance: { mayDependOn: [outport, domain] }
   memratelimit: { mayDependOn: [outport, domain] }
+  memlock:      { mayDependOn: [outport, domain] }
   slogevents:   { mayDependOn: [outport, domain] }
   memdelivery:  { mayDependOn: [outport, domain] }
   # 組み立ては、すべての層を import できる。websocket は、ハンドラーから保管までを通すテストが、
