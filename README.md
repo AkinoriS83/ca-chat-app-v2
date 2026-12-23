@@ -17,7 +17,6 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/specs/conversation-list-history.md](docs/specs/conversation-list-history.md) | 会話の一覧と履歴の仕様(フェーズ1の機能スライス。UC-10、UC-11 基本フロー 3)。確定している |
 | [docs/specs/reconnection.md](docs/specs/reconnection.md) | 切断からの復帰の仕様(フェーズ1の機能スライス。UC-13、UC-09 E2、OPS-2)。確定している |
 | [docs/specs/presence.md](docs/specs/presence.md) | プレゼンスの仕様(フェーズ1の機能スライス。UC-12)。確定している |
-| [docs/design/presence.md](docs/design/presence.md) | プレゼンスの詳細設計(これから、どう実装するか)。使い捨てであり、実装の完了後に、削除する |
 | [docs/adr/index.md](docs/adr/index.md) | ADRの一覧(番号、題、スライス、状態、効力、探すための語) |
 | [docs/architecture.md](docs/architecture.md) | アーキテクチャ概要(今、コードが、どうなっているか)。どこに何があるかと、コードの1箇所からは読めない決まり、仮実装の箇所、レビューで確かめる事項。コードから読める形は、写さない |
 | [docs/personal-data.md](docs/personal-data.md) | 取得する個人データの一覧(項目、用途、保管先)。雛形の利用者が、プライバシーポリシーを作る材料とする |
@@ -199,7 +198,7 @@ make check
    docker compose rm --stop --force forwarder
    ```
 
-- 2026-12-23 に、リレーのランナーで、AIが、Chromium のタブを中継のポートから開いて、確かめました。一時停止から、アプリが接続を閉じるまでが、約25秒、オフラインと示されるまでが、約55秒でした。動かし直すと、オンラインに戻りました。
+- 2026-12-23 に、リレーのランナーで、AIが、Chromium のタブを中継のポートから開いて、確かめました。一時停止から、アプリが接続を閉じるまでが、約25秒、オフラインと示されるまでが、約55秒でした。動かし直すと、オンラインに戻りました。同じ日に、開発者が、動作検証で、Google Chrome と、Microsoft Edge で、確かめました。
 
 ### 101件のメッセージを用意する
 
@@ -239,7 +238,7 @@ make check
 - セクションをつなぐ仕組み(リレー)のうち、仕様作成と、ADR作成の分(spec から revise-adr まで)が、GitHub の上で動くこと([.github/relay/README.md](.github/relay/README.md))。
 - Chromium 系でないブラウザ(Firefox、Safari など)での、画面の日時の表記。表記は、ブラウザが持つ言語のデータに依る。開発者の動作検証(2026-12-17)と、E2Eテストで確かめたのは、Chromium 系のブラウザだけである。
 - Chromium でないブラウザでの、履歴を遡ったときに、見ていたメッセージを、見えている位置に留めること(CL-14)。E2Eテストで確かめたのは、Chromium だけである。
-- Chrome、Chromium のほかのブラウザが、見えていないタブでも、サーバーからの、接続の確認(ping)に応えること([ADR-0025](docs/adr/0025-server-liveness.md)「確かめたこと、確かめていないこと」)。応えない場合は、アプリを開いていても、オフラインと示される。
+- Chrome、Edge、Chromium のほかのブラウザが、見えていないタブでも、サーバーからの、接続の確認(ping)に応えること([ADR-0025](docs/adr/0025-server-liveness.md)「確かめたこと、確かめていないこと」)。応えない場合は、アプリを開いていても、オフラインと示される。Chrome と、Edge は、2026-12-23 に、開発者が、動作検証で確かめた。
 - 接続が戻ったことを、画面に示さずに、読み上げる道具にだけ伝える文言が、実際の読み上げる道具で読み上げられること。
 
 ## ライセンス

@@ -269,3 +269,65 @@
 
 - O-17〜O-19 には、実装のレビューの工程で、実装の後に確かめた事実を、追記した。
 - 完了の処理の工程では、当たる出来事は、なかった。
+
+## プレゼンス(2026-12-23)
+
+数えたのは、AIです。対象は、完了の処理の時点の、サーバーのコード(`server/`)です。形と約束は、[アーキテクチャ概要](architecture.md)「境界要素」にあります。
+
+### 境界要素
+
+| 境界 | 種類 | 加えたもの | 変えたもの | 取り除いたもの |
+|---|---|---|---|---|
+| 入力ポート(`inport`) | 呼ぶ口のインターフェイス | `AdvancePresence`(1) | なし(`ReadHistory`、`ListConversations` は、結果のデータ構造だけが変わった) | なし |
+| 入力ポート | 端末へ届ける口のインターフェイス | なし | `DeliverySink`(`DeliverPresence` を加えた) | なし |
+| 入力ポート | 入力のデータ構造 | `AdvancePresenceInput`(1) | なし | なし |
+| 入力ポート | 結果のデータ構造 | `PresenceOutput`(1) | `HistoryOutput`、`ConversationOutput`(`Presence` を加えた) | なし |
+| 入力ポート | 拒否の型 | なし | なし | なし |
+| 出力ポート(`outport`) | インターフェイス | なし | `DeliveryRegistry`(`Register` と、その解除、`Invalidate` が、関数を受け取り、状態と、変化があったかを返す形に変えた。前の `Invalidate` を、`InvalidateExpired` に、名前を変えた。`DeliverPresence`、`AdvancePresence`、`Presences` を加えた。メソッドは、3から、7)、`ConversationDirectory`(`Partners` を加えた) | なし |
+| 出力ポート | 端末へ届ける口のインターフェイス | なし | `MessageSink`(`DeliverPresence` を加えた) | なし |
+| 出力ポート | データ構造 | 関数の型 `PresenceStep`(1) | `EventKind`(`EventPresenceDeliveryFailed` を加えた。値は、8)。`Event` は、項目のコメントだけを変えた | なし |
+
+- 完了の時点の数は、次の通りである。インターフェイスは、27(入力ポートに、呼ぶ口が13と、端末へ届ける口が1。出力ポートに、12と、端末へ届ける口が1)、メソッドは、55(入力ポートに16、出力ポートに39)である。入力ポートのデータ構造は、22(呼び出した側が1、入力が13、結果が8)、拒否の型は、2つである。
+- 関数を引数に取る操作は、出力ポートで、初めてである([ADR-0024](adr/0024-presence-state.md)「帰結」。[観察記録](observations.md) O-22)。`PresenceStep` は、インターフェイスでも、項目を持つデータ構造でもなく、上の数には、含めていない。
+- 前のスライスの境界要素の形を変えたもの(`DeliveryRegistry` の `Register` と `Invalidate`)は、状態の変わり方を、ユースケースが、関数として渡す形を採った結果である(開発者の判断、2026-12-22、2026-12-23)。
+- 出力ポートの操作の引数と戻り値に、ドメインの型(`domain.Presence`、`domain.UserPresence`)を加えた。ドメインの型であり、境界を越えるためのデータ構造には、数えない。
+- `inport.AdvancePresenceInput` は、`SweepInput` と同じく、項目を持たない。
+- ウォーキングスケルトンの完了の時点から、変えていない境界要素は、`inport.MessageOutput` である。
+- **端末へ届ける口の、2つをつなぐ変換**: `sessionSink` に、プレゼンスの変化を渡す操作を加えた。有効期限の確認と、入力ポートの型への変換を行う。
+- 境界を越えるための変換の関数は、3つになった(`toMessageOutput`、`toProfileOutput` と、加えた `toPresenceOutput`)。端末へ渡すプレゼンスは、3つの項目のまま、3つの型(`domain.UserPresence`、`inport.PresenceOutput`、ハンドラーの `presenceJSON`)に、2度、詰め替えている([観察記録](observations.md) O-24)。
+
+### パススルーなユースケースメソッド
+
+| メソッド | 判定 | 理由 |
+|---|---|---|
+| `AdvancePresence.Execute` | 数えない。迷うものである | `Execute` の本体は、`DeliveryRegistry.AdvancePresence` を呼び、返った変化を、変化を届ける共通の手順(`presenceAnnouncer.announce`)に渡すだけであり、型の詰め替えも、ない。数えないのは、共通の手順が、宛先を引き(`ConversationDirectory.Partners`)、相手がいない場合に、届けない判定と、引けなかった場合の記録を持ち、出力ポートの呼び出しが、1つでないためである。迷ったのは、判定が、共通の手順の側にあり、`Execute` だけを見ると、委譲だけであるためである([ADR-0024](adr/0024-presence-state.md)「帰結」が、完了時に確かめるとしていた) |
+| `ListConversations.Execute`、`ReadHistory.Execute` | 数えない | このスライスで、相手のプレゼンスを取得して、添える処理が加わった(`ReadHistory` は、添えるかどうかの判定を持つ)。前から、複数の判定を持つ |
+| `Subscribe.Execute`、`Login.Execute`、`Logout.Execute` | 数えない | このスライスで、出来事ごとに、状態の変わり方を選んで渡すことと、変化を届ける手順が加わった。前から、複数の判定を持つ |
+| `Sweep.Execute` | 数えない | 呼ぶ操作の名前だけを変えた。理由は、登録とログインの節の通りである |
+| `CheckRegistration.Execute`、`CurrentSession.Execute` | 数えない。迷うものである | 変えていない。理由は、登録とログインの節の通りである |
+| そのほかの4つ(`RequestRegistration`、`CompleteRegistration`、`FindPartner`、`SendMessage`) | 数えない | 変えていない |
+
+- パススルーは、0である。迷うものは、3つであり、数えていない。
+- `sessionSink` の操作は、数え方の通り、パススルーに数えず、境界要素の側に書いた。
+
+### 構造の検査が検出した違反
+
+| 数えるもの | 数 |
+|---|---|
+| 構造の検査が検出した違反 | 0件(記録した出来事に、ない。O-21 の追記と、O-24 が、0件と記録している) |
+| 開発者のレビューで見つけた違反 | 0件(記録した出来事に、ない) |
+| 検査の道具と設定を、初めて整える間の調整(違反に数えない) | 0件。このスライスでは、構造の検査の設定(`server/.go-arch-lint.yml`、`server/.golangci.yml`)を、変えていない |
+
+- 数は、[観察記録](observations.md)に記録した出来事から数えた。O-22 は、設計の工程で、AIのレビューが、ADRの初めの案が、規則の内かどうかを挙げ、案を改めた出来事である。コードの違反ではなく、上の数には、含めていない。
+- 完了の処理の時点(2026-12-23)で、`make check` は、すべて通った。構造の検査の違反は、0件である(サーバーの自動テストは、`sqldb` のほかは、キャッシュを使わずに実行した)。
+
+### このスライスの間に記録した出来事
+
+| 種別 | 数 | 項目 |
+|---|---|---|
+| 妨げ | 2 | O-22、O-23 |
+| 助け | 1 | O-21 |
+| どちらとも言えない | 2 | O-20、O-24 |
+
+- O-21 と O-24 には、実装と、実装のレビューの指摘の反映の工程で、実装の後に確かめた事実を、追記した。
+- 完了の処理の工程では、当たる出来事は、なかった。
