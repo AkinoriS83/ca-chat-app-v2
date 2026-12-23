@@ -163,6 +163,8 @@ type GuidanceSender interface {
 	SendRegistration(ctx context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error
 	// SendAlreadyRegistered は、登録済みであることを伝える案内を送る。
 	SendAlreadyRegistered(ctx context.Context, to domain.Contact, language domain.Language) error
+	// SendSecretReset は、秘密の再設定を続けるための案内を送る。credential は、行き先に含める資格である。
+	SendSecretReset(ctx context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error
 }
 
 // RateLimiter は、頻度の上限を数える(ADR-0015)。

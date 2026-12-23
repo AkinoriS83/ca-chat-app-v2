@@ -47,12 +47,24 @@ func New(dir, publicURL string) *Sender {
 // 行き先は、<アプリの場所>/#register=<資格> とする。資格を、場所の断片(「#」より後)に置くため、
 // ブラウザは、サーバーへの要求に、資格を含めない。
 func (s *Sender) SendRegistration(_ context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error {
+	return s.sendLink(to, language, kindRegistration, "register", credential, expiresAt)
+}
+
+// SendSecretReset は、秘密の再設定を続けるための案内を書き出す。
+//
+// 行き先は、<アプリの場所>/#reset=<資格> とする。資格を、場所の断片に置く理由は、SendRegistration と同じである。
+func (s *Sender) SendSecretReset(_ context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error {
+	return s.sendLink(to, language, kindSecretReset, "reset", credential, expiresAt)
+}
+
+// sendLink は、資格を含む行き先と、有効期限を示す案内を書き出す。fragment は、場所の断片の中の、資格の名前である。
+func (s *Sender) sendLink(to domain.Contact, language domain.Language, kind, fragment string, credential domain.Credential, expiresAt time.Time) error {
 	expiry, err := formatExpiry(language, expiresAt)
 	if err != nil {
-		return fmt.Errorf("fileguidance: 案内を、組み立てられなかった(language=%s): %w", language, err)
+		return fmt.Errorf("fileguidance: 案内を、組み立てられなかった(language=%s, kind=%s): %w", language, kind, err)
 	}
-	return s.send(to, language, kindRegistration, registrationValues{
-		Link:      s.publicURL + "/#register=" + credential.Reveal(),
+	return s.send(to, language, kind, linkValues{
+		Link:      s.publicURL + "/#" + fragment + "=" + credential.Reveal(),
 		ExpiresAt: expiry,
 	})
 }
