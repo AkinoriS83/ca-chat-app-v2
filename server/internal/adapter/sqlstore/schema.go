@@ -6,6 +6,7 @@ package sqlstore
 // 表と列を、加える・変えるときは、両方を直す。
 //
 //   - users の、連絡先と、識別名の、重複を許さない制約が、重複を防ぐ(RL-07、RL-08、CC-10)。値は、揃えた形で入る(RL-06)。
+//   - users の、プロフィールの番号(profile_seq)は、プロフィールと、同じ行に持つ(ADR-0029)。既定の値を、置かない。初めの値は、行を入れる文が書く。
 //   - applications の主キー(連絡先)が、同じ連絡先の、有効な申し込みを、1つにする(RL-04)。
 //   - secret_resets の主キー(利用者)が、同じ利用者の、有効な、再設定の資格を、1つにする(SR-04)。
 //   - contact_changes の主キー(利用者)が、同じ利用者の、確認を待つ変更を、1つにする(CC-05)。新しい連絡先の列には、
@@ -22,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
   contact      TEXT NOT NULL UNIQUE,
   handle       TEXT NOT NULL UNIQUE,
   display_name TEXT NOT NULL,
+  profile_seq  BIGINT NOT NULL,
   secret_hash  TEXT NOT NULL
 );
 
@@ -76,6 +78,7 @@ CREATE TABLE IF NOT EXISTS users (
   contact      TEXT NOT NULL UNIQUE,
   handle       TEXT NOT NULL UNIQUE,
   display_name TEXT NOT NULL,
+  profile_seq  INTEGER NOT NULL,
   secret_hash  TEXT NOT NULL
 );
 

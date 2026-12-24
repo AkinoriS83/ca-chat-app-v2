@@ -158,6 +158,12 @@ type contactReplaceCall struct {
 	user   domain.UserID
 }
 
+type profileReplaceCall struct {
+	user        domain.UserID
+	handle      domain.Handle
+	displayName domain.DisplayName
+}
+
 type fakeAccounts struct {
 	calls           *[]string
 	byContact       map[domain.Contact]domain.Account
@@ -165,8 +171,10 @@ type fakeAccounts struct {
 	replaces        []replaceCall
 	ended           []domain.SessionMark // 秘密の置き換えが、消したものとして返す値
 	contactReplaces []contactReplaceCall
+	profileReplaces []profileReplaceCall
+	profileSeq      int64 // プロフィールの保存が返す番号
 
-	findErr, registerErr, replaceErr, contactErr error
+	findErr, registerErr, replaceErr, contactErr, profileErr error
 	// findByContactErr は、FindByContact だけを失敗させる。findErr は、Find と FindByContact の、両方を失敗させる。
 	findByContactErr error
 }
@@ -225,6 +233,16 @@ func (f *fakeAccounts) ReplaceContact(_ context.Context, change domain.Credentia
 	*f.calls = append(*f.calls, "accounts.replaceContact")
 	f.contactReplaces = append(f.contactReplaces, contactReplaceCall{change: change, user: user})
 	return f.contactErr
+}
+
+// ReplaceProfile は、呼ばれたことだけを残し、profileSeq を返す。保管した値は、変えない。
+func (f *fakeAccounts) ReplaceProfile(_ context.Context, user domain.UserID, handle domain.Handle, displayName domain.DisplayName) (int64, error) {
+	*f.calls = append(*f.calls, "accounts.replaceProfile")
+	f.profileReplaces = append(f.profileReplaces, profileReplaceCall{user: user, handle: handle, displayName: displayName})
+	if f.profileErr != nil {
+		return 0, f.profileErr
+	}
+	return f.profileSeq, nil
 }
 
 type fakeApplications struct {

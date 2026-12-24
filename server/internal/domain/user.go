@@ -40,6 +40,9 @@ type User struct {
 	ID          UserID
 	Handle      Handle
 	DisplayName DisplayName
+	// ProfileSeq は、プロフィールの番号。登録の完了で、0 になり、プロフィールが保存されるたびに、1ずつ増える(ADR-0029)。
+	// 1つの番号は、その利用者の、1つのプロフィールだけを指す。
+	ProfileSeq int64
 }
 
 // Account は、利用者と、認証に必要な情報。登録の完了と、ログインの照合だけが、扱う。

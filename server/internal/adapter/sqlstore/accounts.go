@@ -26,6 +26,12 @@ func (s *Store) Users() Users { return Users{db: s.db} }
 // userRow は、保管した利用者の、プロフィールの列の値。
 type userRow struct {
 	id, handle, displayName string
+	profileSeq              int64
+}
+
+// dest は、列(id、handle、display_name、profile_seq の順)を読む先を返す。
+func (r *userRow) dest() []any {
+	return []any{&r.id, &r.handle, &r.displayName, &r.profileSeq}
 }
 
 // restore は、保管した値から、プロフィールを組み立て直す。検証を、やり直さない。
@@ -34,6 +40,7 @@ func (r userRow) restore() domain.User {
 		ID:          domain.UserID(r.id),
 		Handle:      domain.RestoreHandle(r.handle),
 		DisplayName: domain.RestoreDisplayName(r.displayName),
+		ProfileSeq:  r.profileSeq,
 	}
 }
 
@@ -41,7 +48,7 @@ func (r userRow) restore() domain.User {
 func (s Users) Find(ctx context.Context, id domain.UserID) (domain.User, bool, error) {
 	var row userRow
 	found, err := s.db.QueryRow(ctx,
-		`SELECT id, handle, display_name FROM users WHERE id = $1`, string(id)).Scan(&row.id, &row.handle, &row.displayName)
+		`SELECT id, handle, display_name, profile_seq FROM users WHERE id = $1`, string(id)).Scan(row.dest()...)
 	if err != nil {
 		return domain.User{}, false, fmt.Errorf("sqlstore: 利用者を引けなかった: %w", err)
 	}
@@ -55,7 +62,7 @@ func (s Users) Find(ctx context.Context, id domain.UserID) (domain.User, bool, e
 func (s Users) FindByHandle(ctx context.Context, handle domain.Handle) (domain.User, bool, error) {
 	var row userRow
 	found, err := s.db.QueryRow(ctx,
-		`SELECT id, handle, display_name FROM users WHERE handle = $1`, handle.String()).Scan(&row.id, &row.handle, &row.displayName)
+		`SELECT id, handle, display_name, profile_seq FROM users WHERE handle = $1`, handle.String()).Scan(row.dest()...)
 	if err != nil {
 		return domain.User{}, false, fmt.Errorf("sqlstore: 利用者を、識別名で引けなかった: %w", err)
 	}
@@ -80,20 +87,20 @@ func (s *Store) Accounts() Accounts { return Accounts{db: s.db} }
 // Find は、利用者のIDが一致するアカウントを引く。
 func (s Accounts) Find(ctx context.Context, id domain.UserID) (domain.Account, bool, error) {
 	return scanAccount(s.db.QueryRow(ctx,
-		`SELECT id, handle, display_name, contact, secret_hash FROM users WHERE id = $1`, string(id)))
+		`SELECT id, handle, display_name, profile_seq, contact, secret_hash FROM users WHERE id = $1`, string(id)))
 }
 
 // FindByContact は、連絡先が一致するアカウントを引く。
 func (s Accounts) FindByContact(ctx context.Context, contact domain.Contact) (domain.Account, bool, error) {
 	return scanAccount(s.db.QueryRow(ctx,
-		`SELECT id, handle, display_name, contact, secret_hash FROM users WHERE contact = $1`, contact.String()))
+		`SELECT id, handle, display_name, profile_seq, contact, secret_hash FROM users WHERE contact = $1`, contact.String()))
 }
 
 // scanAccount は、引いた行から、アカウントを組み立て直す。
 func scanAccount(result sqldb.Row) (domain.Account, bool, error) {
 	var row userRow
 	var storedContact, secretHash string
-	found, err := result.Scan(&row.id, &row.handle, &row.displayName, &storedContact, &secretHash)
+	found, err := result.Scan(append(row.dest(), &storedContact, &secretHash)...)
 	if err != nil {
 		return domain.Account{}, false, fmt.Errorf("sqlstore: アカウントを引けなかった: %w", err)
 	}
@@ -129,10 +136,10 @@ func (s Accounts) Register(ctx context.Context, application domain.CredentialDig
 		}
 		// 2. 利用者を入れる。連絡先、または、識別名の制約に当たった場合は、何もしない。
 		inserted, err := tx.Exec(ctx, `
-INSERT INTO users (id, contact, handle, display_name, secret_hash) VALUES ($1, $2, $3, $4, $5)
+INSERT INTO users (id, contact, handle, display_name, profile_seq, secret_hash) VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT DO NOTHING`,
 			string(account.User.ID), account.Contact.String(), account.User.Handle.String(),
-			account.User.DisplayName.String(), account.SecretHash.String())
+			account.User.DisplayName.String(), account.User.ProfileSeq, account.SecretHash.String())
 		if err != nil {
 			return fmt.Errorf("sqlstore: 利用者を保管できなかった: %w", err)
 		}
@@ -256,6 +263,27 @@ WHERE id = $2 AND NOT EXISTS (SELECT 1 FROM users AS holder WHERE holder.contact
 		}
 		return nil
 	})
+}
+
+// ReplaceProfile は、識別名と表示名を、ともに書き換え、番号を、1つ増やす。約束は、出力ポートにある。
+//
+// 1つの文で行う。その識別名の、ほかの利用者がいない場合に限って書き換え、書き換えたかどうかを、返った行の有無で見分ける。
+// 同じ利用者での、同時の呼び出しは、書き換える時点で、先のものの完了を待ち、後のものが、2つの項目を、ともに書く。
+// PostgreSQL では、同じ識別名への、同時の書き込みは、返る行の有無に現れず、制約に当たって、文が失敗する。
+// 失敗の理由は、見分けず、処理の失敗とする(ADR-0029)。
+func (s Accounts) ReplaceProfile(ctx context.Context, user domain.UserID, handle domain.Handle, displayName domain.DisplayName) (int64, error) {
+	var seq int64
+	found, err := s.db.QueryRow(ctx, `
+UPDATE users SET handle = $2, display_name = $3, profile_seq = profile_seq + 1
+WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM users AS holder WHERE holder.handle = $2 AND holder.id <> $1)
+RETURNING profile_seq`, string(user), handle.String(), displayName.String()).Scan(&seq)
+	if err != nil {
+		return 0, fmt.Errorf("sqlstore: プロフィールを書き換えられなかった: %w", err)
+	}
+	if !found {
+		return 0, outport.ErrHandleTaken
+	}
+	return seq, nil
 }
 
 // --- 申し込み(outport.ApplicationStore)
@@ -443,7 +471,7 @@ type sessionRow struct {
 }
 
 func (r *sessionRow) dest() []any {
-	return []any{&r.mark, &r.expiresAtMs, &r.user.id, &r.user.handle, &r.user.displayName}
+	return append([]any{&r.mark, &r.expiresAtMs}, r.user.dest()...)
 }
 
 func (r sessionRow) restore() domain.Session {
@@ -464,7 +492,7 @@ func (s Sessions) Create(ctx context.Context, digest domain.CredentialDigest, se
 func (s Sessions) Find(ctx context.Context, digest domain.CredentialDigest) (domain.Session, bool, error) {
 	var row sessionRow
 	found, err := s.db.QueryRow(ctx, `
-SELECT s.mark, s.expires_at_ms, u.id, u.handle, u.display_name
+SELECT s.mark, s.expires_at_ms, u.id, u.handle, u.display_name, u.profile_seq
 FROM sessions AS s
 JOIN users AS u ON u.id = s.user_id
 WHERE s.credential_digest = $1`, digest.String()).Scan(row.dest()...)
@@ -484,7 +512,8 @@ func (s Sessions) Delete(ctx context.Context, digest domain.CredentialDigest) (d
 DELETE FROM sessions WHERE credential_digest = $1
 RETURNING mark, expires_at_ms, user_id,
   (SELECT handle FROM users WHERE users.id = sessions.user_id),
-  (SELECT display_name FROM users WHERE users.id = sessions.user_id)`, digest.String()).Scan(row.dest()...)
+  (SELECT display_name FROM users WHERE users.id = sessions.user_id),
+  (SELECT profile_seq FROM users WHERE users.id = sessions.user_id)`, digest.String()).Scan(row.dest()...)
 	if err != nil {
 		return domain.Session{}, false, fmt.Errorf("sqlstore: ログイン状態を消せなかった: %w", err)
 	}

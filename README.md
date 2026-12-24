@@ -95,6 +95,8 @@ docker compose down             # 停止する。保管データは、残る
 - アプリのコンテナ(`app`)と、PostgreSQL のコンテナ(`db`)が、動きます。アプリは、PostgreSQL が、接続を受け付けてから、起動します。
 - 起動した後、ブラウザで、<http://localhost:8080> を開くと、ログインの画面が示されます。あらかじめ用意した利用者は、ありません。「登録の申し込みへ」から、登録します(「案内を読む」)。
 - 保管データ(利用者、ログイン状態、メッセージ)は、Docker が管理するボリューム(`ca-chat-app-v2_chat-pgdata`)にあり、停止して、起動し直しても、残ります。保管データと、案内だけを消すには、停止した後に、`docker volume rm ca-chat-app-v2_chat-pgdata ca-chat-app-v2_chat-guidance` を実行します。`docker compose down -v` は、検査のための、依存物のキャッシュも、消します。
+- 保管の定義(`server/internal/adapter/sqlstore/schema.go`)が変わった後は、保管データを、作り直します。上の命令で、保管データを消してから、起動します。利用者は、登録し直します。移行の道具は、ありません([ADR-0011](docs/adr/0011-runtime-store.md))。直近では、プロフィールの編集で、利用者の表に、列(`profile_seq`)が加わりました([ADR-0029](docs/adr/0029-profile-replacement.md))。
+  - 作り直さずに起動した場合の症状: アプリは、起動し、画面も返しますが、表は、以前のままです。登録の申し込み、ログインと、ログイン状態が要る操作が、処理の失敗(500)になり、アプリのログに、`column "profile_seq" does not exist` のように、ない列の名前が残ります(2026-12-24 に、AIが、列を加える前の保管データで、起動して確かめた)。
 - コードを変えた後は、`docker compose up --build -d` を、もう一度実行します。変更を即時に反映する仕組みは、ありません。
 
 ### 案内を読む

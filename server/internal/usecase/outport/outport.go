@@ -20,7 +20,7 @@ type UserDirectory interface {
 	FindByHandle(ctx context.Context, handle domain.Handle) (user domain.User, found bool, err error)
 }
 
-// 登録の完了(AccountStore.Register)の結果を表すエラー。
+// 登録の完了(AccountStore.Register)の結果を表すエラー。ErrHandleTaken は、プロフィールの保存(AccountStore.ReplaceProfile)も返す。
 var (
 	// ErrApplicationNotFound は、申し込みがない。または、その連絡先が、登録済みである。
 	ErrApplicationNotFound = errors.New("outport: 申し込みがない。または、連絡先が、登録済みである")
@@ -44,7 +44,7 @@ var (
 	ErrContactTaken = errors.New("outport: 新しい連絡先が、ほかの利用者の連絡先である")
 )
 
-// AccountStore は、利用者と、認証に必要な情報を保管する。扱うのは、登録の完了、ログインの照合、秘密の置き換え、連絡先の置き換えだけである。
+// AccountStore は、利用者と、認証に必要な情報を保管する。扱うのは、登録の完了、ログインの照合、秘密の置き換え、連絡先の置き換え、プロフィールの保存だけである。
 //
 // 秘密の置き換え(ResetSecret、ChangeSecret)は、1つのトランザクションで、変換した秘密を、to に書き換え、
 // user のログイン状態を消して、消したものの、見分ける値を返す(ADR-0027)。どちらも、次を約束する。
@@ -57,6 +57,7 @@ type AccountStore interface {
 	// FindByContact は、連絡先が一致するアカウントを引く。
 	FindByContact(ctx context.Context, contact domain.Contact) (account domain.Account, found bool, err error)
 	// Register は、1つのトランザクションで、申し込みを消し(使用済み)、利用者を作る。
+	//   - プロフィールの番号は、渡された値(account.User.ProfileSeq)で入れる。
 	//   - 申し込みがない場合と、連絡先が登録済みの場合は、作らず、ErrApplicationNotFound を返す。
 	//   - 識別名が使われている場合は、作らず、申し込みを残して、ErrHandleTaken を返す。
 	//   - 同じ申し込み、または、同じ識別名で、同時に呼ばれた場合、成功するのは、1つだけである。
@@ -82,6 +83,17 @@ type AccountStore interface {
 	//   - 途中で失敗した場合は、何も変えない。
 	//   - 秘密と、ログイン状態を、変えない。有効期限を、判定しない。呼ぶ側は、user の排他(UserLock)の中で判定し、呼ぶ。
 	ReplaceContact(ctx context.Context, change domain.CredentialDigest, user domain.UserID) error
+	// ReplaceProfile は、user の識別名と表示名を、ともに書き換え、プロフィールの番号を、1つ増やして、その番号を返す。
+	// 1つの文で行う(ADR-0029)。
+	//   - handle が、ほかの利用者の識別名であれば、何も変えず、ErrHandleTaken を返す。user の今の識別名は、重複としない。
+	//   - 今の値と同じかどうかを、判定しない。同じ値でも、番号を増やす。呼ぶ側は、変更がある場合にだけ、呼ぶ。
+	//   - 同じ識別名への、同時の書き込み(ほかの利用者の ReplaceProfile、Register)があっても、その識別名の利用者は、
+	//     1人だけである。書き換えられなかった呼び出しは、何も変えず、ErrHandleTaken か、そのほかの失敗を返す。
+	//     失敗のエラーの文面は、識別名と表示名を含まない。
+	//   - 同じ user で、同時に呼ばれた場合、残るのは、どちらか一方の呼び出しの組であり、番号は、呼び出しの数だけ増える。
+	//   - 以前の値を、どこにも残さない。連絡先、秘密、ログイン状態を、変えない。利用者の排他(UserLock)を、要しない。
+	//   - user の行がない場合も、変わった行がないため、ErrHandleTaken を返す。user は、有効なログイン状態から決めたものとする。
+	ReplaceProfile(ctx context.Context, user domain.UserID, handle domain.Handle, displayName domain.DisplayName) (seq int64, err error)
 }
 
 // ApplicationStore は、登録の申し込みを保管する。

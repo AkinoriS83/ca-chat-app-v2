@@ -29,4 +29,5 @@ var (
 	LimitSecretChangeFailurePerUser     = RateLimit{Name: "secret_change_failure_per_user", Max: 10, Window: 15 * time.Minute}
 	LimitContactChangeRequestPerUser    = RateLimit{Name: "contact_change_request_per_user", Max: 5, Window: time.Hour}
 	LimitContactChangeRequestPerContact = RateLimit{Name: "contact_change_request_per_contact", Max: 5, Window: 24 * time.Hour}
+	LimitProfileEditPerUser             = RateLimit{Name: "profile_edit_per_user", Max: 10, Window: time.Hour}
 )
