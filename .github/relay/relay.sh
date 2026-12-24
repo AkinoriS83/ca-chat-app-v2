@@ -447,30 +447,25 @@ run_revise() {
 }
 
 # モードが auto の場合の、指摘の反映。承認を待たず、レビューの指摘への判断を、AIが行ってから(`/slice judge`)、
-# その判断を、開発者の判断の代わりに、`/slice revise` に渡す。リレーを auto で起こしたことが、判断をAIに任せ、
-# 仕様では、反映した後の仕様を確定とする、開発者の判断である(README.md「レビューの指摘への判断を、AIに任せる」)。
+# その報告を、`/slice revise-delegated` に渡す。リレーを auto で起こしたことが、判断を、`/slice judge` に委任する、
+# 開発者の判断である(README.md「レビューの指摘への判断を、AIに任せる」)。委任された判断の定め(決める範囲、
+# 出どころの書き方、仕様の確定)は、スキルの指示にある。ここでは、委任したことと、報告だけを渡す。
 # 判断と、指摘の反映は、別のセッションにする(判断は、成果物を直すセッションとは、別に行う。コミットしない)。
-# 判断が、開発者に残した点は、反映せず、止めずに進む。
 # 結果: $out/judge-<工程>.md(判断の報告)、$out/revise-<工程>.md(指摘の反映の報告)。
 run_judged_revise() {
   local stage="$1" today="$2" review head who actor="${GITHUB_TRIGGERING_ACTOR:-}"
   [[ -n "${RELAY_REVIEW_REPORT:-}" ]] || die "レビューの報告が、渡されていません"
   [[ "$actor" =~ ^[A-Za-z0-9-]+$ ]] || actor="不明"
-  who="開発者(GitHub の利用者 \`$actor\`)は、このリレーを起こすときに、レビューの指摘への判断を、AIに任せるモード(\`auto\`)を選びました(\`.github/relay/README.md\`「レビューの指摘への判断を、AIに任せる」)。"
+  who="開発者(GitHub の利用者 \`$actor\`)は、このリレーを、承認を待たないモード(\`auto\`)で起こし、レビューの指摘への判断を、\`/slice judge\` に委任しました(\`.github/relay/README.md\`「レビューの指摘への判断を、AIに任せる」)。"
   # 進めるかどうかの行は、レビューのセッションのものである。渡す報告には、残さない。
   review="$(grep -v -E "$relay_line" <<< "$RELAY_REVIEW_REPORT" || true)"
 
   {
     echo "\`/slice judge\` に渡す、判断が要る点の一覧です(工程は、\`$stage\`)。下の「レビューの報告」の、すべての番号が、対象です。"
     echo
-    echo "# リレーの定め"
+    echo "# 委任"
     echo
-    echo "${who}この判断の結果は、開発者を経ずに、続くセッションの \`/slice revise\` に、そのまま渡ります。"
-    echo
-    echo "- 「直した方が良い点」も、点ごとに決めてください。選択肢は、勧める直し方の通りに反映する、別の直し方で反映する(直し方を書く)、反映しない、です。書き足しを勧める指摘は、\`CLAUDE.md\`「文書を、無駄に膨らませない」に照らして、確かめてください。"
-    echo "- 決める点と、「開発者に残す点」の分け方は、\`/slice judge\` の指示の通りです。「直した方が良い点」にも、同じ分け方を当てます。"
-    echo "- 「開発者に残す点」は、反映されません。成果物は、その点について、今の内容のまま、次のセクションに進みます。開発者は、Draft のプルリクエストで確かめます。残す点があるだけの場合は、報告の最後の行を \`RELAY: continue\` としてください。"
-    echo "- 報告には、選んだ点(番号、選んだ案、理由、確かさ)と、開発者に残す点(番号、問い、残す理由)を、分けて書いてください。続くセッションは、この報告だけから、反映するものを求めます。"
+    echo "${who}この判断の報告は、開発者を経ずに、続くセッションの \`/slice revise-delegated\` に、そのまま渡ります。"
     echo
     echo "# レビューの報告"
     echo
@@ -493,42 +488,24 @@ run_judged_revise() {
   fi
 
   {
-    echo "\`/slice revise\` に渡す、レビューの報告(工程は、\`$stage\`)と、レビューの指摘への判断です。"
+    echo "\`/slice revise-delegated\` に渡す、レビューの報告(工程は、\`$stage\`)と、判断の報告です。"
+    echo
+    echo "# 委任"
+    echo
+    echo "$who"
     echo
     echo "# レビューの報告"
     echo
     printf '%s\n' "$review"
     echo
-    echo "# 判断(AIによる。リレーの定め)"
+    echo "# 判断の報告"
     echo
-    echo "${who}下の「判断の報告」は、別のセッションの \`/slice judge\` が、$today に示したものです。開発者の判断の代わりに、これに従って、反映してください。"
-    echo
-    echo "- 反映するのは、判断の報告が、反映すると選んだ指摘と、選んだ案に限ります。「開発者に残す点」は、反映しません。"
-    echo "- 出どころは、AIの判断(\`/slice judge\`、$today)として書きます。成果物に、「開発者の判断」とは、書きません。"
-    echo "- コミットの本文に、AIの判断で反映したことと、「開発者に残す点」の番号と問いを、書いてください(開発者が、プルリクエストで確かめるためです)。"
-    if [[ "$stage" == spec ]]; then
-      echo "- 反映するものが、1つもない場合は、仕様を確定とするだけを行ってください(下の「仕様の確定」)。"
-    else
-      echo "- 反映するものが、1つもない場合は、成果物を読み直さず、コミットを作らずに、その旨を報告して、終えてください(最後の行は、\`RELAY: continue\`)。"
-    fi
-    echo
-    echo "## 判断の報告"
+    echo "別のセッションの \`/slice judge\` が、$today に示したものです。"
     echo
     grep -v -E "$relay_line" "$out/judge-$stage.md" || true
-    if [[ "$stage" == spec ]]; then
-      echo
-      echo "# 仕様の確定(リレーの定め)"
-      echo
-      echo "リレーを \`auto\` で起こしたことが、反映した後の仕様を確定とする、開発者の判断を兼ねます(\`.github/relay/README.md\`「レビューの指摘への判断を、AIに任せる」)。選ばれたものを反映した上で、仕様を確定としてください。「開発者に残す点」があることは、確定を妨げません。"
-      echo
-      echo "ただし、次のいずれかに当たる場合は、確定とせず、案のままとします。反映できたものは、コミットし、当たった理由を報告に書いて、最後の行を \`RELAY: stop\` としてください。"
-      echo
-      echo "- 判断の報告から、対応が分からないために、反映しなかった判断がある。"
-      echo "- 指摘の箇所が、現在の内容と合わないために、反映しなかった指摘がある。"
-    fi
   } > "$out/revise-input-$stage.md"
 
-  run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
+  run_claude "revise-$stage" revise "/slice revise-delegated $out/revise-input-$stage.md"
 }
 
 cmd_run() {

@@ -1,7 +1,7 @@
 ---
 name: slice
 description: 機能スライスの開発の流れの、1つのセクション(仕様、ADR、詳細設計、実装、それぞれのレビューと修正、完了の処理、PR)を行う。開発者が `/slice` と入力したときにだけ使う。
-argument-hint: "<spec|adr|design|implement|review|revise|finish|pr|judge> [引数]"
+argument-hint: "<spec|adr|design|implement|review|revise|revise-delegated|finish|pr|judge> [引数]"
 disable-model-invocation: true
 ---
 
@@ -21,13 +21,14 @@ disable-model-invocation: true
 | 実装 | `/slice implement [next]` | [sections/implement.md](sections/implement.md) | `<スライス> 実装 - 手順<番号>`(詳細設計の手順ごと) |
 | レビュー | `/slice review <spec\|adr\|design\|implement>` | [sections/review.md](sections/review.md) | コミットしない |
 | レビューの指摘の反映 | `/slice revise <開発者の判断>` | [sections/revise.md](sections/revise.md) | `<スライス> <工程> - レビューの指摘を反映` |
+| レビューの指摘の反映(委任) | `/slice revise-delegated <レビューの報告と、判断の報告>` | [sections/revise-delegated.md](sections/revise-delegated.md) | 同上 |
 | 完了の処理 | `/slice finish <動作検証を終えた日> [分かったこと]` | [sections/finish.md](sections/finish.md) | `<スライス> 完了の処理` |
 | PRの作成と更新 | `/slice pr [--draft\|--ready]` | [sections/pr.md](sections/pr.md) | コミットしない |
 | 判断 | `/slice judge <開発者に確かめたい判断>` | [sections/judge.md](sections/judge.md) | コミットしない |
 
 `<スライス>` は、仕様の題の名前です(「登録とログインの仕様」であれば、`登録とログイン`)。`<工程>` は、`仕様`、`ADR`、`詳細設計`、`実装` です。
 
-セクションは、次の順に行います。作成のセクションと、レビューのセクションは、別のセッションにします。`revise` は、`review` と同じセッションで続けるか、レビューの報告を渡して、別のセッションで呼びます。`implement` は、セッションを、手順ごとに分けられます(`/slice implement next`)。
+セクションは、次の順に行います。作成のセクションと、レビューのセクションは、別のセッションにします。`revise` は、`review` と同じセッションで続けるか、レビューの報告を渡して、別のセッションで呼びます。`judge` と `revise-delegated` は、開発者が、指摘への判断を委任する場合に、`revise` の代わりに、セクションをつなぐ仕組み(リレー)が呼びます。`implement` は、セッションを、手順ごとに分けられます(`/slice implement next`)。
 
 ```
 spec → review spec・revise(仕様の確定) → adr → review adr・revise → design → review design・revise
@@ -55,4 +56,4 @@ spec → review spec・revise(仕様の確定) → adr → review adr・revise �
 
 - 挙げるときは、点ごとに、番号、問い、選択肢(2つ以上)、勧める案とその理由、成果物の中の箇所を書く。
 - ADRと詳細設計では、成果物の「開発者の確認が要る点」にも置く(当たる点は、`.claude/rules/` が定める)。
-- 判断の出どころは、ありのままに書く。成果物に「開発者の判断」と書くのは、開発者が示した判断だけである(日付を添える)。`/slice judge` の判断は、AIの判断として書く。
+- 判断の出どころは、ありのままに書く。成果物に「開発者の判断」と書くのは、開発者が示した判断だけである(日付を添える)。開発者が委任した、`/slice judge` の判断(`/slice revise-delegated` が反映する)は、AIの判断として書く。
