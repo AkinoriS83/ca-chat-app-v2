@@ -441,6 +441,10 @@ func (h *Handler) handleReadHistory(w http.ResponseWriter, r *http.Request) {
 		presence := toPresenceJSON(*out.Presence)
 		resp.Presence = &presence
 	}
+	if out.Partner != nil {
+		partner := toNumberedProfileJSON(*out.Partner)
+		resp.Partner = &partner
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -458,7 +462,7 @@ func (h *Handler) handleListConversations(w http.ResponseWriter, r *http.Request
 	for _, c := range out.Conversations {
 		convs = append(convs, toConversationJSON(c))
 	}
-	writeJSON(w, http.StatusOK, conversationListResponse{Conversations: convs, Next: nextJSON(out.Next)})
+	writeJSON(w, http.StatusOK, conversationListResponse{Conversations: convs, Next: nextJSON(out.Next), Me: toNumberedProfileJSON(out.Me)})
 }
 
 // handleSendMessage は、メッセージを送る。成功の応答は、保管を終えた後の、送信の完了を表す(WS-01)。

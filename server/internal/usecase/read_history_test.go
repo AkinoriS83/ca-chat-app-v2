@@ -237,3 +237,33 @@ func TestReadHistory_RejectionOrder(t *testing.T) {
 	_, err = fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "alice", Before: ptr("5")})
 	wantRejected(t, err, inport.ReasonPartnerIsSelf)
 }
+
+// PF-10、PF-11、PF-15: 会話を開く取得は、会話が成立している場合にだけ、相手の、番号のあるプロフィールを添える。
+// 成立していない相手と、遡る取得には、添えない。
+func TestReadHistory_Partner(t *testing.T) {
+	alice := aliceProfile("alice_01", "アリス", 6)
+	for name, tt := range map[string]struct {
+		caller string
+		before *string
+		want   *inport.NumberedProfileOutput
+	}{
+		"成立している相手":        {"bob", nil, &alice},
+		"成立していない相手":       {"carol", nil, nil},
+		"成立していない相手で、遡る取得": {"carol", ptr("5"), nil},
+		"遡る取得":            {"bob", ptr("2"), nil},
+		"遡る取得で、結果がない":     {"bob", ptr("1"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newFixture()
+			fillHistory(t, fx, 2) // アリスとボブの会話
+			fx.users.profileSeq = 6
+			out, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf(tt.caller), PartnerID: "alice", Before: tt.before})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (out.Partner == nil) != (tt.want == nil) || (tt.want != nil && *out.Partner != *tt.want) {
+				t.Errorf("相手のプロフィールが違う: got %+v, want %+v", out.Partner, tt.want)
+			}
+		})
+	}
+}

@@ -170,10 +170,11 @@ func TestRejections_SameResponseForSendAndHistory(t *testing.T) {
 // 履歴の応答の項目(WS-14)。呼び出した側と、相手を、要求から取り出して、入力に入れる(RL-25)。
 func TestHistory_ResponseShape(t *testing.T) {
 	fx := newFixture(t)
-	fx.history.out = inport.HistoryOutput{Next: "1", Presence: &inport.PresenceOutput{UserID: "bob", Online: true, Seq: 3}, Messages: []inport.MessageOutput{
-		{PartnerID: "bob", Position: 1, SenderID: "bob", Body: "1行目\n2行目", SentAt: time.Date(2026, 12, 10, 4, 5, 6, 0, time.UTC)},
-		{PartnerID: "bob", Position: 2, SenderID: "alice", Body: "<b>x</b>", SentAt: time.Date(2026, 12, 10, 4, 5, 7, 999_000_000, time.UTC), SendID: validSendID},
-	}}
+	fx.history.out = inport.HistoryOutput{Next: "1", Presence: &inport.PresenceOutput{UserID: "bob", Online: true, Seq: 3},
+		Partner: &inport.NumberedProfileOutput{Profile: inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "ボブ"}, Seq: 4}, Messages: []inport.MessageOutput{
+			{PartnerID: "bob", Position: 1, SenderID: "bob", Body: "1行目\n2行目", SentAt: time.Date(2026, 12, 10, 4, 5, 6, 0, time.UTC)},
+			{PartnerID: "bob", Position: 2, SenderID: "alice", Body: "<b>x</b>", SentAt: time.Date(2026, 12, 10, 4, 5, 7, 999_000_000, time.UTC), SendID: validSendID},
+		}}
 	req := newRequest(http.MethodGet, "/api/partners/bob/messages", "")
 	asAlice(req)
 	rec := fx.do(req)
@@ -188,6 +189,7 @@ func TestHistory_ResponseShape(t *testing.T) {
 		Messages []map[string]any `json:"messages"`
 		Next     any              `json:"next"`
 		Presence map[string]any   `json:"presence"`
+		Partner  map[string]any   `json:"partner"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
@@ -197,6 +199,9 @@ func TestHistory_ResponseShape(t *testing.T) {
 	}
 	if len(got.Presence) != 3 || got.Presence["userId"] != "bob" || got.Presence["online"] != true || got.Presence["seq"] != float64(3) {
 		t.Errorf("プレゼンスが違う: %v", got.Presence)
+	}
+	if len(got.Partner) != 4 || got.Partner["id"] != "bob" || got.Partner["handle"] != "bob_02" || got.Partner["displayName"] != "ボブ" || got.Partner["seq"] != float64(4) {
+		t.Errorf("相手のプロフィールが違う: %v", got.Partner)
 	}
 	if len(got.Messages) != 2 {
 		t.Fatalf("件数が違う: %d", len(got.Messages))
@@ -219,11 +224,11 @@ func TestHistory_ResponseShape(t *testing.T) {
 	}
 }
 
-// 成立していない会話の履歴は、空の配列で返す(null にしない)。続きがない場合の起点と、添えないプレゼンスは、項目を省かずに、null とする。
+// 成立していない会話の履歴は、空の配列で返す(null にしない)。続きがない場合の起点と、添えないプレゼンスとプロフィールは、項目を省かずに、null とする。
 func TestHistory_EmptyIsArray(t *testing.T) {
 	fx := newFixture(t)
 	rec := fx.do(newRequest(http.MethodGet, "/api/partners/bob/messages", ""))
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"messages":[],"next":null,"presence":null}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"messages":[],"next":null,"presence":null,"partner":null}` {
 		t.Errorf("応答の本体が違う: %s", got)
 	}
 }
@@ -267,11 +272,12 @@ func ptr(s string) *string { return &s }
 // 呼び出した側を、要求から取り出して、入力に入れる。起点の読み取りは、履歴と同じ関数である。
 func TestConversations_ResponseShape(t *testing.T) {
 	fx := newFixture(t)
-	fx.list.out = inport.ConversationListOutput{Next: "1765339506123_" + strings.Repeat("a", 32), Conversations: []inport.ConversationOutput{
-		{Partner: inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "<b>ボブ</b>"}, LastPosition: 12,
-			LastSentAt: time.Date(2026, 12, 10, 13, 5, 6, 123_000_000, time.FixedZone("JST", 9*60*60)),
-			Presence:   inport.PresenceOutput{UserID: "bob", Online: true, Seq: 3}},
-	}}
+	fx.list.out = inport.ConversationListOutput{Next: "1765339506123_" + strings.Repeat("a", 32),
+		Me: inport.NumberedProfileOutput{Profile: inport.ProfileOutput{ID: "alice", Handle: "alice_01", DisplayName: "アリス"}, Seq: 5}, Conversations: []inport.ConversationOutput{
+			{Partner: inport.NumberedProfileOutput{Profile: inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "<b>ボブ</b>"}, Seq: 4}, LastPosition: 12,
+				LastSentAt: time.Date(2026, 12, 10, 13, 5, 6, 123_000_000, time.FixedZone("JST", 9*60*60)),
+				Presence:   inport.PresenceOutput{UserID: "bob", Online: true, Seq: 3}},
+		}}
 	rec := fx.do(asAlice(newRequest(http.MethodGet, "/api/conversations?after=x&after=y", "")))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("状態コードが違う: %d", rec.Code)
@@ -279,8 +285,8 @@ func TestConversations_ResponseShape(t *testing.T) {
 	if len(fx.list.calls) != 1 || fx.list.calls[0].Caller != aliceCaller || fx.list.calls[0].After == nil || *fx.list.calls[0].After != "x" {
 		t.Errorf("入力が違う: %+v", fx.list.calls)
 	}
-	want := `{"conversations":[{"partner":{"id":"bob","handle":"bob_02","displayName":"\u003cb\u003eボブ\u003c/b\u003e"},` +
-		`"lastPosition":12,"lastSentAt":"2026-12-10T04:05:06.123Z","presence":{"userId":"bob","online":true,"seq":3}}],"next":"1765339506123_` + strings.Repeat("a", 32) + `"}`
+	want := `{"conversations":[{"partner":{"id":"bob","handle":"bob_02","displayName":"\u003cb\u003eボブ\u003c/b\u003e","seq":4},` +
+		`"lastPosition":12,"lastSentAt":"2026-12-10T04:05:06.123Z","presence":{"userId":"bob","online":true,"seq":3}}],"next":"1765339506123_` + strings.Repeat("a", 32) + `","me":{"id":"alice","handle":"alice_01","displayName":"アリス","seq":5}}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Errorf("応答の本体が違う:\n got %s\nwant %s", got, want)
 	}
@@ -291,7 +297,7 @@ func TestConversations_ResponseShape(t *testing.T) {
 func TestConversations_EmptyAndAfterParam(t *testing.T) {
 	fx := newFixture(t)
 	rec := fx.do(asAlice(newRequest(http.MethodGet, "/api/conversations", "")))
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"conversations":[],"next":null}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"conversations":[],"next":null,"me":{"id":"","handle":"","displayName":"","seq":0}}` {
 		t.Errorf("応答の本体が違う: %s", got)
 	}
 	fx.do(asAlice(newRequest(http.MethodGet, "/api/conversations?after=%zz", "")))

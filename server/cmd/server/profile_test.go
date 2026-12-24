@@ -454,3 +454,109 @@ func TestProfileEdit_RecordsAndResponses(t *testing.T) {
 		}
 	}
 }
+
+// fetchedProfiles は、一覧(after があれば、その続き)の応答の、本人と、相手のプロフィールを返す。
+func (tb *tab) fetchedProfiles(after *string) (me profile, partners []profile) {
+	tb.b.a.t.Helper()
+	resp := tb.conversationsRaw(after)
+	var v struct {
+		Me            profile        `json:"me"`
+		Conversations []conversation `json:"conversations"`
+	}
+	if err := json.Unmarshal([]byte(resp.body), &v); err != nil || resp.status != 200 {
+		tb.b.a.t.Fatalf("一覧の応答が違う: %d %s", resp.status, resp.body)
+	}
+	for _, c := range v.Conversations {
+		partners = append(partners, c.Partner)
+	}
+	return v.Me, partners
+}
+
+// openedPartner は、会話を開く取得の応答の、相手のプロフィールを返す。添えられていない場合は、nil を返す。
+func (tb *tab) openedPartner(user string) *profile {
+	tb.b.a.t.Helper()
+	resp := tb.historyRaw(user)
+	var v struct {
+		Partner *profile `json:"partner"`
+	}
+	if err := json.Unmarshal([]byte(resp.body), &v); err != nil || resp.status != 200 || !strings.Contains(resp.body, `"partner":`) {
+		tb.b.a.t.Fatalf("履歴の応答が違う: %d %s", resp.status, resp.body)
+	}
+	return v.Partner
+}
+
+// PF-10、PF-13: 変更の後に接続した相手と、本人の別の端末は、一覧と、会話を開く取得から、変更後のプロフィールと番号を得る。
+// 接続より前の変更は、取得に含まれ、後の変更は、配信に届く。
+func TestProfileEdit_FetchedAfterChange(t *testing.T) {
+	a := startApp(t)
+	alice, bob := pair(a)
+	want := alice.edit("new_alice", "新しいアリス")
+
+	conn := bob.stream()
+	me, partners := bob.fetchedProfiles(nil)
+	if me != bob.me || len(partners) != 1 || partners[0] != want {
+		t.Errorf("一覧のプロフィールが違う: %+v %+v, want %+v", me, partners, want)
+	}
+	if got := bob.openedPartner(alice.me.ID); got == nil || *got != want {
+		t.Errorf("会話を開く取得の、相手が違う: %+v, want %+v", got, want)
+	}
+	other := a.browser().login("alice@example.com", secretOf+"alice")
+	if me, _ := other.fetchedProfiles(nil); me != want {
+		t.Errorf("一覧の、本人が違う: %+v, want %+v", me, want)
+	}
+	// 続きの取得にも、本人を入れる。
+	after := "0_" + noSuchUser
+	if me, partners := other.fetchedProfiles(&after); me != want || len(partners) != 0 {
+		t.Errorf("続きの取得のプロフィールが違う: %+v %+v", me, partners)
+	}
+	// 遡る取得には、添えない。
+	if resp := bob.olderRaw(alice.me.ID, "2"); !strings.Contains(resp.body, `"partner":null`) || strings.Contains(resp.body, "new_alice") {
+		t.Errorf("遡る取得の応答が違う: %s", resp.body)
+	}
+
+	later := alice.edit("newer_alice", "新しいアリス")
+	if got := nextProfile(t, conn); got != later || got.Seq <= want.Seq {
+		t.Errorf("接続の後の変更が違う: %+v, want %+v", got, later)
+	}
+}
+
+// PF-11、PF-15: 会話が成立していない間は、どの取得の応答にも、プロフィールがない。
+// 特定では、変更後のものが、番号なしで返る。最初の送信の後は、一覧と、会話を開く取得が、番号のあるものを返し、以後の変更が届く。
+func TestProfileEdit_NotFetchedBeforeConversation(t *testing.T) {
+	a := startApp(t)
+	alice, _ := pair(a)
+	carol := a.user("carol", "キャロル")
+	conn := carol.stream()
+	want := alice.edit("new_alice", "新しいアリス")
+
+	for i, resp := range []response{
+		carol.historyRaw(alice.me.ID), carol.olderRaw(alice.me.ID, "1"), carol.olderRaw(alice.me.ID, "5"), carol.conversationsRaw(nil),
+	} {
+		if resp.status != 200 || strings.Contains(resp.body, "alice") || strings.Contains(resp.body, "アリス") || strings.Contains(resp.body, alice.me.ID) {
+			t.Errorf("応答%d に、成立していない相手のプロフィールがある: %d %s", i, resp.status, resp.body)
+		}
+	}
+	if got := carol.openedPartner(alice.me.ID); got != nil {
+		t.Errorf("成立していない相手のプロフィールを、添えた: %+v", got)
+	}
+	unnumbered := want
+	unnumbered.Seq = 0
+	if got := carol.find("new_alice"); got != unnumbered {
+		t.Errorf("特定の結果が違う: %+v", got)
+	}
+
+	carol.send(alice.me.ID, id2, "はじめまして")
+	if f := nextButPresence(t, conn); f.Type != "message" {
+		t.Errorf("メッセージより先に、届いた: %+v", f)
+	}
+	if _, partners := carol.fetchedProfiles(nil); len(partners) != 1 || partners[0] != want {
+		t.Errorf("成立した後の一覧の相手が違う: %+v, want %+v", partners, want)
+	}
+	if got := carol.openedPartner(alice.me.ID); got == nil || *got != want {
+		t.Errorf("成立した後の、会話を開く取得の相手が違う: %+v, want %+v", got, want)
+	}
+	later := alice.edit("newer_alice", "新しいアリス")
+	if got := nextProfile(t, conn); got != later {
+		t.Errorf("成立した後の変更が違う: %+v, want %+v", got, later)
+	}
+}

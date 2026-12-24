@@ -37,6 +37,7 @@ func NewListConversations(sessions outport.SessionStore, events outport.EventRec
 // 返す会話は、操作している利用者で決める。起点は、並びの中の位置としてだけ使い、認可には使わない(ADR-0019)。
 // 続きの有無を知るために、上限より1件多く求め、多い1件は、返さない。
 // 各会話に、相手のプレゼンスを添える。一覧に含まれるのは、会話が成立している相手だけである(PS-13)。
+// 相手と、操作している利用者の、番号のあるプロフィールを返す。タブは、復帰で、この取得から、本人のプロフィールも合わせる(ADR-0030)。
 func (uc *ListConversations) Execute(ctx context.Context, in inport.ListConversationsInput) (inport.ConversationListOutput, error) {
 	session, _, err := resolveSession(ctx, uc.sessions, uc.events, uc.now(), in.Caller)
 	if err != nil {
@@ -71,13 +72,13 @@ func (uc *ListConversations) Execute(ctx context.Context, in inport.ListConversa
 	outs := make([]inport.ConversationOutput, 0, len(convs))
 	for _, c := range convs {
 		outs = append(outs, inport.ConversationOutput{
-			Partner:      toProfileOutput(c.Partner),
+			Partner:      toNumberedProfileOutput(c.Partner),
 			LastPosition: c.LastPosition,
 			LastSentAt:   c.LastSentAt,
 			Presence:     toPresenceOutput(userPresence(c.Partner.ID, presences[c.Partner.ID])),
 		})
 	}
-	result := inport.ConversationListOutput{Conversations: outs}
+	result := inport.ConversationListOutput{Conversations: outs, Me: toNumberedProfileOutput(actor)}
 	if more {
 		// 次の起点は、返すものの、並びの最後の会話の、並びの値である。
 		result.Next = formatRankCursor(convs[len(convs)-1].Rank())

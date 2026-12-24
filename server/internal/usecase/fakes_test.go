@@ -56,8 +56,9 @@ func digestOf(credential string) domain.CredentialDigest {
 }
 
 type fakeUsers struct {
-	calls   *[]string
-	findErr error
+	calls      *[]string
+	findErr    error
+	profileSeq int64 // Find が返す利用者の、プロフィールの番号
 }
 
 func (f *fakeUsers) Find(_ context.Context, id domain.UserID) (domain.User, bool, error) {
@@ -65,6 +66,7 @@ func (f *fakeUsers) Find(_ context.Context, id domain.UserID) (domain.User, bool
 		return domain.User{}, false, f.findErr
 	}
 	u := userByID(id)
+	u.ProfileSeq = f.profileSeq
 	return u, u.ID != "", nil
 }
 

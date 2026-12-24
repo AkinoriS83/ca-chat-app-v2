@@ -127,25 +127,28 @@ type messageJSON struct {
 }
 
 // historyResponse は、履歴の応答。next は、より古いメッセージを求める起点であり、なければ、null とする(項目を省かない)。
-// presence は、相手のプレゼンスであり、添えない場合は、null とする(項目を省かない)。
+// presence は、相手のプレゼンス、partner は、相手のプロフィールであり、添えない場合は、どちらも、null とする(項目を省かない)。
 type historyResponse struct {
-	Messages []messageJSON `json:"messages"`
-	Next     *string       `json:"next"`
-	Presence *presenceJSON `json:"presence"`
+	Messages []messageJSON        `json:"messages"`
+	Next     *string              `json:"next"`
+	Presence *presenceJSON        `json:"presence"`
+	Partner  *numberedProfileJSON `json:"partner"`
 }
 
 // conversationJSON は、一覧の1つの会話。本文を、含めない(CL-21)。lastSentAt は、sentAt と同じ形である。
 type conversationJSON struct {
-	Partner      profileJSON  `json:"partner"`
-	LastPosition int64        `json:"lastPosition"`
-	LastSentAt   string       `json:"lastSentAt"`
-	Presence     presenceJSON `json:"presence"`
+	Partner      numberedProfileJSON `json:"partner"`
+	LastPosition int64               `json:"lastPosition"`
+	LastSentAt   string              `json:"lastSentAt"`
+	Presence     presenceJSON        `json:"presence"`
 }
 
 // conversationListResponse は、一覧の応答。next は、続きを求める起点であり、なければ、null とする(項目を省かない)。
+// me は、操作している利用者のプロフィールである。
 type conversationListResponse struct {
-	Conversations []conversationJSON `json:"conversations"`
-	Next          *string            `json:"next"`
+	Conversations []conversationJSON  `json:"conversations"`
+	Next          *string             `json:"next"`
+	Me            numberedProfileJSON `json:"me"`
 }
 
 type sentResponse struct {
@@ -232,7 +235,7 @@ func toPresenceJSON(out inport.PresenceOutput) presenceJSON {
 
 func toConversationJSON(out inport.ConversationOutput) conversationJSON {
 	return conversationJSON{
-		Partner:      toProfileJSON(out.Partner),
+		Partner:      toNumberedProfileJSON(out.Partner),
 		LastPosition: out.LastPosition,
 		LastSentAt:   out.LastSentAt.UTC().Format(sentAtLayout),
 		Presence:     toPresenceJSON(out.Presence),

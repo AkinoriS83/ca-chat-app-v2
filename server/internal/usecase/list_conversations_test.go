@@ -41,7 +41,7 @@ func TestListConversations_Output(t *testing.T) {
 		t.Fatalf("結果が違う: %+v", out)
 	}
 	first := out.Conversations[0]
-	if first.Partner != (inport.ProfileOutput{ID: string(hexID(2)), Handle: "u_1", DisplayName: "利用者1"}) ||
+	if first.Partner.Profile != (inport.ProfileOutput{ID: string(hexID(2)), Handle: "u_1", DisplayName: "利用者1"}) ||
 		first.LastPosition != 1 || !first.LastSentAt.Equal(t0.Add(-time.Millisecond)) {
 		t.Errorf("1件目が違う: %+v", first)
 	}
@@ -87,7 +87,7 @@ func TestListConversations_Next(t *testing.T) {
 					t.Fatalf("%d回目の件数が違う: %d", i+1, len(out.Conversations))
 				}
 				for _, c := range out.Conversations {
-					all = append(all, c.Partner.ID)
+					all = append(all, c.Partner.Profile.ID)
 				}
 				last := i == len(tt.wantPages)-1
 				if (out.Next == "") != last {
@@ -95,7 +95,7 @@ func TestListConversations_Next(t *testing.T) {
 				}
 				if !last {
 					end := out.Conversations[len(out.Conversations)-1]
-					if want := strconv.FormatInt(end.LastSentAt.UnixMilli(), 10) + "_" + end.Partner.ID; out.Next != want {
+					if want := strconv.FormatInt(end.LastSentAt.UnixMilli(), 10) + "_" + end.Partner.Profile.ID; out.Next != want {
 						t.Errorf("起点の形が違う: %q, want %q", out.Next, want)
 					}
 				}
@@ -191,4 +191,41 @@ func TestListConversations_Failures(t *testing.T) {
 			t.Error("正しくない会話を返した")
 		}
 	})
+}
+
+// PF-10: 一覧は、先頭からの取得にも、続きの取得にも、操作している利用者と、各会話の相手の、番号のあるプロフィールを入れる。
+func TestListConversations_NumberedProfiles(t *testing.T) {
+	fx := editFixture()
+	fx.conversations.convs["alice"] = nil
+	fillConversations(fx, 51)
+	convs := fx.conversations.convs["alice"]
+	for i := range convs {
+		convs[i].Partner.ProfileSeq = int64(100 + i)
+	}
+	var after *string
+	seen := 0
+	for range 2 {
+		out, err := fx.listConversations().Execute(ctx, inport.ListConversationsInput{Caller: callerOf("alice"), After: after})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := aliceProfile("alice_01", "アリス", 3); out.Me != want {
+			t.Errorf("操作している利用者が違う: got %+v, want %+v", out.Me, want)
+		}
+		for _, c := range out.Conversations {
+			if want := toNumberedProfileOutput(convs[seen].Partner); c.Partner != want {
+				t.Errorf("%d件目の相手が違う: got %+v, want %+v", seen+1, c.Partner, want)
+			}
+			seen++
+		}
+		after = &out.Next
+	}
+	if seen != 51 {
+		t.Errorf("件数の合計が違う: %d", seen)
+	}
+	// 会話のない利用者にも、本人のプロフィールを返す。
+	out, err := fx.listConversations().Execute(ctx, inport.ListConversationsInput{Caller: callerOf("bob")})
+	if err != nil || out.Me.Profile.ID != "bob" {
+		t.Errorf("会話のない利用者の結果が違う: %+v %v", out, err)
+	}
 }

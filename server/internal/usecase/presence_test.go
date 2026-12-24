@@ -340,12 +340,12 @@ func TestListConversations_Presence(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, c := range out.Conversations {
-			want := inport.PresenceOutput{UserID: c.Partner.ID}
-			if c.Partner.ID == string(hexID(51)) || c.Partner.ID == string(hexID(1)) {
+			want := inport.PresenceOutput{UserID: c.Partner.Profile.ID}
+			if c.Partner.Profile.ID == string(hexID(51)) || c.Partner.Profile.ID == string(hexID(1)) {
 				want.Online, want.Seq = true, 1
 			}
 			if c.Presence != want {
-				t.Errorf("相手 %s のプレゼンスが違う: %+v", c.Partner.ID, c.Presence)
+				t.Errorf("相手 %s のプレゼンスが違う: %+v", c.Partner.Profile.ID, c.Presence)
 			}
 		}
 		return out

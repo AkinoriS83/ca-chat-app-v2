@@ -38,7 +38,7 @@ func NewReadHistory(sessions outport.SessionStore, events outport.EventRecorder,
 // 会話が成立していない場合は、空の結果を返す。会話は、成立させない(WS-05)。
 // 続きの有無を知るために、上限より1件多く求め、多い1件(最も古いもの)は、返さない。
 //
-// 会話を開く取得(起点なし)には、会話が成立している場合に限り、相手のプレゼンスを添える(PS-09、PS-13)。
+// 会話を開く取得(起点なし)には、会話が成立している場合に限り、相手のプレゼンスと、番号のあるプロフィールを添える(PS-09、PS-13、PF-10、PF-15)。
 // 会話は、最初のメッセージの保管と同時に成立するため、メッセージが1件以上あることで、成立していると分かる。
 func (uc *ReadHistory) Execute(ctx context.Context, in inport.ReadHistoryInput) (inport.HistoryOutput, error) {
 	session, _, err := resolveSession(ctx, uc.sessions, uc.events, uc.now(), in.Caller)
@@ -54,7 +54,7 @@ func (uc *ReadHistory) Execute(ctx context.Context, in inport.ReadHistoryInput) 
 		}
 		before = &position
 	}
-	pair, err := resolveConversation(ctx, uc.users, actor, in.PartnerID)
+	pair, partner, err := resolveConversation(ctx, uc.users, actor, in.PartnerID)
 	if err != nil {
 		return inport.HistoryOutput{}, err
 	}
@@ -81,9 +81,9 @@ func (uc *ReadHistory) Execute(ctx context.Context, in inport.ReadHistoryInput) 
 		result.Next = formatPositionCursor(outs[0].Position)
 	}
 	if before == nil && len(outs) > 0 {
-		partner := domain.UserID(in.PartnerID)
-		presence := toPresenceOutput(userPresence(partner, uc.delivery.Presences([]domain.UserID{partner})[partner]))
-		result.Presence = &presence
+		presence := toPresenceOutput(userPresence(partner.ID, uc.delivery.Presences([]domain.UserID{partner.ID})[partner.ID]))
+		profile := toNumberedProfileOutput(partner)
+		result.Presence, result.Partner = &presence, &profile
 	}
 	return result, nil
 }
