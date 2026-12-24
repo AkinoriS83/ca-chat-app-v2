@@ -142,7 +142,7 @@ func (uc *Login) Execute(ctx context.Context, in inport.LoginInput) (inport.Logi
 	return inport.LoginOutput{
 		Credential: credential.Reveal(),
 		ExpiresAt:  session.ExpiresAt,
-		Session:    inport.SessionOutput{SessionMark: string(session.Mark), Me: toProfileOutput(account.User)},
+		Session:    inport.SessionOutput{SessionMark: string(session.Mark), Me: toNumberedProfileOutput(account.User)},
 	}, nil
 }
 
@@ -220,5 +220,5 @@ func (uc *CurrentSession) Execute(ctx context.Context, in inport.CurrentSessionI
 	if !found || !session.ValidAt(uc.now()) {
 		return inport.SessionOutput{}, false, nil
 	}
-	return inport.SessionOutput{SessionMark: string(session.Mark), Me: toProfileOutput(session.User)}, true, nil
+	return inport.SessionOutput{SessionMark: string(session.Mark), Me: toNumberedProfileOutput(session.User)}, true, nil
 }

@@ -28,6 +28,7 @@ type Config struct {
 	ChangeSecret          inport.ChangeSecret
 	RequestContactChange  inport.RequestContactChange
 	CompleteContactChange inport.CompleteContactChange
+	EditProfile           inport.EditProfile
 	Login                 inport.Login
 	Logout                inport.Logout
 	CurrentSession        inport.CurrentSession
@@ -96,6 +97,7 @@ func New(cfg Config) *Handler {
 	mux.HandleFunc("POST /api/account/secret", h.handleChangeSecret)
 	mux.HandleFunc("POST /api/account/contact-changes", h.handleRequestContactChange)
 	mux.HandleFunc("POST /api/account/contact-changes/complete", h.handleCompleteContactChange)
+	mux.HandleFunc("POST /api/account/profile", h.handleEditProfile)
 	mux.HandleFunc("GET /api/session", h.handleCurrentSession)
 	mux.HandleFunc("POST /api/session/login", h.handleLogin)
 	mux.HandleFunc("POST /api/session/logout", h.handleLogout)

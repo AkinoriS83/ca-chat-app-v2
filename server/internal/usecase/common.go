@@ -146,6 +146,11 @@ func toProfileOutput(user domain.User) inport.ProfileOutput {
 	return inport.ProfileOutput{ID: string(user.ID), Handle: user.Handle.String(), DisplayName: user.DisplayName.String()}
 }
 
+// toNumberedProfileOutput は、番号を添える。渡してよいのは、本人と、会話が成立している相手だけである(PF-15)。
+func toNumberedProfileOutput(user domain.User) inport.NumberedProfileOutput {
+	return inport.NumberedProfileOutput{Profile: toProfileOutput(user), Seq: user.ProfileSeq}
+}
+
 // toMessageOutput は、メッセージを、viewer から見た、端末へ渡す形に変換する。
 //
 // viewer が、会話の2人のどちらでもない場合は、ok が false になる。呼び出した側は、その利用者に、渡さない(AC-6)。

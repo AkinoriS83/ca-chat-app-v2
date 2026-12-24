@@ -87,15 +87,27 @@ type profileJSON struct {
 	DisplayName string `json:"displayName"`
 }
 
+// numberedProfileJSON は、番号を添えたプロフィール。seq は、プロフィールが保存されるたびに増える番号である。
+// 本人と、会話が成立している相手にだけ、渡す(PF-15)。相手の特定の応答には、使わない。
+type numberedProfileJSON struct {
+	profileJSON
+	Seq int64 `json:"seq"`
+}
+
 // sessionJSON は、ログイン状態。資格を、含めない。資格は、Cookie としてだけ、受け渡す。
 type sessionJSON struct {
-	Mark string      `json:"mark"`
-	Me   profileJSON `json:"me"`
+	Mark string              `json:"mark"`
+	Me   numberedProfileJSON `json:"me"`
 }
 
 // sessionResponse は、ログインと、現在のログイン状態の応答。ログイン状態がない場合は、session が null になる。
 type sessionResponse struct {
 	Session *sessionJSON `json:"session"`
+}
+
+// profileResponse は、プロフィールの編集の応答。その時点の、本人のプロフィールである。
+type profileResponse struct {
+	Profile numberedProfileJSON `json:"profile"`
 }
 
 type partnerResponse struct {
@@ -172,8 +184,12 @@ func toProfileJSON(out inport.ProfileOutput) profileJSON {
 	return profileJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
 }
 
+func toNumberedProfileJSON(out inport.NumberedProfileOutput) numberedProfileJSON {
+	return numberedProfileJSON{profileJSON: toProfileJSON(out.Profile), Seq: out.Seq}
+}
+
 func toSessionJSON(out inport.SessionOutput) *sessionJSON {
-	return &sessionJSON{Mark: out.SessionMark, Me: toProfileJSON(out.Me)}
+	return &sessionJSON{Mark: out.SessionMark, Me: toNumberedProfileJSON(out.Me)}
 }
 
 // fieldName は、正しくない項目を、応答に書く名前に直す。知らない項目は、空を返す。

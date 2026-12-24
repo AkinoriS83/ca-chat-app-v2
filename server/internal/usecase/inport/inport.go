@@ -75,6 +75,12 @@ type CompleteContactChange interface {
 	Execute(ctx context.Context, in CompleteContactChangeInput) error
 }
 
+// EditProfile は、ログインしている利用者の、識別名と表示名を書き換える(UC-05)。
+type EditProfile interface {
+	// Execute は、その時点の、本人のプロフィールを返す。何も変えない求めも、成功として返す(PF-D1)。
+	Execute(ctx context.Context, in EditProfileInput) (NumberedProfileOutput, error)
+}
+
 // CurrentSession は、現在のログイン状態を返す。
 type CurrentSession interface {
 	// Execute は、ログイン状態がない、または、無効な場合は、拒否とせず、loggedIn を false にする。
@@ -196,6 +202,13 @@ type CompleteContactChangeInput struct {
 	Credential string // 変更の資格
 }
 
+// EditProfileInput は、編集の求めの入力。書き換える利用者を指す項目を、置かない(PF-14)。
+type EditProfileInput struct {
+	Caller      Caller
+	Handle      string // 項目がない場合と、文字列でない場合は、空とする
+	DisplayName string // 同上
+}
+
 // CurrentSessionInput は、現在のログイン状態を返す操作の入力。見分ける値を、求めない。
 type CurrentSessionInput struct {
 	Credential string
@@ -273,10 +286,16 @@ type ProfileOutput struct {
 	DisplayName string
 }
 
+// NumberedProfileOutput は、番号を添えたプロフィール。本人と、会話が成立している相手にだけ、渡す(PF-15)。
+type NumberedProfileOutput struct {
+	Profile ProfileOutput
+	Seq     int64 // プロフィールが保存されるたびに増える番号。端末は、大きい方を採る(ADR-0030)
+}
+
 // SessionOutput は、ログイン状態。資格を、含めない。
 type SessionOutput struct {
 	SessionMark string // ログイン状態を見分ける値。タブが、以後の要求に付ける
-	Me          ProfileOutput
+	Me          NumberedProfileOutput
 }
 
 // LoginOutput は、ログインの結果。
@@ -320,7 +339,7 @@ type DeliverySink interface {
 	Notify(n Notice)
 }
 
-// Field は、登録、秘密の再設定、秘密の変更の入力のうち、正しくない項目。
+// Field は、登録、秘密の再設定、秘密の変更、プロフィールの編集の入力のうち、正しくない項目。
 type Field int
 
 // 項目の値。
@@ -344,8 +363,8 @@ const (
 	ReasonBodyTooLong                            // 本文が、長さの上限を超える(WS-08)
 	ReasonContactInvalid                         // 申し込みの連絡先か、変更の、新しい連絡先が、正しくない(RL-05、CC-07)
 	ReasonRegistrationInvalid                    // 確認のための資格が、無効である。理由を、区別しない(RL-08、CC-25)
-	ReasonInputInvalid                           // 識別名、表示名、秘密が、正しくない(RL-05、SR-06、SR-14)
-	ReasonHandleTaken                            // 識別名が、使われている(RL-07)
+	ReasonInputInvalid                           // 識別名、表示名、秘密が、正しくない(RL-05、SR-06、SR-14、PF-03)
+	ReasonHandleTaken                            // 識別名が、使われている(RL-07、PF-04)
 	ReasonLoginFailed                            // 照合の失敗。理由を、区別しない(RL-15)
 	ReasonRateLimited                            // 上限を超えた。ログインの、連続した失敗を含む(RL-09、RL-16、RL-23)
 	ReasonCursorInvalid                          // 起点の形式が、正しくない(CL-19)

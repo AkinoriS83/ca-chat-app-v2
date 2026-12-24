@@ -110,6 +110,17 @@ func (f *fakeCompleteContactChange) Execute(_ context.Context, in inport.Complet
 	return f.err
 }
 
+type fakeEditProfile struct {
+	calls []inport.EditProfileInput
+	out   inport.NumberedProfileOutput
+	err   error
+}
+
+func (f *fakeEditProfile) Execute(_ context.Context, in inport.EditProfileInput) (inport.NumberedProfileOutput, error) {
+	f.calls = append(f.calls, in)
+	return f.out, f.err
+}
+
 type fakeLogout struct{ fakeOp[inport.LogoutInput] }
 
 func (f *fakeLogout) Execute(_ context.Context, in inport.LogoutInput) error {
@@ -253,6 +264,7 @@ type fixture struct {
 	change          *fakeChangeSecret
 	contactRequest  *fakeRequestContactChange
 	contactComplete *fakeCompleteContactChange
+	edit            *fakeEditProfile
 	login           *fakeLogin
 	logout          *fakeLogout
 	current         *fakeCurrentSession
@@ -298,6 +310,7 @@ func newFixture(t *testing.T) *fixture {
 		change:          &fakeChangeSecret{},
 		contactRequest:  &fakeRequestContactChange{},
 		contactComplete: &fakeCompleteContactChange{},
+		edit:            &fakeEditProfile{},
 		login:           &fakeLogin{},
 		logout:          &fakeLogout{},
 		current:         &fakeCurrentSession{},
@@ -322,6 +335,7 @@ func newFixture(t *testing.T) *fixture {
 		ChangeSecret:          fx.change,
 		RequestContactChange:  fx.contactRequest,
 		CompleteContactChange: fx.contactComplete,
+		EditProfile:           fx.edit,
 		Login:                 fx.login,
 		Logout:                fx.logout,
 		CurrentSession:        fx.current,

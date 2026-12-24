@@ -358,6 +358,7 @@ type profile struct {
 	ID          string `json:"id"`
 	Handle      string `json:"handle"`
 	DisplayName string `json:"displayName"`
+	Seq         int64  `json:"seq"` // 番号。添えられていなければ、0
 }
 
 type session struct {
@@ -486,6 +487,27 @@ func (tb *tab) requestContactIn(current, contact string, language any) response 
 func (tb *tab) completeContact(credential string) response {
 	tb.b.a.t.Helper()
 	return tb.b.post("/api/account/contact-changes/complete", tb.mark, map[string]string{"credential": credential})
+}
+
+func (tb *tab) editRaw(handle, displayName string) response {
+	tb.b.a.t.Helper()
+	return tb.b.post("/api/account/profile", tb.mark, map[string]string{"handle": handle, "displayName": displayName})
+}
+
+// edit は、プロフィールを編集して、返されたプロフィールを返す。
+func (tb *tab) edit(handle, displayName string) profile {
+	tb.b.a.t.Helper()
+	resp := tb.editRaw(handle, displayName)
+	if resp.status != http.StatusOK {
+		tb.b.a.t.Fatalf("プロフィールを、編集できなかった: %d %s", resp.status, resp.body)
+	}
+	var v struct {
+		Profile profile `json:"profile"`
+	}
+	if err := json.Unmarshal([]byte(resp.body), &v); err != nil {
+		tb.b.a.t.Fatal(err)
+	}
+	return v.Profile
 }
 
 func (tb *tab) logout() response {

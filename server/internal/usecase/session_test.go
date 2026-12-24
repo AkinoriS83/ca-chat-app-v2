@@ -25,7 +25,9 @@ func loginKeys(contact string) (perContact, perSource domain.RateKey) {
 // RL-12、RL-16、RL-17、SR-17: 枠、判定、照合の順に行い、枠を返した後に、利用者の排他の中で、秘密を引き直す。成功で、連絡先ごとの数を消して、新しいログイン状態を与える。
 func TestLogin_Success(t *testing.T) {
 	fx := newFixture()
-	fx.addAccount(t, testUsers[0], aliceContact, aliceSecret)
+	user := testUsers[0]
+	user.ProfileSeq = 3
+	fx.addAccount(t, user, aliceContact, aliceSecret)
 	out, err := fx.login().Execute(ctx, inport.LoginInput{Source: testSource, Contact: "Alice@Example.com", Secret: aliceSecret})
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +45,7 @@ func TestLogin_Success(t *testing.T) {
 	if !slices.Equal(fx.limiter.resets, []domain.RateKey{perContact}) {
 		t.Errorf("消した単位が違う: %+v", fx.limiter.resets)
 	}
-	if out.Session.Me != (inport.ProfileOutput{ID: "alice", Handle: "alice_01", DisplayName: "アリス"}) {
+	if out.Session.Me != (inport.NumberedProfileOutput{Profile: inport.ProfileOutput{ID: "alice", Handle: "alice_01", DisplayName: "アリス"}, Seq: 3}) {
 		t.Errorf("本人のプロフィールが違う: %+v", out.Session.Me)
 	}
 	if len(out.Credential) != 43 || len(out.Session.SessionMark) != 32 {
@@ -333,11 +335,14 @@ func TestResolveSession_ValidUntilJustBeforeExpiry(t *testing.T) {
 
 func TestCurrentSession(t *testing.T) {
 	fx := newFixture()
+	session := fx.sessions.rows[digestOf("cred-bob")]
+	session.User.ProfileSeq = 4
+	fx.sessions.rows[digestOf("cred-bob")] = session
 	out, loggedIn, err := fx.currentSession().Execute(ctx, inport.CurrentSessionInput{Credential: "cred-bob"})
 	if err != nil || !loggedIn {
 		t.Fatalf("ログイン状態が、返らない: %v %v", loggedIn, err)
 	}
-	if out.SessionMark != "mark-bob" || out.Me != (inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "ボブ"}) {
+	if out.SessionMark != "mark-bob" || out.Me != (inport.NumberedProfileOutput{Profile: inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "ボブ"}, Seq: 4}) {
 		t.Errorf("結果が違う: %+v", out)
 	}
 	// ない場合と、無効な場合は、拒否とせず、記録もしない。

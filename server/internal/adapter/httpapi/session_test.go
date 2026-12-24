@@ -169,7 +169,7 @@ var loginOut = inport.LoginOutput{
 	ExpiresAt:  time.Date(2026, 12, 28, 13, 5, 6, 0, time.FixedZone("JST", 9*60*60)),
 	Session: inport.SessionOutput{
 		SessionMark: "mark-new",
-		Me:          inport.ProfileOutput{ID: "0123abcd", Handle: "alice_01", DisplayName: "アリス"},
+		Me:          inport.NumberedProfileOutput{Profile: inport.ProfileOutput{ID: "0123abcd", Handle: "alice_01", DisplayName: "アリス"}, Seq: 3},
 	},
 }
 
@@ -181,7 +181,7 @@ func TestLogin_SetsCookie(t *testing.T) {
 	// 要求に付いていた資格(同じブラウザの、前のログイン状態)は、PriorCredential として渡す。
 	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "prior-credential"})
 	rec := fx.do(req)
-	wantBody(t, rec, `{"session":{"mark":"mark-new","me":{"id":"0123abcd","handle":"alice_01","displayName":"アリス"}}}`)
+	wantBody(t, rec, `{"session":{"mark":"mark-new","me":{"id":"0123abcd","handle":"alice_01","displayName":"アリス","seq":3}}}`)
 	if strings.Contains(rec.Body.String(), "new-session-credential") {
 		t.Error("応答の本体に、資格が含まれている")
 	}
@@ -275,7 +275,7 @@ func TestCurrentSession(t *testing.T) {
 	fx.current.loggedIn = true
 	fx.current.out = loginOut.Session
 	rec = fx.do(asAlice(newRequest(http.MethodGet, "/api/session", "")))
-	wantBody(t, rec, `{"session":{"mark":"mark-new","me":{"id":"0123abcd","handle":"alice_01","displayName":"アリス"}}}`)
+	wantBody(t, rec, `{"session":{"mark":"mark-new","me":{"id":"0123abcd","handle":"alice_01","displayName":"アリス","seq":3}}}`)
 	if fx.current.calls[1] != (inport.CurrentSessionInput{Credential: "cred-alice"}) {
 		t.Errorf("入力が違う: %+v", fx.current.calls[1])
 	}
@@ -339,6 +339,7 @@ func TestCrossOrigin_NewOperationsAreRejected(t *testing.T) {
 		"/api/account/secret":                   validChangeBody,
 		"/api/account/contact-changes":          validContactChangeBody,
 		"/api/account/contact-changes/complete": `{"credential":"c"}`,
+		"/api/account/profile":                  validProfileBody,
 		"/api/session/login":                    `{"contact":"a@example.com","secret":"s"}`,
 		"/api/session/logout":                   `{}`,
 		"/api/partner-lookup":                   `{"handle":"bob_02"}`,
@@ -356,7 +357,7 @@ func TestCrossOrigin_NewOperationsAreRejected(t *testing.T) {
 				req.Header.Set(k, v)
 			}
 			wantError(t, fx.do(req), http.StatusForbidden, "forbidden")
-			if len(fx.request.calls)+len(fx.check.calls)+len(fx.complete.calls)+len(fx.login.calls)+len(fx.logout.calls)+len(fx.find.calls)+fx.secretCalls()+fx.contactCalls() != 0 {
+			if len(fx.request.calls)+len(fx.check.calls)+len(fx.complete.calls)+len(fx.login.calls)+len(fx.logout.calls)+len(fx.find.calls)+fx.secretCalls()+fx.contactCalls()+len(fx.edit.calls) != 0 {
 				t.Errorf("%s(%v): 別のオリジンからの要求で、ユースケースを呼んだ", path, header)
 			}
 		}

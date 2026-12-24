@@ -353,6 +353,7 @@ func TestStaleTabAfterAnotherUserLogsIn(t *testing.T) {
 		"秘密の変更":     aliceTab.changeSecret(secretOf+"bob", validSecret),
 		"連絡先の変更の求め": aliceTab.requestContact(secretOf+"bob", "new@example.com"),
 		"連絡先の変更の完了": aliceTab.completeContact(pending),
+		"編集":        aliceTab.editRaw("new_alice", "アリスのつもりの編集"),
 		"ログアウト":     aliceTab.logout(),
 	}
 	want := responses["相手の特定"]
@@ -426,7 +427,10 @@ func TestOperationsRequireSession(t *testing.T) {
 			"連絡先の変更の求め(形式)":    (&tab{b: b, mark: at.mark}).requestContact("", "bad"),
 			"連絡先の変更の完了":        (&tab{b: b, mark: at.mark}).completeContact(pending),
 			"連絡先の変更の完了(資格が無効)": (&tab{b: b, mark: at.mark}).completeContact("wrong"),
-			"ログアウト":            b.do("POST", "/api/session/logout", at.mark, []byte(`{}`)),
+			"編集":        (&tab{b: b, mark: at.mark}).editRaw("new_alice", "新しいアリス"),
+			"編集(形式)":    (&tab{b: b, mark: at.mark}).editRaw("", ""),
+			"編集(項目がない)": b.post("/api/account/profile", at.mark, map[string]string{}),
+			"ログアウト":     b.do("POST", "/api/session/logout", at.mark, []byte(`{}`)),
 		} {
 			if want == nil {
 				want = &resp
@@ -444,7 +448,9 @@ func TestOperationsRequireSession(t *testing.T) {
 	}
 	// 拒否の後も、アリスのログイン状態は、有効である。秘密と、連絡先は、変わっていない。
 	alice.history(bob.me.ID)
-	a.browser().login("alice@example.com", secretOf+"alice")
+	if got := a.browser().login("alice@example.com", secretOf+"alice").me; got != alice.me {
+		t.Errorf("拒否した編集で、プロフィールが変わった: %+v", got)
+	}
 }
 
 // RL-20、RL-21、RL-22: 相手の特定。大文字で入力しても、特定できる。識別名の一部では、特定できない。

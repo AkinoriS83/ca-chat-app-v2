@@ -47,7 +47,7 @@ func caller(r *http.Request) inport.Caller {
 const (
 	// maxSendBodyBytes は、送信の要求の上限。4,000 文字の本文は、JSON の、どの表記でも、これに収まる。
 	maxSendBodyBytes = 65536
-	// maxFormBodyBytes は、登録、秘密の再設定と変更、連絡先の変更、ログイン、相手の特定の要求の上限。
+	// maxFormBodyBytes は、登録、秘密の再設定と変更、連絡先の変更、プロフィールの編集、ログイン、相手の特定の要求の上限。
 	// 最も大きい、登録の完了の入力が、JSON の、どの表記でも収まる値である。
 	maxFormBodyBytes = 8192
 )
@@ -281,6 +281,28 @@ func (h *Handler) handleCompleteContactChange(w http.ResponseWriter, r *http.Req
 		return
 	}
 	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleEditProfile は、プロフィールの編集の求めを受け付ける。書き換える利用者は、呼び出した側であり、本体では、指定できない(PF-14)。
+//
+// 識別名と表示名は、型を定めずに受け取り、項目がない場合と、文字列でない場合は、空の文字列を渡す。ここでは、拒否しない。
+// ログイン状態の判定を、項目の有無より先に行い、正しくない項目を、ユースケースの検証が、すべて示すためである(PF-D1、PF-D3)。
+func (h *Handler) handleEditProfile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Handle      any `json:"handle"`
+		DisplayName any `json:"displayName"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	handle, _ := req.Handle.(string)
+	displayName, _ := req.DisplayName.(string)
+	out, err := h.cfg.EditProfile.Execute(r.Context(), inport.EditProfileInput{Caller: caller(r), Handle: handle, DisplayName: displayName})
+	if err != nil {
+		h.writeUseCaseError(w, r, "edit_profile", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, profileResponse{Profile: toNumberedProfileJSON(out)})
 }
 
 // handleLogin は、ログインする。新しい資格は、Cookie にだけ入れ、応答の本体には、含めない(RL-26)。

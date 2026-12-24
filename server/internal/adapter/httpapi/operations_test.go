@@ -328,6 +328,7 @@ func TestFailure_ResponseHasCodeOnly(t *testing.T) {
 	fx.login.err, fx.logout.err, fx.current.err, fx.find.err = internal, internal, internal, internal
 	fx.resetRequest.err, fx.resetCheck.err, fx.resetComplete.err, fx.change.err = internal, internal, internal, internal
 	fx.contactRequest.err, fx.contactComplete.err = internal, internal
+	fx.edit.err = internal
 	fx.send.err = internal
 	fx.history.err = internal
 	fx.list.err = internal
@@ -343,6 +344,7 @@ func TestFailure_ResponseHasCodeOnly(t *testing.T) {
 		"change_secret":           newRequest(http.MethodPost, "/api/account/secret", validChangeBody),
 		"request_contact_change":  newRequest(http.MethodPost, "/api/account/contact-changes", validContactChangeBody),
 		"complete_contact_change": newRequest(http.MethodPost, "/api/account/contact-changes/complete", `{"credential":"c"}`),
+		"edit_profile":            newRequest(http.MethodPost, "/api/account/profile", validProfileBody),
 		"login":                   newRequest(http.MethodPost, "/api/session/login", `{"contact":"a@example.com","secret":"s"}`),
 		"logout":                  newRequest(http.MethodPost, "/api/session/logout", `{}`),
 		"current_session":         newRequest(http.MethodGet, "/api/session", ""),
@@ -432,6 +434,8 @@ func TestUnknownAPIRoute(t *testing.T) {
 		newRequest(http.MethodGet, "/api/account/secret", ""),
 		newRequest(http.MethodGet, "/api/account/contact-changes", ""),
 		newRequest(http.MethodGet, "/api/account/contact-changes/complete?credential=c", ""),
+		newRequest(http.MethodGet, "/api/account/profile", ""),
+		newRequest(http.MethodPut, "/api/account/profile", validProfileBody),
 		newRequest(http.MethodGet, "/api/session/login", ""),
 		newRequest(http.MethodGet, "/api/session/logout", ""),
 		newRequest(http.MethodPost, "/api/session", "{}"),
@@ -442,7 +446,7 @@ func TestUnknownAPIRoute(t *testing.T) {
 		rec := fx.do(req)
 		wantError(t, rec, http.StatusNotFound, "not_found")
 	}
-	if fx.send.callCount() != 0 || fx.secretCalls()+fx.contactCalls() != 0 || len(fx.login.calls) != 0 || len(fx.logout.calls) != 0 || len(fx.find.calls) != 0 ||
+	if fx.send.callCount() != 0 || fx.secretCalls()+fx.contactCalls()+len(fx.edit.calls) != 0 || len(fx.login.calls) != 0 || len(fx.logout.calls) != 0 || len(fx.find.calls) != 0 ||
 		len(fx.request.calls) != 0 || len(fx.check.calls) != 0 || len(fx.complete.calls) != 0 || len(fx.current.calls) != 0 {
 		t.Error("経路に当たらない要求で、ユースケースを呼んだ")
 	}

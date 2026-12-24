@@ -248,6 +248,7 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		ChangeSecret:          usecase.NewChangeSecret(st.sessions, st.accounts, locks, limiter, hasher, delivery, st.conversations, events, now),
 		RequestContactChange:  usecase.NewRequestContactChange(st.sessions, st.accounts, st.changes, locks, limiter, hasher, guidance, events, now),
 		CompleteContactChange: usecase.NewCompleteContactChange(st.sessions, st.accounts, st.changes, locks, events, now),
+		EditProfile:           usecase.NewEditProfile(st.sessions, st.accounts, limiter, events, now),
 		Login:                 usecase.NewLogin(st.accounts, st.sessions, locks, limiter, hasher, delivery, st.conversations, events, now),
 		Logout:                usecase.NewLogout(st.sessions, delivery, st.conversations, events, now),
 		CurrentSession:        usecase.NewCurrentSession(st.sessions, now),

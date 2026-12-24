@@ -903,6 +903,10 @@ func (fx *fixture) completeContactChange() *CompleteContactChange {
 	return NewCompleteContactChange(fx.sessions, fx.accounts, fx.changes, fx.locks, fx.recorder, fx.clock.now)
 }
 
+func (fx *fixture) editProfile() *EditProfile {
+	return NewEditProfile(fx.sessions, fx.accounts, fx.limiter, fx.recorder, fx.clock.now)
+}
+
 func (fx *fixture) advancePresence() *AdvancePresence {
 	return NewAdvancePresence(fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
 }
