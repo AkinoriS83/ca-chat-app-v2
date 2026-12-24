@@ -1,15 +1,15 @@
 <script lang="ts">
   // メッセージの一覧。完了したメッセージを、会話の順序で示し、その後に、完了を待っている送信を示す。
   // 先頭に、より古いメッセージへ遡る操作を置く。
-  import type { ChatState, Language, Message, Outgoing, Profile } from '../chat/types';
+  import type { ChatState, Language, Message, Outgoing } from '../chat/types';
   import { formatDateTime } from './datetime';
   import { rejectText, type Texts } from './texts';
 
   let {
     t,
     language,
-    me,
-    partner,
+    meId,
+    profiles,
     history,
     older,
     messages,
@@ -20,8 +20,8 @@
   }: {
     t: Texts;
     language: Language;
-    me: Profile;
-    partner: Profile;
+    meId: string;
+    profiles: ChatState['profiles'];
     history: ChatState['history'];
     older: ChatState['older'];
     messages: Message[];
@@ -31,10 +31,9 @@
     ondismiss: (sendId: string) => void;
   } = $props();
 
-  // 送信者の表示名は、本人と、相手のプロフィールから引く。1on1会話の送信者は、どちらかである。
+  // 送信者の表示名は、タブが持つプロフィールから引く。持っていない利用者には、何も示さない。
   function displayName(userId: string): string {
-    if (userId === me.id) return me.displayName;
-    return userId === partner.id ? partner.displayName : '';
+    return profiles[userId]?.displayName ?? '';
   }
 
   // 古いメッセージを加えても、見ていたメッセージを、見えている位置に留める(仕様「履歴を遡る」3)。
@@ -93,7 +92,7 @@
 
 <ol aria-label={t.conversation.messages} bind:this={list}>
   {#each messages as message (message.position)}
-    <li class="message" class:mine={message.senderId === me.id} data-position={message.position}>
+    <li class="message" class:mine={message.senderId === meId} data-position={message.position}>
       <div class="meta">
         <span class="sender">{displayName(message.senderId)}</span>
         <time datetime={message.sentAt}>{formatDateTime(message.sentAt, language)}</time>
@@ -104,7 +103,7 @@
   {#each outgoing as item (item.sendId)}
     <li class="message mine outgoing" class:sending={item.status === 'sending'} data-status={item.status}>
       <div class="meta">
-        <span class="sender">{me.displayName}</span>
+        <span class="sender">{displayName(meId)}</span>
       </div>
       <p class="body">{item.body}</p>
       {#if item.status === 'sending'}

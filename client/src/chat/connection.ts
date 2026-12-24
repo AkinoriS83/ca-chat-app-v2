@@ -4,9 +4,9 @@
 import type { Attempt } from './attempt';
 import { fetchWithin, isSessionInvalid, WAIT_MS } from './request';
 import type { StoreFor } from './store';
-import type { Message, Presence, Transport } from './types';
+import type { Message, NumberedProfile, Presence, Transport } from './types';
 
-// 配信の接続から、何も(合図、メッセージ、プレゼンスの変化)受け取らない場合に、切れたものとして扱うまでの時間。
+// 配信の接続から、何も(合図、メッセージ、プレゼンスの変化、プロフィールの変更)受け取らない場合に、切れたものとして扱うまでの時間。
 // 30秒(仕様「値」)より短く、サーバーが合図を送る間隔(10秒)の2倍より長い。間隔を変える場合は、両方を見直す。
 export const ALIVE_WAIT_MS = 25_000;
 
@@ -31,6 +31,8 @@ export type ConnectionEvents = {
   arrived: (message: Message) => void;
   // プレゼンスの変化が届いた。
   presenceChanged: (presence: Presence) => void;
+  // プロフィールの変更が届いた。
+  profileChanged: (profile: NumberedProfile) => void;
   // ログイン状態を失った。
   sessionLost: () => void;
 };
@@ -93,6 +95,12 @@ export class Connection {
         if (!current()) return;
         if (trial.connected) this.restartAliveWait();
         this.events.presenceChanged(presence);
+      },
+      onProfile: (profile) => {
+        // メッセージと同じ扱いである。
+        if (!current()) return;
+        if (trial.connected) this.restartAliveWait();
+        this.events.profileChanged(profile);
       },
       onInvalidated: () => {
         if (current()) this.events.sessionLost();

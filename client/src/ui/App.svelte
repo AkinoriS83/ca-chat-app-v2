@@ -47,6 +47,10 @@
   });
   const t = $derived(textsByLanguage[language]);
 
+  // 本人と、開いている会話の相手のプロフィール。状態は、IDだけを持つため、タブが持つプロフィールから引く。
+  const me = $derived(view.meId === null ? undefined : view.profiles[view.meId]);
+  const partner = $derived(view.partnerId === null ? undefined : view.profiles[view.partnerId]);
+
   // タブの題と、文言の言語として伝える値を、表示言語に合わせる。
   $effect(() => {
     document.title = t.title;
@@ -137,7 +141,7 @@
       onconfirm={() => chat.completeContactChange()}
       ontochat={onleave}
     />
-  {:else if view.me}
+  {:else if view.meId !== null}
     <!-- 配信の接続の表示。知らせの領域は、チャットの画面にいる間、常に置き、中身だけを替える。
          領域を、中身と同時に加えると、読み上げる道具に、伝わらないことがあるためである。
          切れている間は、文言を示し、復帰した後は、画面には見えない文言を、読み上げる道具にだけ伝える。
@@ -153,8 +157,8 @@
     <section aria-labelledby="me-heading" class="me">
       <h2 id="me-heading">{t.me.heading}</h2>
       <p>
-        <span class="display-name">{view.me.displayName}</span>
-        <span class="handle">{view.me.handle}</span>
+        <span class="display-name">{me?.displayName}</span>
+        <span class="handle">{me?.handle}</span>
       </p>
       <button type="button" disabled={view.pending} onclick={() => chat.logout()}>{t.me.logout}</button>
       <SecretChange
@@ -195,10 +199,11 @@
         <ConversationList
           {t}
           conversations={view.conversations}
+          profiles={view.profiles}
           status={view.conversationList}
           more={view.moreConversations}
           presence={view.presence}
-          currentPartnerId={view.partner?.id ?? null}
+          currentPartnerId={view.partnerId}
           openDisabled={view.loggingOut}
           onopen={(partnerId) => chat.openFromList(partnerId)}
           onretry={() => chat.retryConversations()}
@@ -207,18 +212,18 @@
       </div>
 
       <div class="conversation">
-        {#if view.partner}
+        {#if view.partnerId !== null}
           <section aria-labelledby="conversation-heading">
-            <h2 id="conversation-heading">{t.conversation.heading(view.partner.displayName)}</h2>
+            <h2 id="conversation-heading">{t.conversation.heading(partner?.displayName ?? '')}</h2>
             <p class="partner">
-              <span class="handle">{view.partner.handle}</span>
-              <PresenceStatus {t} online={view.presence[view.partner.id]} />
+              <span class="handle">{partner?.handle}</span>
+              <PresenceStatus {t} online={view.presence[view.partnerId]} />
             </p>
             <MessageList
               {t}
               {language}
-              me={view.me}
-              partner={view.partner}
+              meId={view.meId}
+              profiles={view.profiles}
               history={view.history}
               older={view.older}
               messages={view.messages}
@@ -230,7 +235,7 @@
           </section>
 
           <!-- 相手を替えたときに、入力欄を、作り直す -->
-          {#key view.partner.id}
+          {#key view.partnerId}
             <Composer
               {t}
               inputError={view.inputError}

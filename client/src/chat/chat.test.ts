@@ -9,6 +9,7 @@ import type {
   HistoryPage,
   Language,
   Message,
+  NumberedProfile,
   Page,
   Presence,
   Profile,
@@ -20,6 +21,20 @@ import type {
 const ALICE: Profile = { id: 'id-alice', handle: 'alice_01', displayName: 'アリス' };
 const BOB: Profile = { id: 'id-bob', handle: 'bob_02', displayName: 'ボブ' };
 const CAROL: Profile = { id: 'id-carol', handle: 'carol_03', displayName: 'キャロル' };
+
+// 番号のあるプロフィール。番号を省くと、登録の後、1度保存した場合の番号とする。
+function numbered(profile: Profile, seq = 1): NumberedProfile {
+  return { ...profile, seq };
+}
+
+// 相手のIDが、実際と同じ形(16進の小文字)の、利用者。並びの、相手のIDの順を確かめるために使う。
+function user(id: string): Profile {
+  return { id, handle: `h_${id}`, displayName: id };
+}
+
+function profileOf(id: string): Profile {
+  return [ALICE, BOB, CAROL].find((p) => p.id === id) ?? user(id);
+}
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void };
 
@@ -61,11 +76,11 @@ class FakeTransport implements Transport {
     return result.promise;
   }
 
-  currentSession(signal: AbortSignal): Promise<Result<Profile | null>> {
+  currentSession(signal: AbortSignal): Promise<Result<NumberedProfile | null>> {
     return this.op('currentSession', [], signal);
   }
 
-  login(contact: string, secret: string, signal: AbortSignal): Promise<Result<Profile>> {
+  login(contact: string, secret: string, signal: AbortSignal): Promise<Result<NumberedProfile>> {
     return this.op('login', [contact, secret], signal);
   }
 
@@ -203,12 +218,20 @@ function message(position: number, overrides: Partial<Message> = {}): Message {
   };
 }
 
-// 一覧と、履歴の、どちらの結果にも使う。プレゼンスは、添えない。添える場合は、presences か presence を、上書きする。
-function page<T>(
+// 一覧と、履歴の、どちらの結果にも使う。一覧の結果には、本人(アリス)と、相手のプロフィールを添える。
+// プレゼンスと、履歴の相手のプロフィールは、添えない。添える場合と、プロフィールを替える場合は、上書きする。
+function page<T extends { partnerId: string }>(
   items: T[],
   next: string | null = null,
-): Page<T> & { presences: Presence[]; presence: Presence | null } {
-  return { items, next, presences: [], presence: null };
+): Page<T> & {
+  presences: Presence[];
+  me: NumberedProfile;
+  partners: NumberedProfile[];
+  presence: Presence | null;
+  partner: NumberedProfile | null;
+} {
+  const partners = items.map((item) => numbered(profileOf(item.partnerId)));
+  return { items, next, presences: [], me: numbered(ALICE), partners, presence: null, partner: null };
 }
 
 // 約束の結果が、状態に反映されるまで、待つ。
@@ -219,6 +242,13 @@ async function settle(): Promise<void> {
 let transport: FakeTransport;
 let chat: Chat;
 let nextId: number;
+
+// 状態の、本人と、開いている会話の相手を、画面が示すとおりに、プロフィールに直したもの。
+function shown(): ChatState & { me: Profile | null; partner: Profile | null } {
+  const state = chat.getState();
+  const held = (id: string | null) => (id === null ? null : (state.profiles[id] ?? null));
+  return { ...state, me: held(state.meId), partner: held(state.partnerId) };
+}
 
 // 画面の操作の結果を返して、状態に反映されるまで、待つ。
 async function resolveOp(name: string, result: Result<unknown>): Promise<void> {
@@ -236,7 +266,7 @@ async function openLoginScreen(): Promise<void> {
 async function loginAsAlice(): Promise<void> {
   await openLoginScreen();
   chat.login('alice@example.com', 'correct-horse');
-  await resolveOp('login', { kind: 'ok', value: ALICE });
+  await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
 }
 
 // 相手を特定して、会話を開く。履歴の結果は、まだ届いていない。
@@ -257,8 +287,8 @@ async function openConversation(): Promise<void> {
 function expectLoggedOut(state: ChatState): void {
   expect(state).toMatchObject({
     screen: 'login',
-    me: null,
-    partner: null,
+    meId: null,
+    partnerId: null,
     history: 'none',
     older: 'unknown',
     messages: [],
@@ -278,6 +308,7 @@ function expectLoggedOut(state: ChatState): void {
     moreConversations: 'none',
   });
   expect(state.presence).toEqual({});
+  expect(state.profiles).toEqual({});
 }
 
 const UNAVAILABLE: Result<never>[] = [{ kind: 'failed' }, { kind: 'unreachable' }];
@@ -299,14 +330,14 @@ describe('起動', () => {
     chat.start('');
     expect(chat.getState()).toMatchObject({ screen: 'starting', startFailed: false });
     await resolveOp('currentSession', { kind: 'ok', value: null });
-    expect(chat.getState()).toMatchObject({ screen: 'login', me: null, pending: false });
+    expect(shown()).toMatchObject({ screen: 'login', me: null, pending: false });
     expect(transport.streams).toHaveLength(0);
   });
 
   it('ログイン状態がある場合は、ログインを求めずに、チャットの画面を示し、配信の接続を開く(RL-13)', async () => {
     chat.start('');
-    await resolveOp('currentSession', { kind: 'ok', value: ALICE });
-    expect(chat.getState()).toMatchObject({ screen: 'chat', me: ALICE, partner: null, pending: false });
+    await resolveOp('currentSession', { kind: 'ok', value: numbered(ALICE) });
+    expect(shown()).toMatchObject({ screen: 'chat', me: ALICE, partner: null, pending: false });
     expect(transport.streams).toHaveLength(1);
   });
 
@@ -331,9 +362,9 @@ describe('起動', () => {
     expect(call.signal.aborted).toBe(true);
 
     // 待ちが尽きた後に届いた結果は、捨てる。
-    call.result.resolve({ kind: 'ok', value: ALICE });
+    call.result.resolve({ kind: 'ok', value: numbered(ALICE) });
     await settle();
-    expect(chat.getState()).toMatchObject({ screen: 'starting', me: null });
+    expect(shown()).toMatchObject({ screen: 'starting', me: null });
   });
 
   it('案内の行き先から開いた場合は、資格を確かめ、有効なら、登録の入力を示す。ログイン状態は、確かめない', async () => {
@@ -452,7 +483,7 @@ describe('登録の完了', () => {
       'correct-horse',
     ]);
     await resolveOp('completeRegistration', { kind: 'ok', value: null });
-    expect(chat.getState()).toMatchObject({
+    expect(shown()).toMatchObject({
       screen: 'registration-form',
       registration: 'completed',
       me: null,
@@ -509,8 +540,8 @@ describe('ログインとログアウト', () => {
     chat.login('alice@example.com', 'correct-horse');
     expect(chat.getState().pending).toBe(true);
     expect(transport.lastOp('login').args).toEqual(['alice@example.com', 'correct-horse']);
-    await resolveOp('login', { kind: 'ok', value: ALICE });
-    expect(chat.getState()).toMatchObject({ screen: 'chat', me: ALICE, partner: null, history: 'none', pending: false });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
+    expect(shown()).toMatchObject({ screen: 'chat', me: ALICE, partner: null, history: 'none', pending: false });
     expect(transport.streams).toHaveLength(1);
     expect(transport.histories).toHaveLength(0);
   });
@@ -519,7 +550,7 @@ describe('ログインとログアウト', () => {
     await openLoginScreen();
     chat.login('alice@example.com', 'wrong');
     await resolveOp('login', { kind: 'rejected', reason });
-    expect(chat.getState()).toMatchObject({ screen: 'login', me: null, formError: reason, pending: false });
+    expect(shown()).toMatchObject({ screen: 'login', me: null, formError: reason, pending: false });
     expect(transport.streams).toHaveLength(0);
   });
 
@@ -537,9 +568,9 @@ describe('ログインとログアウト', () => {
     await vi.advanceTimersByTimeAsync(WAIT_MS);
     expect(chat.getState()).toMatchObject({ screen: 'login', formError: 'unavailable', pending: false });
 
-    call.result.resolve({ kind: 'ok', value: ALICE });
+    call.result.resolve({ kind: 'ok', value: numbered(ALICE) });
     await settle();
-    expect(chat.getState()).toMatchObject({ screen: 'login', me: null });
+    expect(shown()).toMatchObject({ screen: 'login', me: null });
     expect(transport.streams).toHaveLength(0);
   });
 
@@ -566,7 +597,7 @@ describe('ログインとログアウト', () => {
     await openConversation();
     chat.logout();
     await resolveOp('logout', result);
-    expect(chat.getState()).toMatchObject({ screen: 'chat', me: ALICE, partner: BOB, formError: 'unavailable' });
+    expect(shown()).toMatchObject({ screen: 'chat', me: ALICE, partner: BOB, formError: 'unavailable' });
     expect(transport.lastStream().closed).toBe(false);
   });
 });
@@ -578,7 +609,7 @@ describe('相手の特定', () => {
     expect(transport.lastOp('findPartner').args).toEqual(['BOB_02']);
     expect(transport.histories).toHaveLength(0);
     await resolveOp('findPartner', { kind: 'ok', value: BOB });
-    expect(chat.getState()).toMatchObject({ partner: BOB, history: 'loading', pending: false });
+    expect(shown()).toMatchObject({ partner: BOB, history: 'loading', pending: false });
     expect(transport.lastHistory().partner).toBe(BOB.id);
   });
 
@@ -589,7 +620,7 @@ describe('相手の特定', () => {
       transport.lastStream().onMessage(message(1));
       chat.findPartner('nobody');
       await resolveOp('findPartner', { kind: 'rejected', reason });
-      expect(chat.getState()).toMatchObject({ formError: reason, partner: BOB, pending: false });
+      expect(shown()).toMatchObject({ formError: reason, partner: BOB, pending: false });
       expect(chat.getState().messages).toHaveLength(1);
       expect(transport.histories).toHaveLength(1);
     },
@@ -599,7 +630,7 @@ describe('相手の特定', () => {
     await loginAsAlice();
     chat.findPartner('bob_02');
     await resolveOp('findPartner', result);
-    expect(chat.getState()).toMatchObject({ formError: 'unavailable', partner: null, pending: false });
+    expect(shown()).toMatchObject({ formError: 'unavailable', partner: null, pending: false });
   });
 
   it('10秒のうちに、結果が届かない場合は、操作できなかったことを示す。後から届いた結果では、会話を開かない', async () => {
@@ -610,7 +641,7 @@ describe('相手の特定', () => {
     expect(chat.getState()).toMatchObject({ formError: 'unavailable', pending: false });
     call.result.resolve({ kind: 'ok', value: BOB });
     await settle();
-    expect(chat.getState().partner).toBeNull();
+    expect(shown().partner).toBeNull();
     expect(transport.histories).toHaveLength(0);
   });
 });
@@ -688,8 +719,8 @@ describe('ログイン状態を失ったとき(RL-18、RL-38)', () => {
     oldStream.onInvalidated();
 
     chat.login('bob@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: BOB });
-    expect(chat.getState()).toMatchObject({ screen: 'chat', me: BOB, partner: null, messages: [], outgoing: [] });
+    await resolveOp('login', { kind: 'ok', value: numbered(BOB) });
+    expect(shown()).toMatchObject({ screen: 'chat', me: BOB, partner: null, messages: [], outgoing: [] });
     expect(transport.streams).toHaveLength(2);
 
     // 閉じた接続から届いたメッセージは、捨てる。
@@ -705,7 +736,7 @@ describe('履歴', () => {
   it('相手を特定すると、履歴を取得して、位置の順に示す', async () => {
     await loginAsAlice();
     await findPartner(BOB);
-    expect(chat.getState()).toMatchObject({ partner: BOB, history: 'loading' });
+    expect(shown()).toMatchObject({ partner: BOB, history: 'loading' });
     expect(transport.lastHistory()).toMatchObject({ partner: BOB.id });
 
     transport.lastHistory().result.resolve({ kind: 'ok', value: page([message(2), message(1), message(3)]) });
@@ -845,7 +876,7 @@ describe('送信', () => {
     await openLoginScreen();
     expect(chat.send('a')).toBe(false);
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     expect(chat.send('a')).toBe(false);
     expect(transport.sends).toHaveLength(0);
   });
@@ -1111,11 +1142,6 @@ describe('状態の知らせ', () => {
 
 // --- 会話の一覧と履歴(CL)
 
-// 相手のIDが、実際と同じ形(16進の小文字)の、利用者。並びの、相手のIDの順を確かめるために使う。
-function user(id: string, name = id): Profile {
-  return { id, handle: `h_${id}`, displayName: name };
-}
-
 const T1 = '2026-12-10T04:05:01.000Z';
 const T2 = '2026-12-10T04:05:02.000Z';
 const T3 = '2026-12-10T04:05:03.000Z';
@@ -1123,7 +1149,7 @@ const T4 = '2026-12-10T04:05:04.000Z';
 const T5 = '2026-12-10T04:05:05.000Z';
 
 function conv(partner: Profile, lastPosition: number, lastSentAt: string): Conversation {
-  return { partner, lastPosition, lastSentAt };
+  return { partnerId: partner.id, lastPosition, lastSentAt };
 }
 
 // partner から届いた(または、partner へ送った)メッセージ。
@@ -1132,7 +1158,7 @@ function messageWith(partner: Profile, position: number, sentAt: string, overrid
 }
 
 function listedIds(): string[] {
-  return chat.getState().conversations.map((c) => c.partner.id);
+  return chat.getState().conversations.map((c) => c.partnerId);
 }
 
 // 一覧の取得のうち、接続が成り立たなかった試みの後の、ログイン状態を知るための取得を除いたもの。
@@ -1166,7 +1192,7 @@ describe('会話の一覧(CL-01、CL-03、CL-04、CL-10、CL-23)', () => {
 
   it('ログイン状態がある端末で開いた場合も、一覧を取得する', async () => {
     chat.start('');
-    await resolveOp('currentSession', { kind: 'ok', value: ALICE });
+    await resolveOp('currentSession', { kind: 'ok', value: numbered(ALICE) });
     expect(transport.lastList()).toMatchObject({ after: null, streamsOpened: 1 });
   });
 
@@ -1284,14 +1310,14 @@ describe('一覧から会話を開く(CL-05)', () => {
     await loginWithList([conv(BOB, 2, T1)]);
     chat.openFromList(BOB.id);
     expect(transport.ops.filter((o) => o.name === 'findPartner')).toHaveLength(0);
-    expect(chat.getState()).toMatchObject({ partner: BOB, history: 'loading' });
+    expect(shown()).toMatchObject({ partner: BOB, history: 'loading' });
     expect(transport.lastHistory()).toMatchObject({ partner: BOB.id, before: null });
   });
 
   it('一覧にない相手は、開かない', async () => {
     await loginWithList([conv(BOB, 2, T1)]);
     chat.openFromList(CAROL.id);
-    expect(chat.getState().partner).toBeNull();
+    expect(shown().partner).toBeNull();
   });
 
   it('相手の特定の失敗の表示を、消す', async () => {
@@ -1299,7 +1325,7 @@ describe('一覧から会話を開く(CL-05)', () => {
     chat.findPartner('nobody');
     await resolveOp('findPartner', { kind: 'rejected', reason: 'partner_not_found' });
     chat.openFromList(BOB.id);
-    expect(chat.getState()).toMatchObject({ formError: null, partner: BOB });
+    expect(shown()).toMatchObject({ formError: null, partner: BOB });
   });
 
   it.each<Result<Profile>>([
@@ -1312,14 +1338,14 @@ describe('一覧から会話を開く(CL-05)', () => {
     const call = transport.lastOp('findPartner');
     expect(chat.getState().pending).toBe(true);
     chat.openFromList(BOB.id);
-    expect(chat.getState()).toMatchObject({ pending: false, partner: BOB });
+    expect(shown()).toMatchObject({ pending: false, partner: BOB });
     call.result.resolve(result);
     await settle();
-    expect(chat.getState()).toMatchObject({ pending: false, partner: BOB, formError: null });
+    expect(shown()).toMatchObject({ pending: false, partner: BOB, formError: null });
     expect(transport.histories).toHaveLength(1);
     // 待ちが尽きる時点でも、替わらない。
     await vi.advanceTimersByTimeAsync(WAIT_MS);
-    expect(chat.getState()).toMatchObject({ partner: BOB, formError: null });
+    expect(shown()).toMatchObject({ partner: BOB, formError: null });
   });
 
   it('ログアウトの完了を待つ間は、開けない', async () => {
@@ -1327,12 +1353,12 @@ describe('一覧から会話を開く(CL-05)', () => {
     chat.logout();
     expect(chat.getState()).toMatchObject({ pending: true, loggingOut: true });
     chat.openFromList(BOB.id);
-    expect(chat.getState().partner).toBeNull();
+    expect(shown().partner).toBeNull();
     // ログアウトが、完了しなかった場合は、開ける。
     await resolveOp('logout', { kind: 'failed' });
     expect(chat.getState()).toMatchObject({ pending: false, loggingOut: false, formError: 'unavailable' });
     chat.openFromList(BOB.id);
-    expect(chat.getState().partner).toEqual(BOB);
+    expect(shown().partner).toEqual(BOB);
   });
 });
 
@@ -1425,7 +1451,7 @@ describe('再設定の入力(SR-02、SR-05、SR-06)', () => {
     chat.completeSecretReset('battery-staple');
     expect(transport.lastOp('completeSecretReset').args).toEqual(['credential-1', 'battery-staple']);
     await resolveOp('completeSecretReset', { kind: 'ok', value: null });
-    expect(chat.getState()).toMatchObject({ screen: 'reset-form', reset: 'completed', me: null, pending: false });
+    expect(shown()).toMatchObject({ screen: 'reset-form', reset: 'completed', me: null, pending: false });
     expect(transport.streams).toHaveLength(0);
   });
 
@@ -1474,7 +1500,7 @@ describe('秘密の変更(SR-12〜SR-14、SR-16)', () => {
     expect(chat.getState()).toMatchObject({ pending: true, changingSecret: true, loggingOut: false });
     expect(transport.lastOp('changeSecret').args).toEqual(['correct-horse', 'battery-staple']);
     await resolveOp('changeSecret', { kind: 'ok', value: null });
-    expect(chat.getState()).toMatchObject({
+    expect(shown()).toMatchObject({
       screen: 'chat',
       me: ALICE,
       secretChange: 'changed',
@@ -1553,9 +1579,9 @@ describe('秘密の変更(SR-12〜SR-14、SR-16)', () => {
     await openSecretChange();
     chat.changeSecret('correct-horse', 'battery-staple');
     chat.openFromList(BOB.id);
-    expect(chat.getState()).toMatchObject({ partner: BOB, pending: true, changingSecret: true });
+    expect(shown()).toMatchObject({ partner: BOB, pending: true, changingSecret: true });
     await resolveOp('changeSecret', { kind: 'ok', value: null });
-    expect(chat.getState()).toMatchObject({ partner: BOB, secretChange: 'changed', pending: false });
+    expect(shown()).toMatchObject({ partner: BOB, secretChange: 'changed', pending: false });
   });
 
   it('session_invalid で拒否されると、ログインの画面に替え、欄の状態も消す(RL-38)', async () => {
@@ -1598,7 +1624,7 @@ describe('連絡先の変更の求め(CC-01、CC-06、CC-07、CC-09、CC-21)', (
     expect(chat.getState()).toMatchObject({ pending: true, requestingContactChange: true, changingSecret: false });
     expect(transport.lastOp('requestContactChange').args).toEqual(['correct-horse', 'new@example.com', 'en']);
     await resolveOp('requestContactChange', { kind: 'ok', value: null });
-    expect(chat.getState()).toMatchObject({
+    expect(shown()).toMatchObject({
       screen: 'chat',
       me: ALICE,
       contactChange: 'requested',
@@ -1683,9 +1709,9 @@ describe('連絡先の変更の求め(CC-01、CC-06、CC-07、CC-09、CC-21)', (
     await openContactChange();
     chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
     chat.openFromList(BOB.id);
-    expect(chat.getState()).toMatchObject({ partner: BOB, pending: true, requestingContactChange: true });
+    expect(shown()).toMatchObject({ partner: BOB, pending: true, requestingContactChange: true });
     await resolveOp('requestContactChange', { kind: 'ok', value: null });
-    expect(chat.getState()).toMatchObject({ partner: BOB, contactChange: 'requested', pending: false });
+    expect(shown()).toMatchObject({ partner: BOB, contactChange: 'requested', pending: false });
   });
 
   it('session_invalid で拒否されると、ログインの画面に替え、欄の状態も消す(RL-38)', async () => {
@@ -1697,7 +1723,7 @@ describe('連絡先の変更の求め(CC-01、CC-06、CC-07、CC-09、CC-21)', (
 
     // 案内の行き先から開いていないタブでは、ログインの後に、チャットの画面を示す。
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     expect(chat.getState().screen).toBe('chat');
   });
 });
@@ -1708,12 +1734,12 @@ describe('連絡先の変更の確認(CC-02、CC-03、CC-08、CC-20、CC-21)', (
   // ログイン状態があるブラウザで、案内の行き先を開いた状態にする。
   async function openConfirm(): Promise<void> {
     chat.start('#contact-change=credential-1');
-    await resolveOp('currentSession', { kind: 'ok', value: ALICE });
+    await resolveOp('currentSession', { kind: 'ok', value: numbered(ALICE) });
   }
 
   it('ログイン状態がある場合は、確認の画面を示す。開いただけでは、完了を求めず、配信の接続と、一覧の取得を、始めない(CC-02、CC-20)', async () => {
     await openConfirm();
-    expect(chat.getState()).toMatchObject({
+    expect(shown()).toMatchObject({
       screen: 'contact-change-confirm',
       contactConfirm: 'input',
       me: null,
@@ -1756,7 +1782,7 @@ describe('連絡先の変更の確認(CC-02、CC-03、CC-08、CC-20、CC-21)', (
     expect(chat.getState()).toMatchObject({ screen: 'login', formError: 'login_failed' });
 
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     expect(chat.getState()).toMatchObject({
       screen: 'contact-change-confirm',
       contactConfirm: 'input',
@@ -1776,7 +1802,7 @@ describe('連絡先の変更の確認(CC-02、CC-03、CC-08、CC-20、CC-21)', (
     expect(transport.forgotten).toBe(1);
 
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     expect(chat.getState()).toMatchObject({ screen: 'contact-change-confirm', contactConfirm: 'input' });
     chat.completeContactChange();
     expect(transport.lastOp('completeContactChange').args).toEqual(['credential-1']);
@@ -1816,7 +1842,7 @@ describe('連絡先の変更の確認(CC-02、CC-03、CC-08、CC-20、CC-21)', (
     await resolveOp('currentSession', result);
     expect(chat.getState()).toMatchObject({ screen: 'starting', startFailed: true });
     chat.start();
-    await resolveOp('currentSession', { kind: 'ok', value: ALICE });
+    await resolveOp('currentSession', { kind: 'ok', value: numbered(ALICE) });
     expect(chat.getState().screen).toBe('contact-change-confirm');
   });
 });
@@ -1975,7 +2001,7 @@ describe('一覧への反映(CL-06〜CL-09)', () => {
     chat.logout();
     await resolveOp('logout', { kind: 'ok', value: null });
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     transport.lastStream().onMessage(messageWith(dave, 1, T4));
     await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(CAROL, 1, T2)]) });
     expect(transport.lastList().after).toBeNull();
@@ -2063,14 +2089,14 @@ describe('一覧と、ログイン状態(CL-17)', () => {
     expectLoggedOut(chat.getState());
 
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T1)], 'c1') });
     chat.loadMoreConversations();
     await resolveList(transport.lastList(), { kind: 'rejected', reason: 'session_invalid' });
     expectLoggedOut(chat.getState());
 
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     await resolveList(transport.lastList(), { kind: 'ok', value: page([conv(BOB, 1, T1)]) });
     transport.lastStream().onMessage(messageWith(CAROL, 1, T2));
     await resolveList(transport.lastList(), { kind: 'rejected', reason: 'session_invalid' });
@@ -2089,7 +2115,7 @@ describe('一覧と、ログイン状態(CL-17)', () => {
 
     // 別の利用者でログインしても、前の取得の結果は、加わらない。
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     const initial = transport.lastList();
     await resolveList(more, { kind: 'ok', value: page([conv(CAROL, 1, T1)]) });
     expect(chat.getState().conversations).toEqual([]);
@@ -2174,7 +2200,7 @@ describe('履歴を遡る(CL-11〜CL-15、CL-23)', () => {
     chat.openFromList(CAROL.id);
     older.result.resolve({ kind: 'ok', value: page([message(51)]) });
     await settle();
-    expect(chat.getState()).toMatchObject({ partner: CAROL, messages: [] });
+    expect(shown()).toMatchObject({ partner: CAROL, messages: [] });
   });
 
   it.each(['別の会話を開いて戻った', '続けて開き直した'])(
@@ -2274,7 +2300,7 @@ describe('切断の検知(RC-01、RC-02)', () => {
     expect(chat.getState().connection).toBe('none');
 
     await closeStream();
-    expect(chat.getState()).toMatchObject({
+    expect(shown()).toMatchObject({
       screen: 'chat',
       connection: 'lost',
       conversations: [conv(BOB, 1, T1)],
@@ -2288,7 +2314,7 @@ describe('切断の検知(RC-01、RC-02)', () => {
   it('会話を開いていない場合も、切れていることを示す(RC-01)', async () => {
     await loginConnected();
     await closeStream();
-    expect(chat.getState()).toMatchObject({ connection: 'lost', partner: null });
+    expect(shown()).toMatchObject({ connection: 'lost', partner: null });
   });
 
   it('合図も、メッセージも受け取らない場合、25秒の直前までは示さず、25秒で示し、接続を閉じる(RC-02)', async () => {
@@ -2767,7 +2793,7 @@ describe('開いている会話に合わせる(RC-04〜RC-07、RC-09、RC-18)', 
     chat.openFromList(CAROL.id);
     expect(chat.getState().connection).toBe('restored');
     await resolveHistory(history, { kind: 'ok', value: page(range(1, 3)) });
-    expect(chat.getState()).toMatchObject({ partner: CAROL, messages: [], history: 'loading' });
+    expect(shown()).toMatchObject({ partner: CAROL, messages: [], history: 'loading' });
     // 開き直した取得の失敗は、試みの失敗にしない。
     await resolveHistory(transport.lastHistory(), { kind: 'failed' });
     expect(chat.getState()).toMatchObject({ history: 'failed', connection: 'restored' });
@@ -2959,7 +2985,7 @@ describe('ログイン状態が無効である場合(RC-08)', () => {
     chat.logout();
     await resolveOp('logout', { kind: 'ok', value: null });
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     await resolveList(probe, { kind: 'rejected', reason: 'session_invalid' });
     expect(chat.getState()).toMatchObject({ screen: 'chat', connection: 'none' });
   });
@@ -3163,7 +3189,7 @@ describe('プレゼンス', () => {
     expect(chat.getState().presence).toEqual({});
 
     chat.login('alice@example.com', 'correct-horse');
-    await resolveOp('login', { kind: 'ok', value: ALICE });
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE) });
     await resolveList(transport.lastList(), listOf([conv(BOB, 1, T1)], [offline(BOB, 1)]));
     expect(chat.getState().presence).toEqual({ [BOB.id]: false });
   });
@@ -3175,5 +3201,223 @@ describe('プレゼンス', () => {
     await findPartner(CAROL);
     await resolveHistory(transport.lastHistory(), result);
     expect(chat.getState().presence).toEqual({ [BOB.id]: true });
+  });
+});
+
+// --- プロフィールの変更(PF)
+
+describe('プロフィールの変更', () => {
+  // 同じ利用者の、識別名と表示名を変えたもの。
+  const renamed = (profile: Profile, name: string): Profile => ({
+    ...profile,
+    handle: `${profile.handle}_${name}`,
+    displayName: name,
+  });
+  const ALICE2 = renamed(ALICE, 'new');
+  const BOB2 = renamed(BOB, 'new');
+  const BOB3 = renamed(BOB, 'newer');
+  const CAROL2 = renamed(CAROL, 'new');
+
+  function listOf(
+    items: Conversation[],
+    partners: NumberedProfile[],
+    options: { next?: string; me?: NumberedProfile } = {},
+  ): Result<ConversationPage> {
+    return { kind: 'ok', value: { ...page(items, options.next ?? null), partners, me: options.me ?? numbered(ALICE) } };
+  }
+
+  async function resolveHistory(items: Message[], partner: NumberedProfile | null): Promise<void> {
+    transport.lastHistory().result.resolve({ kind: 'ok', value: { ...page(items), partner } });
+    await settle();
+  }
+
+  const held = (profile: Profile) => chat.getState().profiles[profile.id];
+
+  it('届いた変更で、持つプロフィールが替わる。一覧の並び、開いている会話、完了を待っている送信は、変わらない(PF-08)', async () => {
+    await loginConnected([conv(CAROL, 1, T2), conv(BOB, 2, T1)]);
+    // 会話を開いていない場合。
+    transport.lastStream().onProfile(numbered(BOB2, 2));
+    expect(held(BOB)).toEqual(BOB2);
+
+    chat.openFromList(BOB.id);
+    await resolveHistory([message(1), message(2)], numbered(BOB2, 2));
+    chat.send('送信中');
+    const before = chat.getState();
+
+    // 開いている会話の相手と、別の会話の相手。替わるのは、プロフィールだけである。
+    transport.lastStream().onProfile(numbered(BOB3, 3));
+    transport.lastStream().onProfile(numbered(CAROL2, 2));
+    expect(chat.getState()).toEqual({
+      ...before,
+      profiles: { [ALICE.id]: ALICE, [BOB.id]: BOB3, [CAROL.id]: CAROL2 },
+    });
+    expect(shown().partner).toEqual(BOB3);
+    expect(transport.lists).toHaveLength(2);
+  });
+
+  it('本人の変更が届くと、本人のプロフィールが替わる(PF-09)', async () => {
+    await loginConnected([conv(BOB, 1, T1)]);
+    transport.lastStream().onProfile(numbered(ALICE2, 2));
+    expect(shown().me).toEqual(ALICE2);
+  });
+
+  it('一覧と、会話を開く取得の結果から、変更後のプロフィールを採る(PF-10)', async () => {
+    await loginWithList([conv(BOB, 1, T1)]);
+    transport.lastStream().onOpen();
+    await resolveList(transport.lastList(), listOf([conv(BOB, 1, T1)], [numbered(BOB2, 2)], { me: numbered(ALICE2, 2) }));
+    expect(shown().me).toEqual(ALICE2);
+    expect(held(BOB)).toEqual(BOB2);
+
+    chat.openFromList(BOB.id);
+    await resolveHistory([message(1)], numbered(BOB3, 3));
+    expect(shown().partner).toEqual(BOB3);
+  });
+
+  it('番号のないプロフィールは、特定し直すと、置き換わる。会話が成立すると、番号のあるものを採る(PF-11)', async () => {
+    await loginConnected();
+    await findPartner(BOB);
+    await resolveHistory([], null);
+    expect(shown().partner).toEqual(BOB);
+    await findPartner(BOB2);
+    await resolveHistory([], null);
+    expect(shown().partner).toEqual(BOB2);
+
+    // 最初の送信の後の、一覧の取得し直しで、番号のあるプロフィールを採る。番号が 0 でも、採る。
+    chat.send('最初');
+    transport.lastSend().result.resolve({
+      kind: 'ok',
+      value: messageWith(BOB, 1, T1, { senderId: ALICE.id, sendId: 'send-1' }),
+    });
+    await settle();
+    await resolveList(transport.lastList(), listOf([conv(BOB, 1, T1)], [numbered(BOB3, 0)]));
+    expect(shown().partner).toEqual(BOB3);
+    transport.lastStream().onProfile(numbered(BOB, 1));
+    expect(shown().partner).toEqual(BOB);
+  });
+
+  it('番号のあるプロフィールを持つ相手を、特定し直しても、置き換えない(PF-11)', async () => {
+    await loginConnected([conv(BOB, 1, T1)]);
+    transport.lastStream().onProfile(numbered(BOB2, 2));
+    await findPartner(BOB);
+    expect(shown().partner).toEqual(BOB2);
+  });
+
+  it('変更が、逆の順に届いても、最後に保存されたものを示す(PF-07、PF-12)', async () => {
+    await loginConnected([conv(BOB, 1, T1)]);
+    transport.lastStream().onProfile(numbered(BOB3, 3));
+    transport.lastStream().onProfile(numbered(BOB2, 2));
+    expect(held(BOB)).toEqual(BOB3);
+  });
+
+  it('変更より後に当たった、古い取得の結果(一覧、会話を開く取得)は、採らない(PF-12)', async () => {
+    await loginAsAlice();
+    transport.lastStream().onOpen();
+    transport.lastStream().onProfile(numbered(ALICE2, 2));
+    transport.lastStream().onProfile(numbered(BOB2, 2));
+    await resolveList(transport.lastList(), listOf([conv(BOB, 1, T1)], [numbered(BOB, 1)]));
+    expect(shown().me).toEqual(ALICE2);
+    expect(held(BOB)).toEqual(BOB2);
+
+    chat.openFromList(BOB.id);
+    await resolveHistory([message(1)], numbered(BOB, 1));
+    expect(shown().partner).toEqual(BOB2);
+  });
+
+  it('一覧にない相手の変更の後に、続きの古い結果が届いても、最後に保存されたものを示す(PF-12)', async () => {
+    await loginConnected([conv(BOB, 1, T2)], 'c1');
+    chat.loadMoreConversations();
+    transport.lastStream().onProfile(numbered(CAROL2, 2));
+    await resolveList(transport.lastList(), listOf([conv(CAROL, 1, T1)], [numbered(CAROL, 1)]));
+    expect(listedIds()).toEqual([BOB.id, CAROL.id]);
+    expect(held(CAROL)).toEqual(CAROL2);
+  });
+
+  it('切断を示している間は、残す。復帰では、番号を捨てずに比べ、取得の結果を採った後に、復帰を示す(PF-13)', async () => {
+    await loginConnected([conv(BOB, 1, T2), conv(CAROL, 1, T1)]);
+    chat.openFromList(BOB.id);
+    await resolveHistory([message(1)], numbered(BOB, 1));
+    transport.lastStream().onProfile(numbered(CAROL2, 5));
+
+    await closeStream();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const profiles = { [ALICE.id]: ALICE, [BOB.id]: BOB, [CAROL.id]: CAROL2 };
+    expect(chat.getState()).toMatchObject({ connection: 'lost', profiles });
+    transport.lastStream().onOpen();
+    expect(chat.getState().profiles).toEqual(profiles);
+
+    // 復帰を示した時点で、前のプロフィールが、残っていないことを確かめる。
+    const restoredWith: (Profile | undefined)[] = [];
+    chat.subscribe((state) => {
+      if (state.connection === 'restored') restoredWith.push(state.profiles[BOB.id]);
+    });
+    await resolveList(
+      transport.lastList(),
+      // キャロルのものは、持っているものより古い。
+      listOf([conv(BOB, 1, T2), conv(CAROL, 1, T1)], [numbered(BOB2, 2), numbered(CAROL, 4)], {
+        me: numbered(ALICE2, 2),
+      }),
+    );
+    expect(chat.getState().connection).toBe('lost');
+    await resolveHistory([message(1)], numbered(BOB3, 3));
+    expect(chat.getState()).toMatchObject({
+      connection: 'restored',
+      profiles: { [ALICE.id]: ALICE2, [BOB.id]: BOB3, [CAROL.id]: CAROL2 },
+    });
+    expect(restoredWith).toEqual([BOB3]);
+  });
+
+  it('最初の接続が成り立つ前の取得の結果を当てた後でも、成り立った後の変更を採る(PF-13)', async () => {
+    await loginWithList([conv(BOB, 1, T1)]);
+    expect(held(BOB)).toEqual(BOB);
+    transport.lastStream().onOpen();
+    transport.lastStream().onProfile(numbered(BOB2, 2));
+    expect(held(BOB)).toEqual(BOB2);
+    await resolveList(transport.lastList(), listOf([conv(BOB, 1, T1)], [numbered(BOB, 1)]));
+    expect(held(BOB)).toEqual(BOB2);
+  });
+
+  it('捨てる取得の結果からは、採らない(前の会話を開く取得)', async () => {
+    await loginConnected([conv(BOB, 1, T2), conv(CAROL, 1, T1)]);
+    chat.openFromList(BOB.id);
+    const old = transport.lastHistory();
+    chat.openFromList(CAROL.id);
+    old.result.resolve({ kind: 'ok', value: { ...page([message(1)]), partner: numbered(BOB2, 2) } });
+    await settle();
+    expect(held(BOB)).toEqual(BOB);
+  });
+
+  it('閉じた接続から、後で届いた変更は、捨てる', async () => {
+    await loginConnected([conv(BOB, 1, T1)]);
+    const old = transport.lastStream();
+    await closeStream();
+    old.onProfile(numbered(BOB2, 2));
+    expect(held(BOB)).toEqual(BOB);
+  });
+
+  it('変更を受け取っても、受け取らない時間の待ちを、始め直す', async () => {
+    await loginConnected([conv(BOB, 1, T1)]);
+    await vi.advanceTimersByTimeAsync(ALIVE_WAIT_MS - 1);
+    transport.lastStream().onProfile(numbered(BOB2, 2));
+    await vi.advanceTimersByTimeAsync(ALIVE_WAIT_MS - 1);
+    expect(chat.getState().connection).toBe('none');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(chat.getState().connection).toBe('lost');
+  });
+
+  it('ログイン状態を失うと、プロフィールと番号が消え、後から届いた変更を、捨てる。次のログインでは、前の番号と、比べない', async () => {
+    await loginConnected([conv(BOB, 1, T1)]);
+    const old = transport.lastStream();
+    old.onProfile(numbered(ALICE2, 5));
+    old.onProfile(numbered(BOB2, 5));
+    old.onInvalidated();
+    expectLoggedOut(chat.getState());
+    old.onProfile(numbered(BOB2, 6));
+    expect(chat.getState().profiles).toEqual({});
+
+    chat.login('alice@example.com', 'correct-horse');
+    await resolveOp('login', { kind: 'ok', value: numbered(ALICE, 1) });
+    expect(chat.getState().profiles).toEqual({ [ALICE.id]: ALICE });
+    await resolveList(transport.lastList(), listOf([conv(BOB, 1, T1)], [numbered(BOB, 1)]));
+    expect(held(BOB)).toEqual(BOB);
   });
 });

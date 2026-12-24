@@ -8,6 +8,7 @@ import type {
   Field,
   HistoryPage,
   Message,
+  NumberedProfile,
   Page,
   Presence,
   Profile,
@@ -22,7 +23,7 @@ const STREAM_MARK_PARAM = 'mark';
 
 const FIELDS: readonly Field[] = ['handle', 'displayName', 'secret'];
 
-type Session = { mark: string; me: Profile };
+type Session = { mark: string; me: NumberedProfile };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -37,8 +38,12 @@ function isProfile(value: unknown): value is Profile {
   );
 }
 
+function isNumberedProfile(value: unknown): value is NumberedProfile {
+  return isRecord(value) && typeof value.seq === 'number' && isProfile(value);
+}
+
 function isSession(value: unknown): value is Session {
-  return isRecord(value) && typeof value.mark === 'string' && isProfile(value.me);
+  return isRecord(value) && typeof value.mark === 'string' && isNumberedProfile(value.me);
 }
 
 function isMessage(value: unknown): value is Message {
@@ -62,13 +67,13 @@ function isPresence(value: unknown): value is Presence {
   );
 }
 
-// 応答の中の、1つの会話。相手のプレゼンスが、添えられている。
-type ConversationEntry = Conversation & { presence: Presence };
+// 応答の中の、1つの会話。相手のプロフィールと、プレゼンスが、添えられている。
+type ConversationEntry = Omit<Conversation, 'partnerId'> & { partner: NumberedProfile; presence: Presence };
 
 function isConversationEntry(value: unknown): value is ConversationEntry {
   return (
     isRecord(value) &&
-    isProfile(value.partner) &&
+    isNumberedProfile(value.partner) &&
     typeof value.lastPosition === 'number' &&
     typeof value.lastSentAt === 'string' &&
     isPresence(value.presence)
@@ -85,24 +90,32 @@ function parsePage<T>(body: unknown, key: string, isItem: (value: unknown) => va
   return { items, next: body.next };
 }
 
-// 一覧の応答。プレゼンスは、番号を、画面に示す状態に含めないために、会話から分ける。
+// 一覧の応答。相手のプロフィールと、プレゼンスは、番号を、画面に示す状態に含めないために、会話から分ける。
+// me は、番号のあるプロフィールでなければ、処理の失敗とする(項目がない場合を含む)。
 function parseConversations(body: unknown): ConversationPage | undefined {
   const page = parsePage(body, 'conversations', isConversationEntry);
-  if (!page) return undefined;
+  if (!page || !isRecord(body) || !isNumberedProfile(body.me)) return undefined;
   return {
-    items: page.items.map(({ partner, lastPosition, lastSentAt }) => ({ partner, lastPosition, lastSentAt })),
+    items: page.items.map(({ partner, lastPosition, lastSentAt }) => ({
+      partnerId: partner.id,
+      lastPosition,
+      lastSentAt,
+    })),
     next: page.next,
     presences: page.items.map((entry) => entry.presence),
+    me: body.me,
+    partners: page.items.map((entry) => entry.partner),
   };
 }
 
-// 履歴の応答。presence は、プレゼンスか null でなければ、処理の失敗とする(項目がない場合を含む)。
+// 履歴の応答。presence は、プレゼンスか null、partner は、番号のあるプロフィールか null でなければ、処理の失敗とする(項目がない場合を含む)。
 function parseHistory(body: unknown): HistoryPage | undefined {
   const page = parsePage(body, 'messages', isMessage);
   if (!page || !isRecord(body)) return undefined;
-  const { presence } = body;
+  const { presence, partner } = body;
   if (presence !== null && !isPresence(presence)) return undefined;
-  return { ...page, presence };
+  if (partner !== null && !isNumberedProfile(partner)) return undefined;
+  return { ...page, presence, partner };
 }
 
 // 成功の応答のうち、内容を使わないもの(本体は、空のオブジェクト)。
@@ -162,7 +175,7 @@ export function createTransport(): Transport {
   }
 
   // ログイン状態の応答から、見分ける値を覚えて、本人のプロフィールを返す。
-  function remember(session: Session): Profile {
+  function remember(session: Session): NumberedProfile {
     mark = session.mark;
     return session.me;
   }
@@ -287,6 +300,8 @@ export function createTransport(): Transport {
           handlers.onMessage(frame.message);
         } else if (frame.type === 'presence' && isPresence(frame.presence)) {
           handlers.onPresence(frame.presence);
+        } else if (frame.type === 'profile' && isNumberedProfile(frame.profile)) {
+          handlers.onProfile(frame.profile);
         } else if (frame.type === 'session_invalidated') {
           handlers.onInvalidated();
         }

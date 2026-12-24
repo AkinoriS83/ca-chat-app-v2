@@ -7,6 +7,7 @@
   let {
     t,
     conversations,
+    profiles,
     status,
     more,
     presence,
@@ -18,6 +19,7 @@
   }: {
     t: Texts;
     conversations: Conversation[];
+    profiles: ChatState['profiles'];
     status: ChatState['conversationList'];
     more: ChatState['moreConversations'];
     presence: ChatState['presence'];
@@ -42,18 +44,19 @@
 
   {#if conversations.length > 0}
     <ul aria-label={t.conversations.heading}>
-      {#each conversations as conversation (conversation.partner.id)}
+      {#each conversations as conversation (conversation.partnerId)}
+        {@const partner = profiles[conversation.partnerId]}
         <li>
           <button
             type="button"
             class="conversation"
-            aria-current={conversation.partner.id === currentPartnerId ? 'true' : undefined}
+            aria-current={conversation.partnerId === currentPartnerId ? 'true' : undefined}
             disabled={openDisabled}
-            onclick={() => onopen(conversation.partner.id)}
+            onclick={() => onopen(conversation.partnerId)}
           >
-            <span class="display-name">{conversation.partner.displayName}</span>
-            <span class="handle">{conversation.partner.handle}</span>
-            <PresenceStatus {t} online={presence[conversation.partner.id]} />
+            <span class="display-name">{partner?.displayName}</span>
+            <span class="handle">{partner?.handle}</span>
+            <PresenceStatus {t} online={presence[conversation.partnerId]} />
           </button>
         </li>
       {/each}

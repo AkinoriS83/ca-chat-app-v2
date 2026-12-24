@@ -6,6 +6,10 @@ export type Language = 'ja' | 'en';
 // プロフィール。id は、相手を指定する値でもある。連絡先は、含まない。
 export type Profile = { id: string; handle: string; displayName: string };
 
+// 番号のあるプロフィール。seq は、その利用者のプロフィールが保存されるたびに増える番号であり、大きい方が、新しい。
+// 相手の特定の結果には、番号がない(会話が成立していない相手に、渡さないため。PF-15)。
+export type NumberedProfile = Profile & { seq: number };
+
 export type Message = {
   partnerId: string; // この端末の利用者から見た、会話の相手
   position: number; // 保管した順の位置(会話ごとの連番)
@@ -15,9 +19,9 @@ export type Message = {
   sendId?: string; // 自分が送信者である場合にだけ、入る
 };
 
-// 会話の一覧の、1つの会話。この端末の利用者から見た形である。
+// 会話の一覧の、1つの会話。この端末の利用者から見た形である。相手は、IDだけを持ち、プロフィールは、状態の profiles から引く。
 export type Conversation = {
-  partner: Profile;
+  partnerId: string;
   lastPosition: number; // 最後のメッセージの位置
   lastSentAt: string; // 最後のメッセージの送信の日時。Message の sentAt と同じ形(桁が揃い、文字列の順が、日時の順と一致する)
 };
@@ -28,11 +32,17 @@ export type Page<T> = { items: T[]; next: string | null };
 // 利用者のプレゼンス。seq は、その利用者の状態が変わるたびに増える番号であり、大きい方が、新しい。
 export type Presence = { userId: string; online: boolean; seq: number };
 
-// 一覧を取得した結果。presences は、返った会話の相手のプレゼンスである。
-export type ConversationPage = Page<Conversation> & { presences: Presence[] };
+// 一覧を取得した結果。presences と partners は、返った会話の相手の、プレゼンスと、プロフィールである。
+// me は、操作している利用者のプロフィールである。
+export type ConversationPage = Page<Conversation> & {
+  presences: Presence[];
+  me: NumberedProfile;
+  partners: NumberedProfile[];
+};
 
-// 履歴を取得した結果。presence は、会話を開く取得で、会話が成立している場合にだけ入る、相手のプレゼンスである。
-export type HistoryPage = Page<Message> & { presence: Presence | null };
+// 履歴を取得した結果。presence と partner は、会話を開く取得で、会話が成立している場合にだけ入る、
+// 相手の、プレゼンスと、プロフィールである。
+export type HistoryPage = Page<Message> & { presence: Presence | null; partner: NumberedProfile | null };
 
 export type RejectReason =
   | 'body_empty'
@@ -101,7 +111,10 @@ export type FormError =
 export type ChatState = {
   screen: Screen;
   startFailed: boolean; // 起動の操作が、できなかった(screen は starting のまま)
-  me: Profile | null; // ログインした利用者
+  // 利用者のIDごとの、採ったプロフィール。本人を含む。プロフィールを示す箇所は、すべて、ここから引く。
+  // 持っていない利用者は、項目がなく、何も示さない。
+  profiles: Readonly<Record<string, Profile>>;
+  meId: string | null; // ログインした利用者のID
   pending: boolean; // 画面の操作の完了を、待っている
   formError: FormError | null; // 今の画面の操作が、完了しなかった理由
   invalidFields: Field[]; // formError が input_invalid の場合の、正しくない項目
@@ -121,7 +134,7 @@ export type ChatState = {
   moreConversations: 'none' | 'available' | 'loading' | 'failed'; // 一覧の続き(ない、求められる、待っている、取得できなかった)
   // 利用者のIDごとの、オンラインかどうか。状態を持たない相手は、項目がなく、オンラインとも、オフラインとも、示さない。
   presence: Readonly<Record<string, boolean>>;
-  partner: Profile | null; // 開いている会話の相手
+  partnerId: string | null; // 開いている会話の相手のID
   history: 'none' | 'loading' | 'loaded' | 'failed';
   // より古いメッセージ。unknown は、会話を開く取得が、まだ成功していないこと(続きの有無が、分からない)を表す。
   older: 'unknown' | 'none' | 'available' | 'loading' | 'failed';
@@ -145,6 +158,7 @@ export type StreamHandlers = {
   onAlive: () => void; // 届いていることを示す合図を、受け取った
   onMessage: (m: Message) => void;
   onPresence: (p: Presence) => void; // プレゼンスの変化を、受け取った
+  onProfile: (p: NumberedProfile) => void; // プロフィールの変更を、受け取った
   onInvalidated: () => void; // ログイン状態が無効になった知らせを、受け取った
   onClose: () => void; // 閉じられた。成り立たなかった場合を含む
 };
@@ -155,8 +169,8 @@ export type StreamHandlers = {
 // 以後の要求と、配信の接続に付ける。状態と手順は、この値を扱わない。
 export interface Transport {
   // 現在のログイン状態を返す。ない場合は、null を返す。
-  currentSession(signal: AbortSignal): Promise<Result<Profile | null>>;
-  login(contact: string, secret: string, signal: AbortSignal): Promise<Result<Profile>>;
+  currentSession(signal: AbortSignal): Promise<Result<NumberedProfile | null>>;
+  login(contact: string, secret: string, signal: AbortSignal): Promise<Result<NumberedProfile>>;
   logout(signal: AbortSignal): Promise<Result<null>>;
   // language は、申し込む時点の表示言語である。案内の言語になる(ML-D3)。
   requestRegistration(contact: string, language: Language, signal: AbortSignal): Promise<Result<null>>;

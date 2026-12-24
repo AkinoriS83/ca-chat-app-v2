@@ -6,7 +6,7 @@ type Listener = (state: ChatState) => void;
 
 // 会話についての状態の、空の値。
 export const noConversation = {
-  partner: null,
+  partnerId: null,
   history: 'none',
   older: 'unknown',
   messages: [],
@@ -41,7 +41,8 @@ export const noContactChange = {
 const initialState: ChatState = {
   screen: 'starting',
   startFailed: false,
-  me: null,
+  profiles: {},
+  meId: null,
   pending: false,
   formError: null,
   invalidFields: [],
