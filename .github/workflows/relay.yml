@@ -4,9 +4,11 @@
 # 対象は、仕様作成から、Draft のプルリクエストの作成までである。動作検証、完了の処理(finish)、マージは、
 # 含まない。順は、.claude/skills/slice/SKILL.md の通りである。
 # 1つのセクションを、1つのジョブで行う(relay-section.yml)。セッションは、ジョブごとに、新しく始まる。
-# レビューの指摘の反映(revise)の前では、モードに依らず、開発者の承認を待つ。承認のコメントが、
+# レビューの指摘の反映(revise)の前では、モードが step と nonstop の場合に、開発者の承認を待つ。承認のコメントが、
 # `/slice revise` に渡す、開発者の判断になる。コメントがない場合は、反映を行わずに進む。
 # 仕様のレビューの後の承認は、仕様を確定とする判断を兼ねる(コメントがなくても、確定とする。.github/relay/README.md)。
+# モードが auto の場合は、どこでも、承認を待たない。レビューの指摘への判断は、AIが行い(`/slice judge`)、
+# その判断を、`/slice revise` に渡す。仕様は、開発者が読む前に、確定とする。
 #
 # このワークフローは、秘密(CLAUDE_CODE_OAUTH_TOKEN)を使い、スライスのブランチへプッシュする。
 # プルリクエストでの検査(check.yml)には、秘密も、書き込む権限も、加えない。
@@ -38,12 +40,13 @@ on:
           - review-implement
           - pr
       mode:
-        description: "step: セクションごとに、承認を待つ。nonstop: 指摘の反映の前だけで、承認を待つ"
+        description: "step: セクションごとに、承認を待つ。nonstop: 指摘の反映の前だけで、承認を待つ。auto: 承認を待たない(指摘への判断は、AIが行う)"
         type: choice
         default: step
         options:
           - step
           - nonstop
+          - auto
       models:
         description: "モデルと effort の上書き(例: implement=claude-fable-5-2:high default=:medium)"
         type: string
@@ -132,6 +135,7 @@ jobs:
 
   # レビューを行った場合に、続けて行う。開発者の承認を待ち、承認のコメントを、開発者の判断として渡す。
   # この承認は、仕様を確定とする判断を兼ねる。
+  # モードが auto の場合は、承認を待たず、同じジョブの中で、AIが判断してから、反映する(judge)。
   revise-spec:
     needs: [prepare, spec, review-spec]
     if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',review-spec,') }}
@@ -144,6 +148,7 @@ jobs:
       stage: spec
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-spec.outputs.report }}
+      judge: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -195,6 +200,7 @@ jobs:
       stage: adr
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-adr.outputs.report }}
+      judge: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -246,6 +252,7 @@ jobs:
       stage: design
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-design.outputs.report }}
+      judge: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -297,6 +304,7 @@ jobs:
       stage: implement
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-implement.outputs.report }}
+      judge: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:

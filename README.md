@@ -154,7 +154,7 @@ make check
 
 開発の流れのセクション([.claude/skills/slice/SKILL.md](.claude/skills/slice/SKILL.md))のうち、仕様作成から、Draft のプルリクエストの作成までを、GitHub Actions の上で、順につなぐ仕組みです(開発者の判断、2026-12-18、2026-12-21)。動作検証、完了の処理、マージは、含みません。使わない場合は、準備も、何も要りません。
 
-準備(GitHub の側の設定)、起こし方、レビューの指摘への判断の示し方、止まったときの扱い、モデル、留意点は、[.github/relay/README.md](.github/relay/README.md) にあります。
+準備(GitHub の側の設定)、起こし方、レビューの指摘への判断の示し方(AIに任せる場合を含む)、止まったときの扱い、モデル、留意点は、[.github/relay/README.md](.github/relay/README.md) にあります。
 
 ### 動作検証
 
