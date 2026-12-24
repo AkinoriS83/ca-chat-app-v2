@@ -6,7 +6,8 @@
 #   relay.sh comment   指摘の反映の前の承認に、開発者が書いたコメント(開発者の判断)を取得する
 #   relay.sh install   Claude Code を、設定(config.json)の版で導入する
 #   relay.sh run       1つのセクションを行う(Claude Code のセッションを起こす。実装では、手順ごとに起こす。
-#                      モードが auto の指摘の反映では、先に、判断のセッションを起こす)
+#                      モードが auto の指摘の反映では、先に、判断のセッションを起こす。モードが auto の実装では、
+#                      セッションに添える指示に、implement-auto.md を加える)
 #   relay.sh push      セクションのコミットを、スライスのブランチへプッシュする
 #
 # 入力は、環境変数で受け取る(ワークフローの式を、シェルの文に埋め込まない)。
@@ -151,7 +152,7 @@ cmd_plan() {
   fi
   note "- 行うセクション: \`${run//,/ }\`(レビューの後に、指摘の反映を行う)"
   if [[ "$mode" == auto ]]; then
-    note "- モード: \`$mode\`(承認を待たない。レビューの指摘への判断は、AIが行う。仕様は、開発者が読む前に、確定とする)"
+    note "- モード: \`$mode\`(承認を待たない。レビューの指摘への判断は、AIが行う。仕様は、開発者が読む前に、確定とする。実装は、開発者の回答のない点を、詳細設計の案のまま行う)"
   else
     note "- モード: \`$mode\`"
   fi
@@ -225,17 +226,24 @@ cmd_install() {
 # Claude Code を、1回呼ぶ。セッションは、呼ぶたびに、新しく始まる。失敗と、進めないという報告は、status を
 # stop にして戻る(スクリプトは、止めない)。報告の最後の行が `RELAY: next` の場合は、status を next にする。
 #   $1: 記録の名前  $2: モデルの設定を引く名前  $3: 指示
+#   $4: セッションに添える指示(system-prompt.md)に続けて加える、定めのファイル(省いてよい)
 # 結果: $out/<名前>.md(報告)。
 # セッションの流れ(stream-json)を、$out/<名前>.jsonl に残す。起こすときに求めた場合は、ジョブが、$out を、
 # artifact として保存する(途中で取り消した場合にも、そこまでの流れが残る)。
 run_claude() {
-  local name="$1" key="$2" prompt="$3"
+  local name="$1" key="$2" prompt="$3" extra="${4:-}"
   local stream="$out/$name.jsonl" json="$out/$name.json" report="$out/$name.md" rc=0 last denials
-  local results="$out/$name.results.jsonl" count
+  local results="$out/$name.results.jsonl" count system="$tools/system-prompt.md"
   resolve "$key"
 
+  # 加える定めがある場合は、1つのファイルにつないで渡す(添える指示の引数を、2つ並べられるかは、確かめていない)。
+  if [[ -n "$extra" ]]; then
+    system="$out/$name.system-prompt.md"
+    cat "$tools/system-prompt.md" "$extra" > "$system"
+  fi
+
   local args=(--print "$prompt" --model "$model" --effort "$effort" --permission-mode "$permission_mode"
-    --output-format stream-json --verbose --append-system-prompt-file "$tools/system-prompt.md")
+    --output-format stream-json --verbose --append-system-prompt-file "$system")
   # 設定が挙げるツールを、使わせない。値を複数取る引数のため、後ろに置く。
   [[ -z "$disallowed" ]] || args+=(--disallowedTools "$disallowed")
   # 報告のファイル(作業のディレクトリの外)を、読めるようにする。値を複数取る引数のため、最後に置く。
@@ -347,14 +355,19 @@ run_claude() {
 # コミットし、手順が残っている場合は、`RELAY: next` で終える。1つのセッションで通すと、文脈が積み上がり、
 # ターンごとに、その全体を読み直すためである。済んだ手順は、コミットとして残り、途中で止まった場合は、
 # 同じセクションを起こし直すと、続きの手順から始まる。
+# モードが auto の場合は、セッションに、開発者の回答のない点で止めず、詳細設計の案のまま実装する定め
+# (implement-auto.md)を添える。実装の指示は、回答のない点が、行う手順に関わる場合に、手順の前で止めると定めて
+# おり、添えない場合は、判断のセッションが開発者に残した点で、止まるためである(README.md「レビューの指摘への
+# 判断を、AIに任せる」)。
 # 結果: $out/implement-<回>.md(セッションごとの報告)、$out/implement.md(すべてをつないだもの)。
 run_implement() {
-  local n=1 head
+  local n=1 head extra=""
+  [[ "${RELAY_AUTO:-false}" != true ]] || extra="$tools/implement-auto.md"
   while :; do
     head="$(git -C "$repo" rev-parse HEAD)"
     # run_claude は、status を、進める向きには、変えない。前の回の next を、残さない。
     status=continue
-    run_claude "implement-$n" implement "/slice implement next"
+    run_claude "implement-$n" implement "/slice implement next" "$extra"
     [[ "$status" == next ]] || break
     if [[ "$(git -C "$repo" rev-parse HEAD)" == "$head" ]]; then
       status=stop
@@ -396,7 +409,7 @@ run_revise() {
   local stage="$1" today who
   [[ "$stage" =~ ^($stages)$ ]] || die "指摘の反映の工程が、正しくありません: $stage"
   today="$(TZ="$(jq -r '.timezone' "$config")" date +%F)"
-  if [[ "${RELAY_JUDGE:-false}" == true ]]; then
+  if [[ "${RELAY_AUTO:-false}" == true ]]; then
     run_judged_revise "$stage" "$today"
     return 0
   fi

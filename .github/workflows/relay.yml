@@ -148,7 +148,7 @@ jobs:
       stage: spec
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-spec.outputs.report }}
-      judge: ${{ inputs.mode == 'auto' }}
+      auto: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -200,7 +200,7 @@ jobs:
       stage: adr
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-adr.outputs.report }}
-      judge: ${{ inputs.mode == 'auto' }}
+      auto: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -252,7 +252,7 @@ jobs:
       stage: design
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-design.outputs.report }}
-      judge: ${{ inputs.mode == 'auto' }}
+      auto: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
@@ -269,6 +269,7 @@ jobs:
       section: implement
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       gate: ${{ inputs.mode == 'step' && inputs.from != 'implement' }}
+      auto: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
       timeout: 300
@@ -304,7 +305,7 @@ jobs:
       stage: implement
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-implement.outputs.report }}
-      judge: ${{ inputs.mode == 'auto' }}
+      auto: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
     secrets:
