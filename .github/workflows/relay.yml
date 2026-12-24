@@ -4,9 +4,10 @@
 # 対象は、仕様作成から、Draft のプルリクエストの作成までである。動作検証、完了の処理(finish)、マージは、
 # 含まない。順は、.claude/skills/slice/SKILL.md の通りである。
 # 1つのセクションを、1つのジョブで行う(relay-section.yml)。セッションは、ジョブごとに、新しく始まる。
-# レビューの指摘の反映(revise)の前では、モードに依らず、開発者の承認を待つ。承認のコメントが、
+# レビューの指摘の反映(revise)の前では、step と nonstop では、開発者の承認を待つ。承認のコメントが、
 # `/slice revise` に渡す、開発者の判断になる。コメントがない場合は、反映を行わずに進む。
 # 仕様のレビューの後の承認は、仕様を確定とする判断を兼ねる(コメントがなくても、確定とする。.github/relay/README.md)。
+# auto では、承認を待たない。レビューの後の判断を、AIが行う(/slice judge)。
 #
 # このワークフローは、秘密(CLAUDE_CODE_OAUTH_TOKEN)を使い、スライスのブランチへプッシュする。
 # プルリクエストでの検査(check.yml)には、秘密も、書き込む権限も、加えない。
@@ -38,12 +39,13 @@ on:
           - review-implement
           - pr
       mode:
-        description: "step: セクションごとに、承認を待つ。nonstop: 指摘の反映の前だけで、承認を待つ"
+        description: "step: セクションごとに、承認を待つ。nonstop: 指摘の反映の前だけで、承認を待つ。auto: 承認を待たず、レビューの後の判断も、AIが行う"
         type: choice
         default: step
         options:
           - step
           - nonstop
+          - auto
       models:
         description: "モデルと effort の上書き(例: implement=claude-fable-5-2:high default=:medium)"
         type: string
@@ -130,7 +132,8 @@ jobs:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
-  # レビューを行った場合に、続けて行う。開発者の承認を待ち、承認のコメントを、開発者の判断として渡す。
+  # レビューを行った場合に、続けて行う。開発者の承認を待ち、承認のコメントを、開発者の判断として渡す
+  # (auto では、待たずに、AIの判断を渡す)。
   # この承認は、仕様を確定とする判断を兼ねる。
   revise-spec:
     needs: [prepare, spec, review-spec]
@@ -144,8 +147,10 @@ jobs:
       stage: spec
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-spec.outputs.report }}
+      judge: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
+      timeout: ${{ inputs.mode == 'auto' && 180 || 120 }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -195,8 +200,10 @@ jobs:
       stage: adr
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-adr.outputs.report }}
+      judge: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
+      timeout: ${{ inputs.mode == 'auto' && 180 || 120 }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -233,7 +240,8 @@ jobs:
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
-  # レビューを行った場合に、続けて行う。開発者の承認を待ち、承認のコメントを、開発者の判断として渡す。
+  # レビューを行った場合に、続けて行う。開発者の承認を待ち、承認のコメントを、開発者の判断として渡す
+  # (auto では、待たずに、AIの判断を渡す)。
   revise-design:
     needs: [prepare, spec, review-spec, revise-spec, adr, review-adr, revise-adr, design, review-design]
     if: ${{ !failure() && !cancelled() && contains(needs.prepare.outputs.run, ',review-design,') }}
@@ -246,8 +254,10 @@ jobs:
       stage: design
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-design.outputs.report }}
+      judge: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
+      timeout: ${{ inputs.mode == 'auto' && 180 || 120 }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
@@ -297,8 +307,10 @@ jobs:
       stage: implement
       branch: ${{ needs.spec.outputs.branch || inputs.branch }}
       review_report: ${{ needs.review-implement.outputs.report }}
+      judge: ${{ inputs.mode == 'auto' }}
       models: ${{ inputs.models }}
       artifact: ${{ inputs.artifact }}
+      timeout: ${{ inputs.mode == 'auto' && 180 || 120 }}
     secrets:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 

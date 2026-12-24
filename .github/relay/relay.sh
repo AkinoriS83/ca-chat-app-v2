@@ -24,7 +24,7 @@ order=(spec review-spec adr review-adr design review-design implement review-imp
 stages='spec|adr|design|implement'
 
 # モデルの設定を引く名前(スキルのセクションの名前)。
-model_keys='default|spec|adr|design|implement|review|revise|pr'
+model_keys='default|spec|adr|design|implement|review|judge|revise|pr'
 
 # 報告の、進めるかどうかの行(system-prompt.md が求める)。
 relay_line='^[[:space:]`*]*RELAY:[[:space:]]*(continue|next|stop)[[:space:]`*]*$'
@@ -128,16 +128,17 @@ cmd_plan() {
     valid_branch "$branch" || die "from が spec でない場合は、branch に、スライスのブランチを指定します(例: feature/profile)"
     [[ -z "$target" ]] || die "target を指定するのは、from が spec の場合だけです"
   fi
-  [[ "$mode" == step || "$mode" == nonstop ]] || die "mode の値が、正しくありません: $mode"
+  [[ "$mode" =~ ^(step|nonstop|auto)$ ]] || die "mode の値が、正しくありません: $mode"
   check_models
   [[ "${RELAY_HAS_TOKEN:-}" == true ]] \
     || die "秘密 CLAUDE_CODE_OAUTH_TOKEN が、登録されていません。.github/relay/README.md「準備(GitHub の側の設定)」の通りに、設定します"
 
   # 止めるモードでは、2つめからのセクションの前で、環境 relay-step の承認を待つ。
   [[ "$mode" != step || "$count" -le 1 ]] || require_reviewers relay-step
-  # 指摘の反映の前では、モードに依らず、環境 relay-revise-<工程> の承認を待つ(開発者の判断を、コメントで受け取る)。
+  # 指摘の反映の前では、環境 relay-revise-<工程> の承認を待つ(開発者の判断を、コメントで受け取る)。
+  # auto では、AIが判断するため、待たない。
   for stage in ${stages//|/ }; do
-    [[ "$run" != *",review-$stage,"* ]] || require_reviewers "relay-revise-$stage"
+    [[ "$mode" == auto || "$run" != *",review-$stage,"* ]] || require_reviewers "relay-revise-$stage"
   done
 
   output run "$run"
@@ -149,6 +150,7 @@ cmd_plan() {
   fi
   note "- 行うセクション: \`${run//,/ }\`(レビューの後に、指摘の反映を行う)"
   note "- モード: \`$mode\`"
+  [[ "$mode" != auto ]] || note "- **レビューの後の判断は、開発者の承認を待たずに、AIが行います。**"
   note "- モデルの上書き: \`${RELAY_MODELS:-(なし)}\`"
   note "- セッションの流れの保存(artifact): \`${RELAY_ARTIFACT:-false}\`"
 }
@@ -382,6 +384,57 @@ run_implement() {
   done
 }
 
+# レビューの報告を、指摘の反映と判断のセッションに渡す形で、出力する。
+# 進めるかどうかの行は、レビューのセッションのものである。渡す報告には、残さない。
+print_review_report() {
+  echo "# レビューの報告"
+  echo
+  grep -v -E "$relay_line" <<< "$RELAY_REVIEW_REPORT" || true
+  echo
+}
+
+# auto で、レビューの後の判断と、指摘の反映を行う。判断(`/slice judge`)と、反映(`/slice revise`)は、別の
+# セッションである。判断の決まりは、.claude/skills/slice/sections/judge.md「リレーの auto で呼ばれた場合」にある。
+# 判断が、進めないと報告した場合は、反映を行わない。
+# 結果: $out/judge-<工程>.md(判断の報告)、$out/revise-<工程>.md(反映の報告)。
+run_judge_and_revise() {
+  local stage="$1" today="$2" head
+  [[ -n "${RELAY_REVIEW_REPORT:-}" ]] || die "レビューの報告が、渡されていません"
+  {
+    echo "\`/slice judge\` に渡す、レビューの報告(工程は、\`$stage\`)です。リレーの \`auto\` で呼んでいます。\`judge.md\`「リレーの auto で呼ばれた場合」に従って、報告のすべての番号に、判断を示してください。"
+    echo
+    print_review_report
+  } > "$out/judge-input-$stage.md"
+
+  head="$(git -C "$repo" rev-parse HEAD)"
+  run_claude "judge-$stage" judge "/slice judge $out/judge-input-$stage.md"
+  if [[ "$(git -C "$repo" rev-parse HEAD)" != "$head" || -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]]; then
+    status=stop
+    note "**判断のセッションが、ファイルを変えました。指摘の反映に、進めません。**"
+  fi
+  [[ "$status" == continue ]] || return 0
+
+  {
+    echo "\`/slice revise\` に渡す、レビューの報告(工程は、\`$stage\`)と、AIの判断です。"
+    echo
+    print_review_report
+    echo "# AIの判断"
+    echo
+    echo "開発者は、リレーを \`auto\` で起こすことで、レビューの後の判断を、AIに任せました(\`.github/relay/README.md\`「AIに、判断を任せる」)。次は、\`/slice judge\` のセッションが、$today に示した判断です。開発者が選んだものと同じに扱い、反映すると判断された指摘と、選ばれた案だけを、反映してください。"
+    echo
+    echo "- 成果物には、「開発者の判断」と書かず、「AIの判断($today、リレー)」と書く。「開発者の確認が要る点」の回答も、同じである。"
+    echo "- 対応が分からない判断と、箇所が現在の内容と合わない指摘は、反映せずに、報告に挙げる。そのために、止まらない。"
+    echo "- コミットの本文に、反映した指摘に加えて、確かめたい判断への、AIの判断(選んだ案と、確かさ)と、反映しなかった指摘の番号と理由を書く。開発者が、プルリクエストで、確かめるためである。"
+    echo "- 反映するものがない場合は、コミットせずに、その旨を報告する。"
+    if [[ "$stage" == spec ]]; then
+      echo "- 反映した上で、仕様を確定とする。反映するものがない場合も、確定とする(\`/slice revise 確定\` と同じ)。"
+    fi
+    echo
+    grep -v -E "$relay_line" "$out/judge-$stage.md" || true
+  } > "$out/revise-input-$stage.md"
+  run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
+}
+
 # レビューの指摘の反映を行う。レビューとは、別のジョブの、新しいセッションである(間に、開発者の承認を待つため、
 # レビューのセッションを、続けられない)。レビューの報告と、開発者の判断(承認のコメント)を、ファイルで渡す。
 # 仕様(spec)では、承認が、仕様を確定とする判断を兼ねる(README.md「レビューの指摘に、判断を示す」)。
@@ -390,6 +443,12 @@ run_revise() {
   local stage="$1" today who
   [[ "$stage" =~ ^($stages)$ ]] || die "指摘の反映の工程が、正しくありません: $stage"
   today="$(TZ="$(jq -r '.timezone' "$config")" date +%F)"
+
+  if [[ "${RELAY_JUDGE:-}" == true ]]; then
+    run_judge_and_revise "$stage" "$today"
+    return 0
+  fi
+
   who="開発者(GitHub の利用者 \`${RELAY_APPROVER:-不明}\`)"
 
   if [[ -z "${RELAY_REVISE//[[:space:]]/}" ]]; then
@@ -409,11 +468,7 @@ run_revise() {
   {
     echo "\`/slice revise\` に渡す、レビューの報告(工程は、\`$stage\`)と、開発者の判断です。"
     echo
-    echo "# レビューの報告"
-    echo
-    # 進めるかどうかの行は、レビューのセッションのものである。渡す報告には、残さない。
-    grep -v -E "$relay_line" <<< "$RELAY_REVIEW_REPORT" || true
-    echo
+    print_review_report
     echo "# 開発者の判断"
     echo
     echo "次は、${who}が、$today に、リレーの承認のコメントとして示した判断です。反映するのは、ここで選ばれた指摘に限ります。"
