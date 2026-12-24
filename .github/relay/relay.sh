@@ -43,6 +43,19 @@ note() {
   printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"
 }
 
+# 報告を、ジョブのログにも出す。要約は、API では取得できず、ログは、`gh run view --log` で読めるためである。
+# 報告の中の、ワークフローのコマンドの形の行(`::error::` など)が、実行されないように、出す間は止める。
+log_report() {
+  local token
+  token="$(openssl rand -hex 16)"
+  echo "::group::報告($1)"
+  echo "::stop-commands::$token"
+  cat "$2"
+  echo
+  echo "::$token::"
+  echo "::endgroup::"
+}
+
 output() {
   printf '%s=%s\n' "$1" "$2" >> "${GITHUB_OUTPUT:-/dev/stdout}"
 }
@@ -304,6 +317,7 @@ run_claude() {
   note ""
   denials="$(jq -r -s '[.[].permission_denials[]?] | unique_by(.tool_use_id) | length' "$results")"
   cat "$report" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"
+  log_report "$name" "$report"
   note ""
   [[ "$denials" == 0 ]] || note "> 許可されなかった操作が、${denials}件ありました。"
 

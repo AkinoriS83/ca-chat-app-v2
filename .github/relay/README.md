@@ -8,7 +8,7 @@
 |---|---|
 | spec | `main` から、`/slice spec <対象>` を行う。セッションが作ったブランチ(`feature/<名前>`)を、プッシュする。後のジョブは、このブランチで行う |
 | adr、design | `/slice adr`、`/slice design` を、それぞれ、1つのセッションで行い、コミットを、スライスのブランチへプッシュする。起こすADRがない場合、adr は、コミットせず、review-adr と revise-adr は、行わない |
-| review-spec、review-adr、review-design、review-implement | `/slice review <工程>` を行う。報告は、実行の記録(ジョブの要約)に載る。コミットしない |
+| review-spec、review-adr、review-design、review-implement | `/slice review <工程>` を行う。報告は、実行の記録(ジョブの要約)と、ジョブのログに載る。コミットしない |
 | revise-spec、revise-adr、revise-design、revise-implement | レビューに続けて、**開発者の承認を待つ**。承認のコメントを、開発者の判断として、レビューの報告とともに、`/slice revise` に渡し、プッシュする(下の「レビューの指摘に、判断を示す」) |
 | implement | 詳細設計の「実装の順序」の手順ごとに、新しいセッションで、`/slice implement next` を行う。残っている手順がなくなったら、コミットを、まとめてプッシュする |
 | pr | Draft のプルリクエストを作る(`/slice pr`) |
