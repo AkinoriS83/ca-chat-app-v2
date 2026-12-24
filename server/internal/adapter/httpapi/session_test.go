@@ -410,6 +410,7 @@ func TestStream_NoticeIsWrittenAndConnectionClosed(t *testing.T) {
 	// 知らせの後のメッセージは、書かない。
 	sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: 2, SenderID: "alice", Body: "知らせの後"})
 	sink.DeliverPresence(inport.PresenceOutput{UserID: "alice", Online: true, Seq: 1}) // PS-14
+	sink.DeliverProfile(inport.NumberedProfileOutput{Seq: 1})                          // PF-15
 
 	_, data, err := conn.Read(ctx)
 	if err != nil {
@@ -442,6 +443,7 @@ func TestStreamSink_NoticeStopsDelivery(t *testing.T) {
 	}
 	sink.Deliver(inport.MessageOutput{Position: 2})
 	sink.DeliverPresence(inport.PresenceOutput{UserID: "alice"})
+	sink.DeliverProfile(inport.NumberedProfileOutput{Seq: 1})
 	if len(sink.queue) != 1 {
 		t.Errorf("知らせの後に届いたものを、待ち行列に入れた: %d", len(sink.queue))
 	}

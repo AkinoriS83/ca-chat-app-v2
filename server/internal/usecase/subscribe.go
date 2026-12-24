@@ -104,6 +104,16 @@ func (s *sessionSink) DeliverPresence(p domain.UserPresence) {
 	s.sink.DeliverPresence(toPresenceOutput(p))
 }
 
+// DeliverProfile は、プロフィールの変更を、ハンドラーの口へ渡す。有効期限の扱いは、Deliver と同じである(PF-15)。
+// 見せてよい相手かどうかは、宛先を引く時点で判定しており(EditProfile)、引き直さない。
+func (s *sessionSink) DeliverProfile(user domain.User) {
+	if !s.now().Before(s.expiresAt) {
+		s.SessionInvalidated()
+		return
+	}
+	s.sink.DeliverProfile(toNumberedProfileOutput(user))
+}
+
 // SessionInvalidated は、ログイン状態が無効になったことを、ハンドラーの口へ知らせる。
 func (s *sessionSink) SessionInvalidated() {
 	s.notified.Do(func() { s.sink.Notify(inport.NoticeSessionInvalidated) })

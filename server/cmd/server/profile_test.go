@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 const (
@@ -22,6 +24,16 @@ func (tb *tab) wantProfile(want profile) {
 	if got := tb.b.openTab().me; got != want {
 		tb.b.a.t.Errorf("プロフィールが違う: got %+v, want %+v", got, want)
 	}
+}
+
+// nextProfile は、配信の接続に、次に届いた、プロフィールの変更を返す。ほかのもの(プレゼンスの変化を除く)が、先に届けば、失敗とする。
+func nextProfile(t *testing.T, conn *websocket.Conn) profile {
+	t.Helper()
+	f := nextButPresence(t, conn)
+	if f.Type != "profile" {
+		t.Fatalf("プロフィールの変更ではないものが、届いた: %+v", f)
+	}
+	return f.Profile
 }
 
 // PF-01、PF-02: 一方だけ、または、両方を書き換えられる。番号は、変更のたびに、1つ進む。起動し直した後も、残る。
@@ -253,11 +265,67 @@ func TestProfileEdit_Unchanged(t *testing.T) {
 	alice.wantProfile(want)
 }
 
+// PF-08、PF-09、PF-11、PF-13、PF-15: 変更は、本人と、会話が成立している相手の、接続中の、すべての接続に届く。
+// 会話が成立していない利用者には、届かず、成立した後の変更が、届く。ログアウトした接続には、届かない。
+func TestProfileEdit_Delivered(t *testing.T) {
+	a := startApp(t)
+	alice, bob := pair(a)
+	carol := a.user("carol", "キャロル")
+	bobOther := a.browser().login("bob@example.com", secretOf+"bob")
+	aliceConns := []*websocket.Conn{alice.stream(), a.browser().login("alice@example.com", secretOf+"alice").stream()}
+	bobConn, bobOtherConn, carolConn := bob.stream(), bobOther.stream(), carol.stream()
+	wantAll := func(want profile, conns ...*websocket.Conn) {
+		t.Helper()
+		for i, conn := range conns {
+			if got := nextProfile(t, conn); got != want {
+				t.Errorf("接続%d に届いた変更が違う: got %+v, want %+v", i, got, want)
+			}
+		}
+	}
+
+	wantAll(alice.edit("new_alice", "新しいアリス"), append(aliceConns, bobConn, bobOtherConn)...)
+
+	// キャロルが、最初のメッセージを送る。キャロルに、先に届くものは、自分のメッセージであり、変更は、届いていない。
+	carol.send(alice.me.ID, id2, "はじめまして")
+	for _, conn := range append(aliceConns, carolConn) {
+		if f := nextButPresence(t, conn); f.Type != "message" {
+			t.Errorf("メッセージより先に、届いた: %+v", f)
+		}
+	}
+	bobOther.logout().want(t, 200, `{}`)
+	wantNoticeThenClosed(t, bobOtherConn)
+	wantAll(alice.edit("newer_alice", "新しいアリス"), append(aliceConns, bobConn, carolConn)...)
+}
+
+// PF-03、PF-04、PF-05、PF-06: 何も変えない求めと、拒否された求めでは、本人にも、相手にも、何も届かない。
+func TestProfileEdit_NothingDeliveredWithoutChange(t *testing.T) {
+	a := startApp(t)
+	alice, bob := pair(a)
+	conns := []*websocket.Conn{alice.stream(), a.browser().login("alice@example.com", secretOf+"alice").stream(), bob.stream()}
+
+	alice.edit("ALICE_01", " アリス ")
+	alice.editRaw("al", "新しいアリス").want(t, 422, handleInvalidBody)
+	for range 9 {
+		alice.editRaw("bob_01", "新しいアリス").want(t, 409, handleTakenBody)
+	}
+	alice.editRaw("new_alice", "新しいアリス").want(t, 429, rateLimitedBody)
+
+	// 変更は、応答より先に、待ち行列に入る。後から送ったメッセージが、先に届けば、変更は、届いていない。
+	bob.send(alice.me.ID, id2, "後のメッセージ")
+	for i, conn := range conns {
+		if f := nextButPresence(t, conn); f.Type != "message" {
+			t.Errorf("接続%d に、変更が届いた: %+v", i, f)
+		}
+	}
+}
+
 // PF-07: 2つの端末から、同時に、異なる値で求めても、保存されるのは、一方の求めの組であり、番号は、2つ進む。
+// 本人と相手に届いた変更のうち、番号の最も大きいものが、保管されたものと一致する。
 func TestProfileEdit_ConcurrentSameUser(t *testing.T) {
 	a := startFileApp(t)
-	alice := a.user("alice", "アリス")
+	alice, bob := pair(a)
 	other := a.browser().login("alice@example.com", secretOf+"alice")
+	conns := []*websocket.Conn{alice.stream(), bob.stream()}
 	for round := range 4 {
 		inputs := [2][2]string{{fmt.Sprintf("first_%d", round), fmt.Sprintf("一方%d", round)}, {fmt.Sprintf("second_%d", round), fmt.Sprintf("他方%d", round)}}
 		got := together(
@@ -286,6 +354,16 @@ func TestProfileEdit_ConcurrentSameUser(t *testing.T) {
 		}
 		if matched != 1 {
 			t.Errorf("保管されたプロフィールが、一方の求めの組でない: %+v / %+v", saved, got)
+		}
+		// 届く順は、定まらない。届いた2つのうち、番号の大きいものが、保管されたものである。
+		for i, conn := range conns {
+			latest := nextProfile(t, conn)
+			if second := nextProfile(t, conn); second.Seq > latest.Seq {
+				latest = second
+			}
+			if latest != saved {
+				t.Errorf("接続%d に届いた、番号の最も大きい変更が、保管と違う: got %+v, want %+v", i, latest, saved)
+			}
 		}
 	}
 }

@@ -688,6 +688,11 @@ type deliveredPresence struct {
 	presence   domain.UserPresence
 }
 
+type deliveredProfile struct {
+	recipients []domain.UserID
+	user       domain.User
+}
+
 type endedCall struct {
 	user    domain.UserID
 	session domain.SessionMark
@@ -701,6 +706,7 @@ type fakeDelivery struct {
 
 	delivered    []delivered
 	presences    []deliveredPresence
+	profiles     []deliveredProfile
 	states       map[domain.UserID]domain.Presence
 	registered   map[domain.UserID][]outport.MessageSink
 	sessions     []domain.SessionMark // 登録に結び付けた、ログイン状態
@@ -749,6 +755,11 @@ func (f *fakeDelivery) DeliverPresence(recipients []domain.UserID, p domain.User
 	f.presences = append(f.presences, deliveredPresence{recipients: recipients, presence: p})
 }
 
+func (f *fakeDelivery) DeliverProfile(recipients []domain.UserID, user domain.User) {
+	*f.calls = append(*f.calls, "delivery.profile")
+	f.profiles = append(f.profiles, deliveredProfile{recipients: recipients, user: user})
+}
+
 func (f *fakeDelivery) Invalidate(user domain.UserID, session domain.SessionMark, step outport.PresenceStep) (domain.Presence, bool) {
 	*f.calls = append(*f.calls, "delivery.invalidate")
 	f.ended = append(f.ended, endedCall{user: user, session: session})
@@ -782,6 +793,7 @@ func (f *fakeDelivery) Presences(users []domain.UserID) map[domain.UserID]domain
 type fakeSink struct {
 	got       []inport.MessageOutput
 	presences []inport.PresenceOutput
+	profiles  []inport.NumberedProfileOutput
 	notices   []inport.Notice
 }
 
@@ -789,6 +801,9 @@ func (f *fakeSink) Deliver(out inport.MessageOutput) { f.got = append(f.got, out
 func (f *fakeSink) Notify(n inport.Notice)           { f.notices = append(f.notices, n) }
 func (f *fakeSink) DeliverPresence(out inport.PresenceOutput) {
 	f.presences = append(f.presences, out)
+}
+func (f *fakeSink) DeliverProfile(out inport.NumberedProfileOutput) {
+	f.profiles = append(f.profiles, out)
 }
 
 type fixture struct {
@@ -904,7 +919,7 @@ func (fx *fixture) completeContactChange() *CompleteContactChange {
 }
 
 func (fx *fixture) editProfile() *EditProfile {
-	return NewEditProfile(fx.sessions, fx.accounts, fx.limiter, fx.recorder, fx.clock.now)
+	return NewEditProfile(fx.sessions, fx.accounts, fx.limiter, fx.conversations, fx.delivery, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) advancePresence() *AdvancePresence {

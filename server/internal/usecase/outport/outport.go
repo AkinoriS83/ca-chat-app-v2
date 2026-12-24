@@ -243,6 +243,7 @@ const (
 	EventRateLimited                                 // 上限の超過
 	EventGuidanceFailed                              // 案内の送信の失敗
 	EventPresenceDeliveryFailed                      // プレゼンスの変化を届ける処理の失敗(PS-15)
+	EventProfileDeliveryFailed                       // プロフィールの変更を届ける処理の失敗(PF-19)
 	EventSecretResetCompleted                        // 秘密の再設定の完了
 	EventSecretResetRejected                         // 無効な、再設定の資格を示した要求の拒否
 	EventSecretChanged                               // 秘密の変更
@@ -258,7 +259,7 @@ type Event struct {
 	Source string        // 送信元。要求に依らない出来事では、空
 	User   domain.UserID // 分かる場合。分からない場合は、空
 	Limit  string        // 上限の超過の場合の、上限の名前
-	Err    error         // 処理の失敗(案内の送信、プレゼンスの変化を届ける処理)の場合の、エラー
+	Err    error         // 処理の失敗(案内の送信、プレゼンスの変化かプロフィールの変更を届ける処理)の場合の、エラー
 }
 
 // EventRecorder は、出来事を記録する。
@@ -273,6 +274,8 @@ type MessageSink interface {
 	Deliver(msg domain.Message)
 	// DeliverPresence は、ほかの利用者のプレゼンスの変化を届ける。
 	DeliverPresence(p domain.UserPresence)
+	// DeliverProfile は、本人か、ほかの利用者の、プロフィールの変更を届ける。user は、変更後のものである。
+	DeliverProfile(user domain.User)
 	// SessionInvalidated は、ログイン状態が無効になったことを届ける。
 	SessionInvalidated()
 }
@@ -300,6 +303,8 @@ type DeliveryRegistry interface {
 	Deliver(recipients []domain.UserID, msg domain.Message)
 	// DeliverPresence は、宛先の利用者に結び付いた、すべての口へ、プレゼンスの変化を渡す。失敗を返さない。
 	DeliverPresence(recipients []domain.UserID, p domain.UserPresence)
+	// DeliverProfile は、宛先の利用者に結び付いた、すべての口へ、user のプロフィールの変更を渡す。失敗を返さない。
+	DeliverProfile(recipients []domain.UserID, user domain.User)
 	// Invalidate は、session に結び付いた、すべての口へ、無効になったことを届けて、登録を解除し、user の状態に、step を当てる。
 	// user は、session の利用者である。口がない場合も、step を当てる。
 	Invalidate(user domain.UserID, session domain.SessionMark, step PresenceStep) (after domain.Presence, changed bool)

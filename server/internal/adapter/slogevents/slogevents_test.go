@@ -47,6 +47,9 @@ func TestRecord_Fields(t *testing.T) {
 		// PS-15: 要求に依らない出来事では、送信元がない。
 		{outport.Event{Kind: outport.EventPresenceDeliveryFailed, Err: errors.New("引けなかった")},
 			[]string{"time=", "event=presence_delivery_failed", "level=ERROR", "引けなかった"}, []string{"source=", "user_id=", "limit="}},
+		// PF-19
+		{outport.Event{Kind: outport.EventProfileDeliveryFailed, Err: errors.New("引けなかった")},
+			[]string{"time=", "event=profile_delivery_failed", "level=ERROR", "引けなかった"}, []string{"source=", "user_id=", "limit="}},
 	}
 	for _, tt := range tests {
 		got := record(tt.event)

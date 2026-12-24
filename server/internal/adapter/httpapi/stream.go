@@ -25,12 +25,12 @@ func streamCaller(r *http.Request) inport.Caller {
 // streamQueueSize は、端末へ届ける口が持つ、待ち行列の大きさ。
 //
 // 想定規模の、通常のやり取りでは、いっぱいにならず、書き込みが進まない接続が、メモリに持つ量に、
-// 上限(メッセージと、プレゼンスの変化を合わせて、64件)を置ける値として、置く(計測は、していない)。
+// 上限(メッセージ、プレゼンスの変化、プロフィールの変更を合わせて、64件)を置ける値として、置く(計測は、していない)。
 const streamQueueSize = 64
 
 // streamSink は、配信の接続ごとの、端末へ届ける口(inport.DeliverySink の実装)。
 type streamSink struct {
-	queue           chan any      // 書き込むもの(streamFrame か、presenceFrame)。届いた順に入れる
+	queue           chan any      // 書き込むもの(streamFrame、presenceFrame、profileFrame のいずれか)。届いた順に入れる
 	overflow        chan struct{} // 待ち行列が、あふれたときに閉じる
 	once            sync.Once
 	invalidated     chan struct{} // ログイン状態が無効になった知らせを、受けたときに閉じる
@@ -61,12 +61,17 @@ func (s *streamSink) DeliverPresence(out inport.PresenceOutput) {
 	s.enqueue(presenceFrame{Type: "presence", Presence: toPresenceJSON(out)})
 }
 
+// DeliverProfile は、プロフィールの変更を、メッセージと同じ待ち行列に入れる。待たない。いっぱいの場合の扱いも、同じである。
+func (s *streamSink) DeliverProfile(out inport.NumberedProfileOutput) {
+	s.enqueue(profileFrame{Type: "profile", Profile: toNumberedProfileJSON(out)})
+}
+
 func (s *streamSink) enqueue(frame any) {
 	select {
 	case <-s.overflow:
 		return
 	case <-s.invalidated:
-		// 知らせの後に届いたものは、渡さない(RL-18、PS-14)。
+		// 知らせの後に届いたものは、渡さない(RL-18、PS-14、PF-15)。
 		return
 	default:
 	}
@@ -106,7 +111,7 @@ const (
 	streamPingTimeout  = 15 * time.Second
 )
 
-// handleStream は、配信の接続(WebSocket)を開き、接続が閉じるまで、メッセージと、プレゼンスの変化を書き込む。
+// handleStream は、配信の接続(WebSocket)を開き、接続が閉じるまで、メッセージ、プレゼンスの変化、プロフィールの変更を書き込む。
 func (h *Handler) handleStream(w http.ResponseWriter, r *http.Request) {
 	// 1. 端末へ届ける口を作る。
 	sink := newStreamSink()

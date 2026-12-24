@@ -376,6 +376,49 @@ func TestStreamSink_PresenceOverflow(t *testing.T) {
 	}
 }
 
+// PF-08、PF-15: 変更を、メッセージと、届いた順に書き込む。項目は、ID、識別名、表示名、番号だけである。
+func TestStream_DeliversProfileInOrder(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testContext(t)
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?mark=mark-bob")
+	sink := fx.subscribe.waitSink(t, 0)
+
+	sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: 1})
+	sink.DeliverProfile(inport.NumberedProfileOutput{
+		Profile: inport.ProfileOutput{ID: "alice", Handle: "new_alice", DisplayName: "新しいアリス"}, Seq: 2,
+	})
+	if _, data, err := conn.Read(ctx); err != nil || !strings.HasPrefix(string(data), `{"type":"message",`) {
+		t.Fatalf("1件目が違う: %s %v", data, err)
+	}
+	_, data, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"type":"profile","profile":{"id":"alice","handle":"new_alice","displayName":"新しいアリス","seq":2}}`
+	if string(data) != want {
+		t.Errorf("変更の形が違う:\n got %s\nwant %s", data, want)
+	}
+}
+
+// PF-19: 変更で、待ち行列があふれた場合も、メッセージと同じく、配信をやめる。
+func TestStreamSink_ProfileOverflow(t *testing.T) {
+	sink := newStreamSink()
+	for i := range streamQueueSize {
+		sink.DeliverProfile(inport.NumberedProfileOutput{Seq: int64(i)})
+	}
+	select {
+	case <-sink.overflow:
+		t.Fatal("待ち行列の大きさまでで、あふれた")
+	default:
+	}
+	sink.DeliverProfile(inport.NumberedProfileOutput{})
+	select {
+	case <-sink.overflow:
+	default:
+		t.Fatal("あふれたことが、記録されていない")
+	}
+}
+
 // PS-03: ping に応えない接続を、間隔と、待つ時間の和のうちに閉じ、登録を解除する。
 // 応答を待つ間も、メッセージと、合図の書き込みを、止めない。
 func TestStream_ClosesUnresponsiveConnection(t *testing.T) {

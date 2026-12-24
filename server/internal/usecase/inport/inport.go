@@ -336,6 +336,7 @@ const (
 type DeliverySink interface {
 	Deliver(out MessageOutput)
 	DeliverPresence(out PresenceOutput)
+	DeliverProfile(out NumberedProfileOutput)
 	Notify(n Notice)
 }
 

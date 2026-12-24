@@ -13,22 +13,27 @@ import (
 
 // EditProfile は、ログインしている利用者の、識別名と表示名を書き換える(UC-05)。
 type EditProfile struct {
-	sessions outport.SessionStore
-	accounts outport.AccountStore
-	limiter  outport.RateLimiter
-	events   outport.EventRecorder
-	now      func() time.Time
+	sessions      outport.SessionStore
+	accounts      outport.AccountStore
+	limiter       outport.RateLimiter
+	conversations outport.ConversationDirectory
+	delivery      outport.DeliveryRegistry
+	events        outport.EventRecorder
+	now           func() time.Time
 }
 
 var _ inport.EditProfile = (*EditProfile)(nil)
 
 // NewEditProfile は、EditProfile を作る。
 func NewEditProfile(sessions outport.SessionStore, accounts outport.AccountStore, limiter outport.RateLimiter,
-	events outport.EventRecorder, now func() time.Time) *EditProfile {
-	return &EditProfile{sessions: sessions, accounts: accounts, limiter: limiter, events: events, now: now}
+	conversations outport.ConversationDirectory, delivery outport.DeliveryRegistry, events outport.EventRecorder, now func() time.Time) *EditProfile {
+	return &EditProfile{
+		sessions: sessions, accounts: accounts, limiter: limiter,
+		conversations: conversations, delivery: delivery, events: events, now: now,
+	}
 }
 
-// Execute は、ログイン状態、入力の検証、上限、今の値との比較、識別名の重複の順に判定して、保存する(PF-D3)。
+// Execute は、ログイン状態、入力の検証、上限、今の値との比較、識別名の重複の順に判定して、保存し、変更を届ける(PF-D3、PF-D2)。
 //
 // 利用者の排他は、通さない。保存は、1つの文であり、同時の求めの前後は、保管先が決める(ADR-0029)。
 func (uc *EditProfile) Execute(ctx context.Context, in inport.EditProfileInput) (inport.NumberedProfileOutput, error) {
@@ -63,7 +68,7 @@ func (uc *EditProfile) Execute(ctx context.Context, in inport.EditProfileInput) 
 		return inport.NumberedProfileOutput{}, rateLimited(ctx, uc.events, in.Caller.Source, user.ID, exceeded)
 	}
 
-	// 3. 揃えた後の値が、どちらも今の値と同じであれば、保存せず、今のプロフィールを返す(PF-06)。
+	// 3. 揃えた後の値が、どちらも今の値と同じであれば、保存せず、届けず、今のプロフィールを返す(PF-06)。
 	//    今の値は、ログイン状態とともに引いたものである。引いた後に、同時の求めが保存した場合は、この求めが、先に行われた場合と、同じ結果になる。
 	if handle == user.Handle && displayName == user.DisplayName {
 		return toNumberedProfileOutput(user), nil
@@ -77,5 +82,27 @@ func (uc *EditProfile) Execute(ctx context.Context, in inport.EditProfileInput) 
 	case err != nil:
 		return inport.NumberedProfileOutput{}, fmt.Errorf("プロフィールを保存できなかった: %w", err)
 	}
-	return toNumberedProfileOutput(domain.User{ID: user.ID, Handle: handle, DisplayName: displayName, ProfileSeq: seq}), nil
+
+	// 5. 変更を届ける。届けられなくても、保存と、応答を、変えない(PF-19)。
+	edited := domain.User{ID: user.ID, Handle: handle, DisplayName: displayName, ProfileSeq: seq}
+	uc.deliver(ctx, edited)
+	return toNumberedProfileOutput(edited), nil
+}
+
+// deliver は、変更後のプロフィールを、本人と、その時点で、本人と会話が成立している利用者へ届ける(PF-08、PF-09、PF-15)。
+//
+// 相手を引けなかった場合は、記録して、本人にだけ届ける(PF-19)。記録には、利用者のIDと、送信元を添えない。
+// この失敗が起きるのは、保存が済んだ後だけであり、添えると、利用者が、いつ、プロフィールを変えたかが、ログに残る(PF-D4)。
+//
+// 変更は、既に保存されている。端末が、応答を待たずに接続を切っても、変更が届くように、ctx の取り消しを外して使う。
+func (uc *EditProfile) deliver(ctx context.Context, edited domain.User) {
+	ctx = context.WithoutCancel(ctx)
+	partners, err := uc.conversations.Partners(ctx, edited.ID)
+	if err != nil {
+		uc.events.Record(ctx, outport.Event{
+			Kind: outport.EventProfileDeliveryFailed, Err: fmt.Errorf("プロフィールの変更の宛先を、引けなかった: %w", err),
+		})
+		partners = nil
+	}
+	uc.delivery.DeliverProfile(append([]domain.UserID{edited.ID}, partners...), edited)
 }

@@ -169,6 +169,11 @@ type presenceFrame struct {
 	Presence presenceJSON `json:"presence"`
 }
 
+type profileFrame struct {
+	Type    string              `json:"type"`
+	Profile numberedProfileJSON `json:"profile"`
+}
+
 // noticeFrame は、配信の、種類だけを持つもの(知らせと、合図)。
 type noticeFrame struct {
 	Type string `json:"type"`

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -709,21 +710,30 @@ type frame struct {
 	Type     string   `json:"type"`
 	Message  message  `json:"message"`
 	Presence presence `json:"presence"`
+	Profile  profile  `json:"profile"`
 }
 
-// nextFrame は、配信の接続に、次に届いたものを返す。届いていることを示す合図(alive)と、
-// プレゼンスの変化は、読み飛ばす。プレゼンスを確かめるテストは、nextAnyFrame を使う。
+// nextFrame は、配信の接続に、次に届いたものを返す。届いていることを示す合図(alive)、プレゼンスの変化、
+// プロフィールの変更は、読み飛ばす。プレゼンスを確かめるテストは、nextAnyFrame を、変更を確かめるテストは、nextButPresence を使う。
 func nextFrame(t *testing.T, conn *websocket.Conn) frame {
 	t.Helper()
-	for {
-		if f := nextAnyFrame(t, conn); f.Type != "presence" {
-			return f
-		}
-	}
+	return readFrame(t, conn, "presence", "profile")
 }
 
-// nextAnyFrame は、配信の接続に、次に届いたものを返す。合図だけを、読み飛ばす。
+// nextAnyFrame は、配信の接続に、次に届いたものを返す。合図と、プロフィールの変更を、読み飛ばす。
 func nextAnyFrame(t *testing.T, conn *websocket.Conn) frame {
+	t.Helper()
+	return readFrame(t, conn, "profile")
+}
+
+// nextButPresence は、配信の接続に、次に届いたものを返す。合図と、プレゼンスの変化を、読み飛ばす。
+func nextButPresence(t *testing.T, conn *websocket.Conn) frame {
+	t.Helper()
+	return readFrame(t, conn, "presence")
+}
+
+// readFrame は、配信の接続に、次に届いたものを返す。合図と、skipped の種類のものを、読み飛ばす。
+func readFrame(t *testing.T, conn *websocket.Conn, skipped ...string) frame {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -736,7 +746,7 @@ func nextAnyFrame(t *testing.T, conn *websocket.Conn) frame {
 		if err := json.Unmarshal(data, &f); err != nil {
 			t.Fatalf("配信の形が違う: %s", data)
 		}
-		if f.Type != "alive" {
+		if f.Type != "alive" && !slices.Contains(skipped, f.Type) {
 			return f
 		}
 	}

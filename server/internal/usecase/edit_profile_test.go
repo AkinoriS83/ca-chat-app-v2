@@ -1,10 +1,12 @@
 package usecase
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
@@ -13,9 +15,10 @@ import (
 
 var profileEdits = domain.RateKey{Limit: domain.LimitProfileEditPerUser, Unit: "alice"}
 
-// editFixture は、アリスのプロフィールの番号が、3 であり、次の保存が、4 を返す。
+// editFixture は、アリスのプロフィールの番号が、3 であり、次の保存が、4 を返す。アリスは、ボブとキャロルと、会話が成立している。
 func editFixture() *fixture {
 	fx := newFixture()
+	fx.conversations.convs["alice"] = []domain.Conversation{{Partner: userByID("bob")}, {Partner: userByID("carol")}}
 	session := fx.sessions.rows[digestOf("cred-alice")]
 	session.User.ProfileSeq = 3
 	fx.sessions.rows[digestOf("cred-alice")] = session
@@ -27,11 +30,27 @@ func editInput(handle, displayName string) inport.EditProfileInput {
 	return inport.EditProfileInput{Caller: callerOf("alice"), Handle: handle, DisplayName: displayName}
 }
 
+// wantProfileDelivered は、want を、recipients へ、1度だけ届けたことを確かめる。
+func (fx *fixture) wantProfileDelivered(t *testing.T, want inport.NumberedProfileOutput, recipients ...domain.UserID) {
+	t.Helper()
+	if len(fx.delivery.profiles) != 1 {
+		t.Fatalf("届けた回数が違う: %+v", fx.delivery.profiles)
+	}
+	got := fx.delivery.profiles[0]
+	if !slices.Equal(got.recipients, recipients) || toNumberedProfileOutput(got.user) != want {
+		t.Errorf("届けたものが違う: got %+v, want %v %+v", got, recipients, want)
+	}
+}
+
 func aliceProfile(handle, displayName string, seq int64) inport.NumberedProfileOutput {
 	return inport.NumberedProfileOutput{Profile: inport.ProfileOutput{ID: "alice", Handle: handle, DisplayName: displayName}, Seq: seq}
 }
 
+// savedCalls は、保存して、届ける求めの、出力ポートの呼び出しの順。
+var savedCalls = []string{"limiter.take", "accounts.replaceProfile", "conversations.partners:alice", "delivery.profile"}
+
 // PF-01、PF-03、PF-05、PF-14: 上限を数えてから、ログイン状態の利用者の、揃えた2つの値を保存し、保存が返した番号とともに返す。
+// PF-08、PF-09: 保存の後に、返すものと同じプロフィールと番号を、本人と、会話が成立している相手へ届ける。
 // 利用者の排他を、通さず、変更を、記録しない(PF-16)。
 func TestEditProfile_Saves(t *testing.T) {
 	for name, tt := range map[string]struct {
@@ -52,8 +71,8 @@ func TestEditProfile_Saves(t *testing.T) {
 			if want := aliceProfile(tt.wantHandle, tt.wantDisplayName, 4); out != want {
 				t.Errorf("結果が違う: got %+v, want %+v", out, want)
 			}
-			if want := []string{"limiter.take", "accounts.replaceProfile"}; !slices.Equal(fx.calls, want) {
-				t.Errorf("呼び出しの順が違う: got %v, want %v", fx.calls, want)
+			if !slices.Equal(fx.calls, savedCalls) {
+				t.Errorf("呼び出しの順が違う: got %v, want %v", fx.calls, savedCalls)
 			}
 			if len(fx.limiter.taken) != 1 || !slices.Equal(fx.limiter.taken[0], []domain.RateKey{profileEdits}) {
 				t.Errorf("数えた単位が違う: %+v", fx.limiter.taken)
@@ -62,12 +81,13 @@ func TestEditProfile_Saves(t *testing.T) {
 			if !slices.Equal(fx.accounts.profileReplaces, []profileReplaceCall{want}) {
 				t.Errorf("保存が違う: %+v", fx.accounts.profileReplaces)
 			}
+			fx.wantProfileDelivered(t, out, "alice", "bob", "carol")
 			fx.wantRecorded(t)
 		})
 	}
 }
 
-// PF-06: 揃えた後の値が、どちらも今の値と同じ求めは、数えるが、保存せず、今のプロフィールと番号を返す。
+// PF-06: 揃えた後の値が、どちらも今の値と同じ求めは、数えるが、保存せず、届けず、今のプロフィールと番号を返す。
 func TestEditProfile_Unchanged(t *testing.T) {
 	for _, in := range [][2]string{{"alice_01", "アリス"}, {"ALICE_01", " アリス  "}} {
 		fx := editFixture()
@@ -157,5 +177,63 @@ func TestEditProfile_PortFailures(t *testing.T) {
 		if !slices.Equal(fx.calls, tt.wantCalls) {
 			t.Errorf("%s: 呼び出しの順が違う: got %v, want %v", name, fx.calls, tt.wantCalls)
 		}
+	}
+}
+
+// PF-16、PF-19: 相手を引けなかった場合は、利用者のIDと、送信元を添えずに記録し、本人にだけ届け、成功を返す。
+func TestEditProfile_PartnerLookupFailure(t *testing.T) {
+	failure := errors.New("障害")
+	fx := editFixture()
+	fx.conversations.err = failure
+	out, err := fx.editProfile().Execute(ctx, editInput("new_alice", "新しいアリス"))
+	if err != nil {
+		t.Fatalf("編集の結果が、変わった: %v", err)
+	}
+	if want := aliceProfile("new_alice", "新しいアリス", 4); out != want {
+		t.Errorf("結果が違う: got %+v, want %+v", out, want)
+	}
+	fx.wantProfileDelivered(t, out, "alice")
+	fx.wantRecorded(t, outport.Event{Kind: outport.EventProfileDeliveryFailed, Err: failure})
+}
+
+// 会話が成立している相手がいなくても、本人には届ける(PF-09)。要求が終わっていても、届ける。
+func TestEditProfile_DeliversAfterRequestEnds(t *testing.T) {
+	fx := editFixture()
+	fx.conversations.convs = nil
+	ended, end := context.WithCancel(ctx)
+	end()
+	conversations := &oneFailure{fakeConversations: fx.conversations}
+	uc := NewEditProfile(fx.sessions, fx.accounts, fx.limiter, conversations, fx.delivery, fx.recorder, fx.clock.now)
+	out, err := uc.Execute(ended, editInput("new_alice", "新しいアリス"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx.wantProfileDelivered(t, out, "alice")
+	if conversations.ctxErr != nil {
+		t.Errorf("終わった要求の取り消しを、引く操作に渡した: %v", conversations.ctxErr)
+	}
+}
+
+// PF-15: 包む口は、有効期限の時点から、変更を渡さず、無効を、1度だけ知らせる。
+func TestEditProfile_SinkStopsAtExpiry(t *testing.T) {
+	fx := editFixture()
+	sink := &fakeSink{}
+	if _, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("bob")}, sink); err != nil {
+		t.Fatal(err)
+	}
+	registered := fx.delivery.registered["bob"][0]
+	change := userByID("alice")
+	change.ProfileSeq = 7
+
+	fx.clock.at = t0.Add(domain.SessionTTL - time.Nanosecond)
+	registered.DeliverProfile(change)
+	if want := []inport.NumberedProfileOutput{aliceProfile("alice_01", "アリス", 7)}; !slices.Equal(sink.profiles, want) {
+		t.Errorf("渡した内容が違う: %+v", sink.profiles)
+	}
+	fx.clock.at = t0.Add(domain.SessionTTL)
+	registered.DeliverProfile(change)
+	registered.DeliverProfile(change)
+	if len(sink.profiles) != 1 || !slices.Equal(sink.notices, []inport.Notice{inport.NoticeSessionInvalidated}) {
+		t.Errorf("期限の後の扱いが違う: %+v %v", sink.profiles, sink.notices)
 	}
 }
