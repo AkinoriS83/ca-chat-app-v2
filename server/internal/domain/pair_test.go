@@ -28,6 +28,20 @@ func TestNewPair_Self(t *testing.T) {
 	}
 }
 
+func TestRestorePair_DoesNotValidate(t *testing.T) {
+	// 保管した順を、そのまま再現する。NewPair が作った値を、保管して再現すると、同じ値になる。
+	p, err := NewPair("bob", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := RestorePair(p.Low(), p.High()); got != p {
+		t.Errorf("保管した値から、同じ値を再現できていない: %v, %v", got, p)
+	}
+	if got := RestorePair("bob", "alice"); got.Low() != "bob" || got.High() != "alice" {
+		t.Errorf("渡した順が、そのまま再現されていない: low=%q high=%q", got.Low(), got.High())
+	}
+}
+
 func TestPair_Other(t *testing.T) {
 	p, err := NewPair("bob", "alice")
 	if err != nil {

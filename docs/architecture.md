@@ -103,7 +103,7 @@ e2e/                         E2Eテスト(Playwright)
 型と、検証の規則は、コードと、そのコメントにあります。型の作り方についての決まりは、次の通りです。
 
 - **検証を通った値**: 入力から作る型(`Contact`、`Handle`、`DisplayName`、`Secret`、`Body`、`SendID`、`Language` など)は、検証を行う関数(`NewContact`、`ParseLanguage` など)からだけ作る。
-- **保管からの再現**: `RestoreContact`、`RestoreHandle`、`RestoreDisplayName`、`RestoreCredentialDigest`、`NewSecretHash`、`RestoreBody`、`RestoreSendID` は、検証を、やり直さずに、保管した値から、型を作る。使うのは、保管のアダプターの、保管からの再現に限る(「レビューで確かめる事項」)。
+- **保管からの再現**: `RestoreContact`、`RestoreHandle`、`RestoreDisplayName`、`RestoreCredentialDigest`、`NewSecretHash`、`RestoreBody`、`RestoreSendID`、`RestorePair` は、検証を、やり直さずに、保管した値から、型を作る。使うのは、保管のアダプターの、保管からの再現に限る(「レビューで確かめる事項」)。
 - **秘密と、資格**: `Secret` と `Credential` は、中身を取り出す操作を、`Reveal` だけとし、`Format` が、決まった文字列を書く(ログと、書式の指定に、誤って渡した場合に、中身が現れないようにするため)。保管の出力ポートは、資格を、変換した値(`CredentialDigest`)でだけ受け取る。
 - 送信の日時と、位置は、ドメインでは決めない。保管のアダプターが、保管の時点で決める(WS-D3)。
 - **プレゼンス**(`presence.go`): 利用者の状態(`Presence`)は、項目を公開しない、値の型である。状態の変わり方(登録、解除、ログイン状態の無効、時間の経過)と、猶予の長さは、この型が持つ。変わり方は、時刻を、引数で受け取り、受け取った値を、書き換えずに、次の状態と、変化があったかを返す([ADR-0024](adr/0024-presence-state.md)「規則を置く層」)。
