@@ -16,9 +16,11 @@ import (
 //go:embed texts/ja/registration.txt
 //go:embed texts/ja/already_registered.txt
 //go:embed texts/ja/secret_reset.txt
+//go:embed texts/ja/contact_change.txt
 //go:embed texts/en/registration.txt
 //go:embed texts/en/already_registered.txt
 //go:embed texts/en/secret_reset.txt
+//go:embed texts/en/contact_change.txt
 var templates embed.FS
 
 // 案内の種類。雛形のファイルの名前(拡張子を除く)である。
@@ -26,9 +28,10 @@ const (
 	kindRegistration      = "registration"
 	kindAlreadyRegistered = "already_registered"
 	kindSecretReset       = "secret_reset"
+	kindContactChange     = "contact_change"
 )
 
-// linkValues は、資格を含む行き先を示す案内(登録の案内、再設定の案内)に差し込む値。
+// linkValues は、資格を含む行き先を示す案内(登録の案内、再設定の案内、連絡先の変更の案内)に差し込む値。
 type linkValues struct {
 	Link      string // 行き先
 	ExpiresAt string // 有効期限。言語ごとの形に整えたもの

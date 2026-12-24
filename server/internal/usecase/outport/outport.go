@@ -197,6 +197,8 @@ type GuidanceSender interface {
 	SendAlreadyRegistered(ctx context.Context, to domain.Contact, language domain.Language) error
 	// SendSecretReset は、秘密の再設定を続けるための案内を送る。credential は、行き先に含める資格である。
 	SendSecretReset(ctx context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error
+	// SendContactChange は、連絡先の変更を続けるための案内を、新しい連絡先へ送る。credential は、行き先に含める資格である。
+	SendContactChange(ctx context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error
 }
 
 // RateLimiter は、頻度の上限を数える(ADR-0015)。

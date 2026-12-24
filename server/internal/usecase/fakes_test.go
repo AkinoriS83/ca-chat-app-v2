@@ -483,7 +483,7 @@ func (s *fakeSlot) Release() {
 }
 
 type sentGuidance struct {
-	kind       string // "registration"、"already_registered"、"secret_reset" のいずれか
+	kind       string // "registration"、"already_registered"、"secret_reset"、"contact_change" のいずれか
 	to         domain.Contact
 	language   domain.Language
 	credential domain.Credential
@@ -511,6 +511,12 @@ func (f *fakeGuidance) SendAlreadyRegistered(_ context.Context, to domain.Contac
 func (f *fakeGuidance) SendSecretReset(_ context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error {
 	*f.calls = append(*f.calls, "guidance.secret_reset")
 	f.sent = append(f.sent, sentGuidance{kind: "secret_reset", to: to, language: language, credential: credential, expiresAt: expiresAt})
+	return f.err
+}
+
+func (f *fakeGuidance) SendContactChange(_ context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error {
+	*f.calls = append(*f.calls, "guidance.contact_change")
+	f.sent = append(f.sent, sentGuidance{kind: "contact_change", to: to, language: language, credential: credential, expiresAt: expiresAt})
 	return f.err
 }
 

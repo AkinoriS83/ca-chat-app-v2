@@ -57,6 +57,13 @@ func (s *Sender) SendSecretReset(_ context.Context, to domain.Contact, language 
 	return s.sendLink(to, language, kindSecretReset, "reset", credential, expiresAt)
 }
 
+// SendContactChange は、連絡先の変更を続けるための案内を書き出す。
+//
+// 行き先は、<アプリの場所>/#contact-change=<資格> とする。資格を、場所の断片に置く理由は、SendRegistration と同じである。
+func (s *Sender) SendContactChange(_ context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error {
+	return s.sendLink(to, language, kindContactChange, "contact-change", credential, expiresAt)
+}
+
 // sendLink は、資格を含む行き先と、有効期限を示す案内を書き出す。fragment は、場所の断片の中の、資格の名前である。
 func (s *Sender) sendLink(to domain.Contact, language domain.Language, kind, fragment string, credential domain.Credential, expiresAt time.Time) error {
 	expiry, err := formatExpiry(language, expiresAt)
