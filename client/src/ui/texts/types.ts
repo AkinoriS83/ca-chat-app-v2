@@ -75,6 +75,24 @@ export type Texts = {
     newSecretInvalid: string; // 新しい秘密の条件。現在の秘密と同じ場合を含む
     mismatch: string; // 現在の秘密が違う
   };
+  contactChange: {
+    open: string;
+    heading: string;
+    currentSecret: string;
+    newContact: string;
+    submit: string;
+    close: string;
+    requested: string; // ほかの利用者の連絡先でも、同じである
+    unchanged: string; // 今の連絡先と同じである
+  };
+  contactConfirm: {
+    heading: string;
+    description: string;
+    submit: string;
+    completed: string;
+    invalid: string; // 理由を、区別しない
+    toChat: string;
+  };
   partner: {
     heading: string; // 見出しと、入力の名前(読み上げ)
     handle: string;

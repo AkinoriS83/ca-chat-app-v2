@@ -31,6 +31,13 @@ export const noSecretChange = {
   changingSecret: false,
 } satisfies Partial<ChatState>;
 
+// 連絡先の変更の欄についての状態の、空の値(閉じている)。
+export const noContactChange = {
+  contactChange: 'closed',
+  contactChangeError: null,
+  requestingContactChange: false,
+} satisfies Partial<ChatState>;
+
 const initialState: ChatState = {
   screen: 'starting',
   startFailed: false,
@@ -41,8 +48,10 @@ const initialState: ChatState = {
   requestAccepted: false,
   registration: 'input',
   reset: 'input',
+  contactConfirm: 'input',
   loggingOut: false,
   ...noSecretChange,
+  ...noContactChange,
   ...noList,
   ...noPresence,
   ...noConversation,

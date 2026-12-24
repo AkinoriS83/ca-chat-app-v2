@@ -1,6 +1,6 @@
 // 状態と手順が使う型。Svelte と、ブラウザの通信の機能に依らない。
 
-// 表示言語(R-7)。日本語と、英語の2つである。端末で保つ値と、登録と再設定の申し込みに添える値も、同じである。
+// 表示言語(R-7)。日本語と、英語の2つである。端末で保つ値と、登録と再設定の申し込み、連絡先の変更の求めに添える値も、同じである。
 export type Language = 'ja' | 'en';
 
 // プロフィール。id は、相手を指定する値でもある。連絡先は、含まない。
@@ -59,9 +59,11 @@ export type Screen =
   | 'registration-form'
   | 'reset-request'
   | 'reset-form'
+  | 'contact-change-confirm'
   | 'chat';
 
-// 案内の行き先から開く画面(登録の入力、再設定の入力)が示すもの。入力を求めている、資格が無効である、完了した。
+// 案内の行き先から開く画面(登録の入力、再設定の入力、連絡先の変更の確認)が示すもの。
+// 入力(確認の画面では、置き換えの操作)を求めている、資格が無効である、完了した。
 export type GuidedStep = 'input' | 'invalid' | 'completed';
 
 // 秘密の変更の欄が示すもの。閉じている、入力を求めている、変更した。
@@ -70,10 +72,21 @@ export type SecretChangeStep = 'closed' | 'input' | 'changed';
 // 秘密の変更が、完了しなかった理由。input_invalid は、新しい秘密が、条件を満たさないことを表す。
 export type SecretChangeError = 'rate_limited' | 'input_invalid' | 'secret_mismatch' | 'unavailable';
 
+// 連絡先の変更の欄が示すもの。閉じている、入力を求めている、求めが受け付けられた。
+export type ContactChangeStep = 'closed' | 'input' | 'requested';
+
+// 連絡先の変更の求めが、受け付けられなかった理由。contact_unchanged は、今の連絡先と同じであることを表す。
+export type ContactChangeError =
+  | 'rate_limited'
+  | 'contact_invalid'
+  | 'secret_mismatch'
+  | 'contact_unchanged'
+  | 'unavailable';
+
 // 登録の完了で、サーバーが、正しくないとした項目。再設定と変更の、新しい秘密は、secret である。
 export type Field = 'handle' | 'displayName' | 'secret';
 
-// 画面の操作(ログイン、ログアウト、登録と再設定の申し込みと完了、相手の特定)が、完了しなかった理由。
+// 画面の操作(ログイン、ログアウト、登録と再設定の申し込みと完了、連絡先の変更の確認、相手の特定)が、完了しなかった理由。
 // unavailable は、操作できなかったこと(処理の失敗、応答がない、応答を得られなかった)を表す。
 export type FormError =
   | 'contact_invalid'
@@ -95,10 +108,14 @@ export type ChatState = {
   requestAccepted: boolean; // 今の画面の申し込み(登録、再設定)が、受け付けられた
   registration: GuidedStep; // screen が registration-form の場合に、示すもの
   reset: GuidedStep; // screen が reset-form の場合に、示すもの
+  contactConfirm: GuidedStep; // screen が contact-change-confirm の場合に、示すもの
   loggingOut: boolean; // pending のうち、ログアウトの完了を待っている
   secretChange: SecretChangeStep; // チャットの画面の、秘密の変更の欄
   secretChangeError: SecretChangeError | null; // 変更が、完了しなかった理由。formError は、相手の特定の欄が示すため、分ける
   changingSecret: boolean; // pending のうち、秘密の変更の完了を待っている
+  contactChange: ContactChangeStep; // チャットの画面の、連絡先の変更の欄
+  contactChangeError: ContactChangeError | null; // 求めが、受け付けられなかった理由。秘密の変更の欄とは、分ける
+  requestingContactChange: boolean; // pending のうち、連絡先の変更の求めの完了を待っている
   conversations: Conversation[]; // 会話の一覧。並びの順
   conversationList: 'none' | 'loading' | 'loaded' | 'failed'; // 一覧の、最初の取得
   moreConversations: 'none' | 'available' | 'loading' | 'failed'; // 一覧の続き(ない、求められる、待っている、取得できなかった)
@@ -157,6 +174,16 @@ export interface Transport {
   completeSecretReset(credential: string, secret: string, signal: AbortSignal): Promise<Result<null>>;
   // ログインした利用者の秘密を変える。この端末のログイン状態は、変わらない。
   changeSecret(currentSecret: string, newSecret: string, signal: AbortSignal): Promise<Result<null>>;
+  // ログインした利用者の、連絡先の変更を求める。結果は、新しい連絡先が、ほかの利用者のものかどうかに依らない。
+  // language は、登録の申し込みと、同じ扱いである。
+  requestContactChange(
+    currentSecret: string,
+    newContact: string,
+    language: Language,
+    signal: AbortSignal,
+  ): Promise<Result<null>>;
+  // 連絡先の変更の、確認を完了する。この端末のログイン状態は、変わらない。
+  completeContactChange(credential: string, signal: AbortSignal): Promise<Result<null>>;
   findPartner(handle: string, signal: AbortSignal): Promise<Result<Profile>>;
   // 会話の一覧を、並びの順に取得する。after は、前の結果の next であり、先頭から取得する場合は、null である。
   listConversations(after: string | null, signal: AbortSignal): Promise<Result<ConversationPage>>;

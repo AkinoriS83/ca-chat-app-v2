@@ -107,6 +107,19 @@ class FakeTransport implements Transport {
     return this.op('changeSecret', [currentSecret, newSecret], signal);
   }
 
+  requestContactChange(
+    currentSecret: string,
+    newContact: string,
+    language: Language,
+    signal: AbortSignal,
+  ): Promise<Result<null>> {
+    return this.op('requestContactChange', [currentSecret, newContact, language], signal);
+  }
+
+  completeContactChange(credential: string, signal: AbortSignal): Promise<Result<null>> {
+    return this.op('completeContactChange', [credential], signal);
+  }
+
   findPartner(handle: string, signal: AbortSignal): Promise<Result<Profile>> {
     return this.op('findPartner', [handle], signal);
   }
@@ -257,6 +270,9 @@ function expectLoggedOut(state: ChatState): void {
     secretChange: 'closed',
     secretChangeError: null,
     changingSecret: false,
+    contactChange: 'closed',
+    contactChangeError: null,
+    requestingContactChange: false,
     conversations: [],
     conversationList: 'none',
     moreConversations: 'none',
@@ -1559,6 +1575,249 @@ describe('秘密の変更(SR-12〜SR-14、SR-16)', () => {
     call.result.resolve({ kind: 'ok', value: null });
     await settle();
     expectLoggedOut(chat.getState());
+  });
+});
+
+describe('連絡先の変更の求め(CC-01、CC-06、CC-07、CC-09、CC-21)', () => {
+  // 会話が1つある一覧を示し、変更の欄を開いた状態にする。
+  async function openContactChange(): Promise<void> {
+    await loginWithList([conv(BOB, 2, T1)]);
+    chat.openContactChange();
+  }
+
+  it('欄を開いて、求めると、案内を送ったことを示す。求めには、操作した時点の表示言語を添える', async () => {
+    await loginWithList([conv(BOB, 2, T1)]);
+    expect(chat.getState().contactChange).toBe('closed');
+    // 欄を開いていない間は、変更を求めない。
+    chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
+    expect(transport.ops.filter((o) => o.name === 'requestContactChange')).toHaveLength(0);
+
+    chat.openContactChange();
+    expect(chat.getState()).toMatchObject({ contactChange: 'input', secretChange: 'closed' });
+    chat.requestContactChange('correct-horse', 'new@example.com', 'en');
+    expect(chat.getState()).toMatchObject({ pending: true, requestingContactChange: true, changingSecret: false });
+    expect(transport.lastOp('requestContactChange').args).toEqual(['correct-horse', 'new@example.com', 'en']);
+    await resolveOp('requestContactChange', { kind: 'ok', value: null });
+    expect(chat.getState()).toMatchObject({
+      screen: 'chat',
+      me: ALICE,
+      contactChange: 'requested',
+      contactChangeError: null,
+      requestingContactChange: false,
+      pending: false,
+    });
+    expect(transport.streams).toHaveLength(1);
+    expect(transport.lastStream().closed).toBe(false);
+  });
+
+  it.each(['secret_mismatch', 'contact_invalid', 'contact_unchanged', 'rate_limited'] as const)(
+    '拒否(%s)を、変更の欄の理由として示し、入力し直せる。ほかの欄には、示さない',
+    async (reason) => {
+      await openContactChange();
+      chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
+      await resolveOp('requestContactChange', { kind: 'rejected', reason });
+      expect(chat.getState()).toMatchObject({
+        contactChange: 'input',
+        contactChangeError: reason,
+        secretChangeError: null,
+        formError: null,
+        requestingContactChange: false,
+        pending: false,
+      });
+      chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
+      expect(chat.getState()).toMatchObject({ contactChangeError: null, pending: true });
+    },
+  );
+
+  it.each(UNAVAILABLE)('処理の失敗と、応答を得られない場合($kind)は、操作できなかったことを示す(CC-21)', async (result) => {
+    await openContactChange();
+    chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
+    await resolveOp('requestContactChange', result);
+    expect(chat.getState()).toMatchObject({
+      screen: 'chat',
+      contactChange: 'input',
+      contactChangeError: 'unavailable',
+      requestingContactChange: false,
+      pending: false,
+    });
+  });
+
+  it('10秒のうちに、結果が届かない場合は、操作できなかったことを示し、要求を取り消す(CC-21)', async () => {
+    await openContactChange();
+    chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
+    const call = transport.lastOp('requestContactChange');
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(chat.getState()).toMatchObject({
+      contactChangeError: 'unavailable',
+      requestingContactChange: false,
+      pending: false,
+    });
+    expect(call.signal.aborted).toBe(true);
+  });
+
+  it('欄を閉じると、表示を消す。開き直すと、入力を求める', async () => {
+    await openContactChange();
+    chat.requestContactChange('wrong-secret', 'new@example.com', 'ja');
+    await resolveOp('requestContactChange', { kind: 'rejected', reason: 'secret_mismatch' });
+    chat.closeContactChange();
+    expect(chat.getState()).toMatchObject({ contactChange: 'closed', contactChangeError: null });
+    chat.openContactChange();
+    expect(chat.getState()).toMatchObject({ contactChange: 'input', contactChangeError: null });
+  });
+
+  it('完了を待つ間は、欄を閉じず、重ねて求めず、秘密の変更、ログアウト、相手の特定を、行わない', async () => {
+    await openContactChange();
+    chat.openSecretChange();
+    chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
+    const count = transport.ops.length;
+    chat.closeContactChange();
+    chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
+    chat.changeSecret('correct-horse', 'battery-staple');
+    chat.logout();
+    chat.findPartner('carol_03');
+    expect(transport.ops).toHaveLength(count);
+    expect(chat.getState()).toMatchObject({ contactChange: 'input', requestingContactChange: true });
+  });
+
+  it('完了を待つ間に、一覧から会話を開いても、待ちは続き、求めの結果を示す', async () => {
+    await openContactChange();
+    chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
+    chat.openFromList(BOB.id);
+    expect(chat.getState()).toMatchObject({ partner: BOB, pending: true, requestingContactChange: true });
+    await resolveOp('requestContactChange', { kind: 'ok', value: null });
+    expect(chat.getState()).toMatchObject({ partner: BOB, contactChange: 'requested', pending: false });
+  });
+
+  it('session_invalid で拒否されると、ログインの画面に替え、欄の状態も消す(RL-38)', async () => {
+    await openContactChange();
+    chat.requestContactChange('correct-horse', 'new@example.com', 'ja');
+    await resolveOp('requestContactChange', { kind: 'rejected', reason: 'session_invalid' });
+    expectLoggedOut(chat.getState());
+    expect(transport.forgotten).toBe(1);
+
+    // 案内の行き先から開いていないタブでは、ログインの後に、チャットの画面を示す。
+    chat.login('alice@example.com', 'correct-horse');
+    await resolveOp('login', { kind: 'ok', value: ALICE });
+    expect(chat.getState().screen).toBe('chat');
+  });
+});
+
+describe('連絡先の変更の確認(CC-02、CC-03、CC-08、CC-20、CC-21)', () => {
+  const completions = () => transport.ops.filter((o) => o.name === 'completeContactChange');
+
+  // ログイン状態があるブラウザで、案内の行き先を開いた状態にする。
+  async function openConfirm(): Promise<void> {
+    chat.start('#contact-change=credential-1');
+    await resolveOp('currentSession', { kind: 'ok', value: ALICE });
+  }
+
+  it('ログイン状態がある場合は、確認の画面を示す。開いただけでは、完了を求めず、配信の接続と、一覧の取得を、始めない(CC-02、CC-20)', async () => {
+    await openConfirm();
+    expect(chat.getState()).toMatchObject({
+      screen: 'contact-change-confirm',
+      contactConfirm: 'input',
+      me: null,
+      pending: false,
+    });
+    expect(transport.ops.map((o) => o.name)).toEqual(['currentSession']);
+    expect(transport.streams).toHaveLength(0);
+    expect(transport.lists).toHaveLength(0);
+  });
+
+  it('置き換えを求めると、資格を示して完了し、置き換えたことを示す。重ねて求めない(CC-02)', async () => {
+    await openConfirm();
+    chat.completeContactChange();
+    expect(chat.getState().pending).toBe(true);
+    expect(transport.lastOp('completeContactChange').args).toEqual(['credential-1']);
+    chat.completeContactChange();
+    expect(completions()).toHaveLength(1);
+    await resolveOp('completeContactChange', { kind: 'ok', value: null });
+    expect(chat.getState()).toMatchObject({
+      screen: 'contact-change-confirm',
+      contactConfirm: 'completed',
+      formError: null,
+      pending: false,
+    });
+    chat.completeContactChange();
+    expect(completions()).toHaveLength(1);
+    expect(transport.forgotten).toBe(0);
+  });
+
+  it('ログイン状態がない場合は、ログインを求め、ログインの後に、開き直さずに、確認の画面を示す(CC-03)', async () => {
+    chat.start('#contact-change=credential-1');
+    await resolveOp('currentSession', { kind: 'ok', value: null });
+    expect(chat.getState().screen).toBe('login');
+    chat.completeContactChange();
+    expect(completions()).toHaveLength(0);
+
+    // ログインに失敗しても、資格を持ち続ける。
+    chat.login('alice@example.com', 'wrong-secret');
+    await resolveOp('login', { kind: 'rejected', reason: 'login_failed' });
+    expect(chat.getState()).toMatchObject({ screen: 'login', formError: 'login_failed' });
+
+    chat.login('alice@example.com', 'correct-horse');
+    await resolveOp('login', { kind: 'ok', value: ALICE });
+    expect(chat.getState()).toMatchObject({
+      screen: 'contact-change-confirm',
+      contactConfirm: 'input',
+      formError: null,
+      pending: false,
+    });
+    expect(transport.streams).toHaveLength(0);
+    chat.completeContactChange();
+    expect(transport.lastOp('completeContactChange').args).toEqual(['credential-1']);
+  });
+
+  it('session_invalid で拒否されると、ログインの画面に替え、ログインの後に、確認の画面に戻る(CC-03)', async () => {
+    await openConfirm();
+    chat.completeContactChange();
+    await resolveOp('completeContactChange', { kind: 'rejected', reason: 'session_invalid' });
+    expectLoggedOut(chat.getState());
+    expect(transport.forgotten).toBe(1);
+
+    chat.login('alice@example.com', 'correct-horse');
+    await resolveOp('login', { kind: 'ok', value: ALICE });
+    expect(chat.getState()).toMatchObject({ screen: 'contact-change-confirm', contactConfirm: 'input' });
+    chat.completeContactChange();
+    expect(transport.lastOp('completeContactChange').args).toEqual(['credential-1']);
+  });
+
+  it('資格が無効であるとして拒否された場合は、操作を求め直さず、無効であることを示す(CC-08)', async () => {
+    await openConfirm();
+    chat.completeContactChange();
+    await resolveOp('completeContactChange', { kind: 'rejected', reason: 'contact_change_invalid' });
+    expect(chat.getState()).toMatchObject({ contactConfirm: 'invalid', formError: null, pending: false });
+    chat.completeContactChange();
+    expect(completions()).toHaveLength(1);
+  });
+
+  it.each(UNAVAILABLE)('処理の失敗と、応答を得られない場合($kind)は、操作できなかったことを示し、やり直せる(CC-21)', async (result) => {
+    await openConfirm();
+    chat.completeContactChange();
+    await resolveOp('completeContactChange', result);
+    expect(chat.getState()).toMatchObject({ contactConfirm: 'input', formError: 'unavailable', pending: false });
+    chat.completeContactChange();
+    expect(chat.getState().formError).toBeNull();
+    expect(transport.lastOp('completeContactChange').args).toEqual(['credential-1']);
+    expect(completions()).toHaveLength(2);
+  });
+
+  it('10秒のうちに、結果が届かない場合は、操作できなかったことを示し、要求を取り消す(CC-21)', async () => {
+    await openConfirm();
+    chat.completeContactChange();
+    const call = transport.lastOp('completeContactChange');
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(chat.getState()).toMatchObject({ contactConfirm: 'input', formError: 'unavailable', pending: false });
+    expect(call.signal.aborted).toBe(true);
+  });
+
+  it.each(UNAVAILABLE)('ログイン状態を取得できなかった場合($kind)は、操作できなかったことを示し、やり直すと、確認の画面を示す', async (result) => {
+    chat.start('#contact-change=credential-1');
+    await resolveOp('currentSession', result);
+    expect(chat.getState()).toMatchObject({ screen: 'starting', startFailed: true });
+    chat.start();
+    await resolveOp('currentSession', { kind: 'ok', value: ALICE });
+    expect(chat.getState().screen).toBe('contact-change-confirm');
   });
 });
 

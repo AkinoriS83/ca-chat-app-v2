@@ -33,8 +33,8 @@ mount(App, {
   props: {
     chat,
     displayLanguage,
-    // ログインの画面へ移る。断片のない場所を、読み込み直す。
-    ontologin: () => location.assign(location.pathname),
+    // 案内の行き先から開いた画面を離れ、ログインの画面か、チャットの画面へ移る。断片のない場所を、読み込み直す。
+    onleave: () => location.assign(location.pathname),
   },
 });
 

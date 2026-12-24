@@ -1,14 +1,26 @@
-// 画面の操作。起動、登録と再設定の申し込みと完了、ログイン、ログアウト、秘密の変更、相手の特定を行い、
+// 画面の操作。起動、登録と再設定の申し込みと完了、ログイン、ログアウト、秘密の変更、
+// 連絡先の変更の求めと確認、相手の特定を行い、
 // 画面と、操作の待ちと、完了しなかった理由を持つ。
 // 状態と手順の、ほかの部分のファイルを、import しない。またがる出来事は、窓口(chat.ts)が配る。
 
 import { isSessionInvalid, WAIT_MS } from './request';
-import { noSecretChange, type StoreFor } from './store';
-import type { ChatState, FormError, GuidedStep, Language, Profile, Result, SecretChangeError, Transport } from './types';
+import { noContactChange, noSecretChange, type StoreFor } from './store';
+import type {
+  ChatState,
+  ContactChangeError,
+  FormError,
+  GuidedStep,
+  Language,
+  Profile,
+  Result,
+  SecretChangeError,
+  Transport,
+} from './types';
 
-// 案内の行き先の、場所の断片の、先頭。続く部分が、資格(確認のための資格、再設定の資格)である。
+// 案内の行き先の、場所の断片の、先頭。続く部分が、資格(確認のための資格、再設定の資格、変更の資格)である。
 const REGISTER_FRAGMENT = '#register=';
 const RESET_FRAGMENT = '#reset=';
+const CONTACT_CHANGE_FRAGMENT = '#contact-change=';
 
 // 画面の操作が書ける、状態の項目。
 type Own =
@@ -20,10 +32,14 @@ type Own =
   | 'requestAccepted'
   | 'registration'
   | 'reset'
+  | 'contactConfirm'
   | 'loggingOut'
   | 'secretChange'
   | 'secretChangeError'
-  | 'changingSecret';
+  | 'changingSecret'
+  | 'contactChange'
+  | 'contactChangeError'
+  | 'requestingContactChange';
 type Patch = Partial<Pick<ChatState, Own>>;
 
 // 窓口から受け取る関数。
@@ -39,8 +55,12 @@ export type OperationEvents = {
 export class Operations {
   // 起動のときに受け取った、場所の断片。起動を、やり直すときに使う。
   private fragment = '';
-  // 場所の断片から読んだ、資格。状態には、含めない(画面に示さないため)。
+  // 場所の断片から読んだ、登録か、再設定の資格。状態には、含めない(画面に示さないため)。
   private credential = '';
+  // 場所の断片から読んだ、連絡先の変更の資格。なければ、null である。状態には、含めない。
+  // 持っている間は、ログイン状態があると分かると、チャットの画面ではなく、確認の画面を示す。
+  // ログインを求める間も、持ち続ける。ログインの後に、行き先を開き直さずに、確認するためである(CC-03)。
+  private contactChange: string | null = null;
   // 画面の操作を始めるたびと、画面を替えるたびに、進める。前の操作の結果を、捨てるためである。
   private op = 0;
 
@@ -54,6 +74,7 @@ export class Operations {
   //
   // 断片が、案内の行き先のものである場合は、資格を確かめ、登録か、再設定の、入力の画面を示す。ログイン状態は、確かめない。
   // そのほかの場合は、現在のログイン状態を取得し、あればチャットを、なければログインの画面を示す。
+  // 連絡先の変更の案内の行き先も、同じであり、チャットに替えて、確認の画面を示す。資格は、確かめない(CC-D2)。
   start(fragment: string = this.fragment): void {
     this.fragment = fragment;
     this.store.update({ screen: 'starting', startFailed: false });
@@ -75,13 +96,15 @@ export class Operations {
       return;
     }
 
+    this.contactChange = fragment.startsWith(CONTACT_CHANGE_FRAGMENT)
+      ? fragment.slice(CONTACT_CHANGE_FRAGMENT.length)
+      : null;
     this.run(
       (signal) => this.transport.currentSession(signal),
       (result) => {
         if (result.kind !== 'ok') return { startFailed: true };
         if (result.value === null) return { screen: 'login' };
-        this.events.enterChat(result.value);
-        return null;
+        return this.enter(result.value);
       },
     );
   }
@@ -155,14 +178,14 @@ export class Operations {
   }
 
   // ログインする。成功すると、チャットの画面に替え、配信の接続を開く。会話は、開いていない。
+  // 連絡先の変更の資格を持っている間は、確認の画面に替える。
   login(contact: string, secret: string): void {
     if (this.store.state.screen !== 'login' || this.store.state.pending) return;
     this.run(
       (signal) => this.transport.login(contact, secret, signal),
       (result) => {
         if (result.kind !== 'ok') return { formError: toReason<FormError>(result, ['login_failed', 'rate_limited']) };
-        this.events.enterChat(result.value);
-        return null;
+        return this.enter(result.value);
       },
     );
   }
@@ -217,6 +240,68 @@ export class Operations {
     this.store.update({ changingSecret: true, secretChangeError: null });
   }
 
+  // 連絡先の変更の欄を開く。
+  openContactChange(): void {
+    if (this.store.state.screen !== 'chat' || this.store.state.contactChange !== 'closed') return;
+    this.store.update({ contactChange: 'input' });
+  }
+
+  // 連絡先の変更の欄を閉じ、表示を消す。求めの完了を待つ間は、閉じない。結果を、画面に示すためである。
+  closeContactChange(): void {
+    if (this.store.state.requestingContactChange) return;
+    this.store.update(noContactChange);
+  }
+
+  // ログインした利用者の、連絡先の変更を求める。応答は、新しい連絡先が、ほかの利用者のものかどうかに依らない。
+  // language は、登録の申し込みと、同じ扱いである。
+  requestContactChange(currentSecret: string, newContact: string, language: Language): void {
+    const { screen, contactChange, pending } = this.store.state;
+    if (screen !== 'chat' || contactChange !== 'input' || pending) return;
+    this.run(
+      (signal) => this.transport.requestContactChange(currentSecret, newContact, language, signal),
+      (result) => {
+        if (result.kind === 'ok') return { contactChange: 'requested', requestingContactChange: false };
+        if (isSessionInvalid(result)) {
+          this.events.sessionLost();
+          return null;
+        }
+        return {
+          contactChangeError: toReason<ContactChangeError>(result, [
+            'rate_limited',
+            'contact_invalid',
+            'secret_mismatch',
+            'contact_unchanged',
+          ]),
+          requestingContactChange: false,
+        };
+      },
+    );
+    this.store.update({ requestingContactChange: true, contactChangeError: null });
+  }
+
+  // 連絡先の変更の、確認を完了する。確認の画面での、利用者の操作でだけ、呼ぶ(CC-02、CC-20)。
+  // ログイン状態がないとして拒否された場合は、資格を持ったまま、ログインの画面に替わる。
+  completeContactChange(): void {
+    const { screen, contactConfirm, pending } = this.store.state;
+    const credential = this.contactChange;
+    if (screen !== 'contact-change-confirm' || contactConfirm !== 'input' || pending || credential === null) return;
+    this.run(
+      (signal) => this.transport.completeContactChange(credential, signal),
+      (result) => {
+        if (result.kind === 'ok') return { contactConfirm: 'completed' };
+        if (isSessionInvalid(result)) {
+          this.events.sessionLost();
+          return null;
+        }
+        // 資格が無効な場合は、操作を、求め直さない。
+        if (result.kind === 'rejected' && result.reason === 'contact_change_invalid') {
+          return { contactConfirm: 'invalid' };
+        }
+        return { formError: 'unavailable' };
+      },
+    );
+  }
+
   // 相手を特定して、会話を開く。同じ相手を特定し直すと、会話を開き直す。
   findPartner(handle: string): void {
     if (this.store.state.screen !== 'chat' || this.store.state.pending) return;
@@ -243,11 +328,19 @@ export class Operations {
   }
 
   // 待っている画面の操作(相手の特定)の結果を、捨て、待ちと、失敗の表示を消す(一覧から、会話を開いた)。
-  // 秘密の変更を待っている場合は、何もしない。サーバーで行われた変更の結果を、捨てないためである。
+  // 秘密の変更か、連絡先の変更の求めを待っている場合は、何もしない。サーバーで行われた操作の結果を、捨てないためである。
   cancel(): void {
-    if (this.store.state.changingSecret) return;
+    if (this.store.state.changingSecret || this.store.state.requestingContactChange) return;
     this.op++;
     this.store.update({ pending: false, formError: null, invalidFields: [] });
+  }
+
+  // ログイン状態があると分かった(起動、ログイン)。チャットの画面か、連絡先の変更の確認の画面に替える。
+  // 確認の画面では、配信の接続と、一覧の取得を、始めない。戻り値は、状態に加える変更である(run の done)。
+  private enter(me: Profile): Patch | null {
+    if (this.contactChange !== null) return { screen: 'contact-change-confirm', contactConfirm: 'input' };
+    this.events.enterChat(me);
+    return null;
   }
 
   // 案内の行き先の資格を確かめ、有効なら、入力を、無効なら、無効であることを示す。
