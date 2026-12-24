@@ -33,7 +33,11 @@ on:
         type: string
         default: ""
       gate:
-        description: "始める前に、開発者の承認を待つ(section が revise の場合は、指定に依らず、待つ)"
+        description: "始める前に、開発者の承認を待つ(section が revise の場合は、指定に依らず、judge でなければ、待つ)"
+        type: boolean
+        default: false
+      judge:
+        description: "section が revise の場合に、承認を待たず、レビューの指摘への判断を、AIが行う(モードが auto の場合)"
         type: boolean
         default: false
       models:
@@ -69,9 +73,10 @@ defaults:
 jobs:
   # 開発者の承認を待つ。承認の設定があることは、relay.yml の prepare が確かめる。
   #   止めるモードの、セクションの前: 環境 relay-step
-  #   指摘の反映の前(モードに依らない): 環境 relay-revise-<工程>。承認のコメントが、開発者の判断になる
+  #   指摘の反映の前(モードが step と nonstop の場合): 環境 relay-revise-<工程>。承認のコメントが、開発者の判断になる
+  # モードが auto の場合(judge)は、指摘の反映の前でも、待たない。
   gate:
-    if: ${{ inputs.gate || inputs.section == 'revise' }}
+    if: ${{ inputs.gate || (inputs.section == 'revise' && !inputs.judge) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     environment: ${{ inputs.section == 'revise' && format('relay-revise-{0}', inputs.stage) || 'relay-step' }}
@@ -102,7 +107,8 @@ jobs:
     # gate を行わない場合(スキップ)にも、進む。承認が退けられた場合は、進まない。
     # 指摘の反映は、承認にコメントがない場合には、行わない(反映する指摘が、選ばれていない)。
     # ただし、仕様では、承認が、確定とする判断を兼ねるため、コメントがなくても、行う(確定とするだけ)。
-    if: ${{ !failure() && !cancelled() && (inputs.section != 'revise' || needs.gate.outputs.revise != '' || inputs.stage == 'spec') }}
+    # AIが判断する場合(judge)は、承認がなく、常に行う(判断のセッションに続けて、反映のセッションを起こす)。
+    if: ${{ !failure() && !cancelled() && (inputs.section != 'revise' || inputs.judge || needs.gate.outputs.revise != '' || inputs.stage == 'spec') }}
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ inputs.timeout }}
     outputs:
@@ -157,6 +163,7 @@ jobs:
           RELAY_REVIEW_REPORT: ${{ inputs.review_report }}
           RELAY_REVISE: ${{ needs.gate.outputs.revise }}
           RELAY_APPROVER: ${{ needs.gate.outputs.approver }}
+          RELAY_JUDGE: ${{ inputs.judge }}
           RELAY_MODELS: ${{ inputs.models }}
         run: relay-tools/.github/relay/relay.sh run
 

@@ -5,7 +5,8 @@
 #   relay.sh plan      入力を確かめ、行うセクションの一覧を求める
 #   relay.sh comment   指摘の反映の前の承認に、開発者が書いたコメント(開発者の判断)を取得する
 #   relay.sh install   Claude Code を、設定(config.json)の版で導入する
-#   relay.sh run       1つのセクションを行う(Claude Code のセッションを起こす。実装では、手順ごとに起こす)
+#   relay.sh run       1つのセクションを行う(Claude Code のセッションを起こす。実装では、手順ごとに起こす。
+#                      モードが auto の指摘の反映では、先に、判断のセッションを起こす)
 #   relay.sh push      セクションのコミットを、スライスのブランチへプッシュする
 #
 # 入力は、環境変数で受け取る(ワークフローの式を、シェルの文に埋め込まない)。
@@ -24,7 +25,7 @@ order=(spec review-spec adr review-adr design review-design implement review-imp
 stages='spec|adr|design|implement'
 
 # モデルの設定を引く名前(スキルのセクションの名前)。
-model_keys='default|spec|adr|design|implement|review|revise|pr'
+model_keys='default|spec|adr|design|implement|review|judge|revise|pr'
 
 # 報告の、進めるかどうかの行(system-prompt.md が求める)。
 relay_line='^[[:space:]`*]*RELAY:[[:space:]]*(continue|next|stop)[[:space:]`*]*$'
@@ -41,6 +42,19 @@ die() {
 # 実行の記録(ジョブの要約)に書く。
 note() {
   printf '%s\n' "$*" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"
+}
+
+# 報告を、ジョブのログにも出す。要約は、API では取得できず、ログは、`gh run view --log` で読めるためである。
+# 報告の中の、ワークフローのコマンドの形の行(`::error::` など)が、実行されないように、出す間は止める。
+log_report() {
+  local token
+  token="$(openssl rand -hex 16)"
+  echo "::group::報告($1)"
+  echo "::stop-commands::$token"
+  cat "$2"
+  echo
+  echo "::$token::"
+  echo "::endgroup::"
 }
 
 output() {
@@ -115,16 +129,17 @@ cmd_plan() {
     valid_branch "$branch" || die "from が spec でない場合は、branch に、スライスのブランチを指定します(例: feature/profile)"
     [[ -z "$target" ]] || die "target を指定するのは、from が spec の場合だけです"
   fi
-  [[ "$mode" == step || "$mode" == nonstop ]] || die "mode の値が、正しくありません: $mode"
+  [[ "$mode" =~ ^(step|nonstop|auto)$ ]] || die "mode の値が、正しくありません: $mode"
   check_models
   [[ "${RELAY_HAS_TOKEN:-}" == true ]] \
     || die "秘密 CLAUDE_CODE_OAUTH_TOKEN が、登録されていません。.github/relay/README.md「準備(GitHub の側の設定)」の通りに、設定します"
 
   # 止めるモードでは、2つめからのセクションの前で、環境 relay-step の承認を待つ。
   [[ "$mode" != step || "$count" -le 1 ]] || require_reviewers relay-step
-  # 指摘の反映の前では、モードに依らず、環境 relay-revise-<工程> の承認を待つ(開発者の判断を、コメントで受け取る)。
+  # 指摘の反映の前では、環境 relay-revise-<工程> の承認を待つ(開発者の判断を、コメントで受け取る)。
+  # モードが auto の場合は、待たない(判断は、AIが行う)。環境は、使わない。
   for stage in ${stages//|/ }; do
-    [[ "$run" != *",review-$stage,"* ]] || require_reviewers "relay-revise-$stage"
+    [[ "$mode" == auto || "$run" != *",review-$stage,"* ]] || require_reviewers "relay-revise-$stage"
   done
 
   output run "$run"
@@ -135,7 +150,11 @@ cmd_plan() {
     note "- ブランチ: \`$branch\`"
   fi
   note "- 行うセクション: \`${run//,/ }\`(レビューの後に、指摘の反映を行う)"
-  note "- モード: \`$mode\`"
+  if [[ "$mode" == auto ]]; then
+    note "- モード: \`$mode\`(承認を待たない。レビューの指摘への判断は、AIが行う。仕様は、開発者が読む前に、確定とする)"
+  else
+    note "- モード: \`$mode\`"
+  fi
   note "- モデルの上書き: \`${RELAY_MODELS:-(なし)}\`"
   note "- セッションの流れの保存(artifact): \`${RELAY_ARTIFACT:-false}\`"
 }
@@ -304,6 +323,7 @@ run_claude() {
   note ""
   denials="$(jq -r -s '[.[].permission_denials[]?] | unique_by(.tool_use_id) | length' "$results")"
   cat "$report" >> "${GITHUB_STEP_SUMMARY:-/dev/stderr}"
+  log_report "$name" "$report"
   note ""
   [[ "$denials" == 0 ]] || note "> 許可されなかった操作が、${denials}件ありました。"
 
@@ -376,6 +396,10 @@ run_revise() {
   local stage="$1" today who
   [[ "$stage" =~ ^($stages)$ ]] || die "指摘の反映の工程が、正しくありません: $stage"
   today="$(TZ="$(jq -r '.timezone' "$config")" date +%F)"
+  if [[ "${RELAY_JUDGE:-false}" == true ]]; then
+    run_judged_revise "$stage" "$today"
+    return 0
+  fi
   who="開発者(GitHub の利用者 \`${RELAY_APPROVER:-不明}\`)"
 
   if [[ -z "${RELAY_REVISE//[[:space:]]/}" ]]; then
@@ -422,6 +446,91 @@ run_revise() {
   run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
 }
 
+# モードが auto の場合の、指摘の反映。承認を待たず、レビューの指摘への判断を、AIが行ってから(`/slice judge`)、
+# その判断を、開発者の判断の代わりに、`/slice revise` に渡す。リレーを auto で起こしたことが、判断をAIに任せ、
+# 仕様では、反映した後の仕様を確定とする、開発者の判断である(README.md「レビューの指摘への判断を、AIに任せる」)。
+# 判断と、指摘の反映は、別のセッションにする(判断は、成果物を直すセッションとは、別に行う。コミットしない)。
+# 判断が、開発者に残した点は、反映せず、止めずに進む。
+# 結果: $out/judge-<工程>.md(判断の報告)、$out/revise-<工程>.md(指摘の反映の報告)。
+run_judged_revise() {
+  local stage="$1" today="$2" review head who actor="${GITHUB_TRIGGERING_ACTOR:-}"
+  [[ -n "${RELAY_REVIEW_REPORT:-}" ]] || die "レビューの報告が、渡されていません"
+  [[ "$actor" =~ ^[A-Za-z0-9-]+$ ]] || actor="不明"
+  who="開発者(GitHub の利用者 \`$actor\`)は、このリレーを起こすときに、レビューの指摘への判断を、AIに任せるモード(\`auto\`)を選びました(\`.github/relay/README.md\`「レビューの指摘への判断を、AIに任せる」)。"
+  # 進めるかどうかの行は、レビューのセッションのものである。渡す報告には、残さない。
+  review="$(grep -v -E "$relay_line" <<< "$RELAY_REVIEW_REPORT" || true)"
+
+  {
+    echo "\`/slice judge\` に渡す、判断が要る点の一覧です(工程は、\`$stage\`)。下の「レビューの報告」の、すべての番号が、対象です。"
+    echo
+    echo "# リレーの定め"
+    echo
+    echo "${who}この判断の結果は、開発者を経ずに、続くセッションの \`/slice revise\` に、そのまま渡ります。"
+    echo
+    echo "- 「直した方が良い点」も、点ごとに決めてください。選択肢は、勧める直し方の通りに反映する、別の直し方で反映する(直し方を書く)、反映しない、です。書き足しを勧める指摘は、\`CLAUDE.md\`「文書を、無駄に膨らませない」に照らして、確かめてください。"
+    echo "- 決める点と、「開発者に残す点」の分け方は、\`/slice judge\` の指示の通りです。「直した方が良い点」にも、同じ分け方を当てます。"
+    echo "- 「開発者に残す点」は、反映されません。成果物は、その点について、今の内容のまま、次のセクションに進みます。開発者は、Draft のプルリクエストで確かめます。残す点があるだけの場合は、報告の最後の行を \`RELAY: continue\` としてください。"
+    echo "- 報告には、選んだ点(番号、選んだ案、理由、確かさ)と、開発者に残す点(番号、問い、残す理由)を、分けて書いてください。続くセッションは、この報告だけから、反映するものを求めます。"
+    echo
+    echo "# レビューの報告"
+    echo
+    printf '%s\n' "$review"
+  } > "$out/judge-input-$stage.md"
+
+  head="$(git -C "$repo" rev-parse HEAD)"
+  run_claude "judge-$stage" judge "/slice judge $out/judge-input-$stage.md"
+  [[ "$status" == continue ]] || return 0
+  # 判断は、ファイルを編集せず、コミットしない。変更がある場合は、指摘の反映に、進めない。
+  if [[ "$(git -C "$repo" rev-parse HEAD)" != "$head" ]]; then
+    status=stop
+    blocked="判断のセッション(コミットしない)が、コミットを作りました。指摘の反映を、行いません。"
+    return 0
+  fi
+  if [[ -n "$(git -C "$repo" status --porcelain --untracked-files=no)" ]]; then
+    status=stop
+    note "**判断のセッションの後に、コミットしていない変更が、残っています。指摘の反映に、進めません。**"
+    return 0
+  fi
+
+  {
+    echo "\`/slice revise\` に渡す、レビューの報告(工程は、\`$stage\`)と、レビューの指摘への判断です。"
+    echo
+    echo "# レビューの報告"
+    echo
+    printf '%s\n' "$review"
+    echo
+    echo "# 判断(AIによる。リレーの定め)"
+    echo
+    echo "${who}下の「判断の報告」は、別のセッションの \`/slice judge\` が、$today に示したものです。開発者の判断の代わりに、これに従って、反映してください。"
+    echo
+    echo "- 反映するのは、判断の報告が、反映すると選んだ指摘と、選んだ案に限ります。「開発者に残す点」は、反映しません。"
+    echo "- 出どころは、AIの判断(\`/slice judge\`、$today)として書きます。成果物に、「開発者の判断」とは、書きません。"
+    echo "- コミットの本文に、AIの判断で反映したことと、「開発者に残す点」の番号と問いを、書いてください(開発者が、プルリクエストで確かめるためです)。"
+    if [[ "$stage" == spec ]]; then
+      echo "- 反映するものが、1つもない場合は、仕様を確定とするだけを行ってください(下の「仕様の確定」)。"
+    else
+      echo "- 反映するものが、1つもない場合は、成果物を読み直さず、コミットを作らずに、その旨を報告して、終えてください(最後の行は、\`RELAY: continue\`)。"
+    fi
+    echo
+    echo "## 判断の報告"
+    echo
+    grep -v -E "$relay_line" "$out/judge-$stage.md" || true
+    if [[ "$stage" == spec ]]; then
+      echo
+      echo "# 仕様の確定(リレーの定め)"
+      echo
+      echo "リレーを \`auto\` で起こしたことが、反映した後の仕様を確定とする、開発者の判断を兼ねます(\`.github/relay/README.md\`「レビューの指摘への判断を、AIに任せる」)。選ばれたものを反映した上で、仕様を確定としてください。「開発者に残す点」があることは、確定を妨げません。"
+      echo
+      echo "ただし、次のいずれかに当たる場合は、確定とせず、案のままとします。反映できたものは、コミットし、当たった理由を報告に書いて、最後の行を \`RELAY: stop\` としてください。"
+      echo
+      echo "- 判断の報告から、対応が分からないために、反映しなかった判断がある。"
+      echo "- 指摘の箇所が、現在の内容と合わないために、反映しなかった指摘がある。"
+    fi
+  } > "$out/revise-input-$stage.md"
+
+  run_claude "revise-$stage" revise "/slice revise $out/revise-input-$stage.md"
+}
+
 cmd_run() {
   local section="${RELAY_SECTION:?}" stage="${RELAY_STAGE:-}" expected="${RELAY_BRANCH:-}"
   repo="${RELAY_REPO:?}"
@@ -437,6 +546,8 @@ cmd_run() {
   git -C "$repo" show-ref --verify --quiet refs/heads/main || git -C "$repo" branch --quiet main origin/main
 
   local before after branch committed=false push=false report=""
+  # セクションの途中で見つけた、プッシュしない理由(run_judged_revise が置く)。
+  blocked=""
   before="$(git -C "$repo" rev-parse HEAD)"
 
   case "$section" in
@@ -489,6 +600,8 @@ cmd_run() {
     problem="セクションの前のコミットが、履歴から、除かれています。"
   elif [[ "$section" =~ ^(review|pr)$ ]] && $committed; then
     problem="コミットしないセクション(\`$section\`)が、コミットを作りました。"
+  elif [[ -n "$blocked" ]]; then
+    problem="$blocked"
   fi
 
   if [[ -n "$problem" ]]; then

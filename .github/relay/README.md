@@ -8,8 +8,8 @@
 |---|---|
 | spec | `main` から、`/slice spec <対象>` を行う。セッションが作ったブランチ(`feature/<名前>`)を、プッシュする。後のジョブは、このブランチで行う |
 | adr、design | `/slice adr`、`/slice design` を、それぞれ、1つのセッションで行い、コミットを、スライスのブランチへプッシュする。起こすADRがない場合、adr は、コミットせず、review-adr と revise-adr は、行わない |
-| review-spec、review-adr、review-design、review-implement | `/slice review <工程>` を行う。報告は、実行の記録(ジョブの要約)に載る。コミットしない |
-| revise-spec、revise-adr、revise-design、revise-implement | レビューに続けて、**開発者の承認を待つ**。承認のコメントを、開発者の判断として、レビューの報告とともに、`/slice revise` に渡し、プッシュする(下の「レビューの指摘に、判断を示す」) |
+| review-spec、review-adr、review-design、review-implement | `/slice review <工程>` を行う。報告は、実行の記録(ジョブの要約)と、ジョブのログに載る。コミットしない |
+| revise-spec、revise-adr、revise-design、revise-implement | レビューに続けて、**開発者の承認を待つ**。承認のコメントを、開発者の判断として、レビューの報告とともに、`/slice revise` に渡し、プッシュする(下の「レビューの指摘に、判断を示す」)。モードが `auto` の場合は、承認を待たず、AIの判断(`/slice judge`)を渡す(下の「レビューの指摘への判断を、AIに任せる」) |
 | implement | 詳細設計の「実装の順序」の手順ごとに、新しいセッションで、`/slice implement next` を行う。残っている手順がなくなったら、コミットを、まとめてプッシュする |
 | pr | Draft のプルリクエストを作る(`/slice pr`) |
 
@@ -20,20 +20,22 @@
 
 詳細設計作成(design)から後のセクションは、GitHub Actions の上で、実行して確かめています(開発者が確かめた。2026-12-21 に、開発者が示した)。2026-12-21 に加えた、仕様作成と、ADR作成の分(spec から revise-adr まで)は、GitHub Actions の上では、実行していません。この分で確かめたのは、手順(`relay.sh` の `plan` と `run`)を、Claude Code と `gh` の代わりに、決まった結果を返すスクリプトを置いて、開発者の端末で実行することと、ワークフローが、YAML として読めることです。ワークフローの文法の検査(actionlint)は、この分を加えた後は、行っていません。
 
+2026-12-24 に加えた、承認を待たないモード(`auto`)も、GitHub Actions の上では、実行していません。確かめたのは、手順(`relay.sh` の `plan` と、指摘の反映の `run`)を、同じく、決まった結果を返すスクリプトを置いて、開発者の端末で実行することと、ワークフローの文法の検査(actionlint 1.7.12。指摘は、ランナーの名前 `ubuntu-26.04` を知らない、というものだけ)です。判断のセッションと、反映のセッションが、渡した定めの通りに振る舞うかは、確かめていません。
+
 ## 準備(GitHub の側の設定)
 
 設定は、GitHub の側にあり、リポジトリを複製しても、引き継がれません。
 
 1. **Claude の資格を、秘密に登録する。** 開発者の端末で、`claude setup-token` を実行し、表示された値を、リポジトリの秘密 `CLAUDE_CODE_OAUTH_TOKEN` に登録する(Settings → Secrets and variables → Actions → New repository secret。または、`gh secret set CLAUDE_CODE_OAUTH_TOKEN` を実行し、求められたところに、値を貼り付ける)。値を、コマンドの引数、ファイル、チャットに、書かない。資格は、契約している利用の枠で認証し、1年で切れる(Claude Code Docs「Authentication」。2026-12-18 に、AIが、ページの要約を通して読んだ)。
-2. **環境を5つ作り、承認する者を設定する。** Settings → Environments → New environment で、次の5つを作り、それぞれの Required reviewers に、自分を加える。Prevent self-review は、有効にしない(起こした本人が、承認するため)。設定がない場合、その環境を使うリレーは、始まりません。
+2. **環境を5つ作り、承認する者を設定する。** Settings → Environments → New environment で、次の5つを作り、それぞれの Required reviewers に、自分を加える。Prevent self-review は、有効にしない(起こした本人が、承認するため)。設定がない場合、その環境を使うリレーは、始まりません。承認を待たないモード(`auto`)は、環境を使いません。
 
    | 環境 | 使うところ |
    |---|---|
    | `relay-step` | 止めるモード(`step`)で、2つめからのセクションの前 |
-   | `relay-revise-spec` | 仕様のレビューの指摘の反映の前(モードに依らない)。承認が、仕様の確定を兼ねる |
-   | `relay-revise-adr` | ADRのレビューの指摘の反映の前(モードに依らない) |
-   | `relay-revise-design` | 詳細設計のレビューの指摘の反映の前(モードに依らない) |
-   | `relay-revise-implement` | 実装のレビューの指摘の反映の前(モードに依らない) |
+   | `relay-revise-spec` | 仕様のレビューの指摘の反映の前(モードが `step` と `nonstop` の場合)。承認が、仕様の確定を兼ねる |
+   | `relay-revise-adr` | ADRのレビューの指摘の反映の前(モードが `step` と `nonstop` の場合) |
+   | `relay-revise-design` | 詳細設計のレビューの指摘の反映の前(モードが `step` と `nonstop` の場合) |
+   | `relay-revise-implement` | 実装のレビューの指摘の反映の前(モードが `step` と `nonstop` の場合) |
 
 3. **ワークフローに、プルリクエストの作成を許す**(pr のセクションで使う)。Settings → Actions → General → Workflow permissions で、Allow GitHub Actions to create and approve pull requests を有効にする。有効にしない場合は、pr のジョブが失敗します。そのときは、手元で、`/slice pr` を呼びます。
 
@@ -50,6 +52,9 @@ gh workflow run relay.yml --ref main -f branch=feature/profile -f from=design
 
 # 実装から、止めないモードで
 gh workflow run relay.yml --ref main -f branch=feature/profile -f from=implement -f mode=nonstop
+
+# 仕様作成から、承認を待たないモードで(Draft のプルリクエストまで、止まらずに進む)
+gh workflow run relay.yml --ref main -f target="UC-05 profile" -f mode=auto
 ```
 
 | 入力 | 内容 |
@@ -57,7 +62,7 @@ gh workflow run relay.yml --ref main -f branch=feature/profile -f from=implement
 | `target` | `from` が `spec` の場合に指定する。`/slice spec` に渡す、対象のユースケースと、スライスの名前(英数字と、空白、`_`、`-`。例: `UC-05 profile`) |
 | `branch` | `from` が `spec` でない場合に指定する。スライスのブランチ(`feature/<名前>`) |
 | `from` | 始めるセクション(`spec`、`review-spec`、`adr`、`review-adr`、`design`、`review-design`、`implement`、`review-implement`、`pr`)。既定は、`spec` |
-| `mode` | `step`(既定。2つめからのセクションの前に、承認を待つ)か、`nonstop`(指摘の反映の前だけで、承認を待つ) |
+| `mode` | `step`(既定。2つめからのセクションの前に、承認を待つ)、`nonstop`(指摘の反映の前だけで、承認を待つ)、`auto`(承認を待たない。レビューの指摘への判断は、AIが行う) |
 | `models` | モデルと effort の上書き(下の「モデル」) |
 | `artifact` | セッションの流れを、artifact として保存する(既定は、保存しない) |
 
@@ -65,7 +70,7 @@ gh workflow run relay.yml --ref main -f branch=feature/profile -f from=implement
 
 ## レビューの指摘に、判断を示す
 
-レビューのジョブが終わると、指摘の反映のジョブが、承認を待ちます(実行の画面の Review deployments)。
+モードが `step` と `nonstop` の場合です。レビューのジョブが終わると、指摘の反映のジョブが、承認を待ちます(実行の画面の Review deployments)。
 
 1. レビューの報告(レビューのジョブの要約)を読む。
 2. Review deployments で、環境(`relay-revise-<工程>`。工程は、`spec`、`adr`、`design`、`implement`)を選び、**コメントの欄に、`/slice revise` に渡す判断を書いて**、承認する(Approve and deploy)。書き方は、手元の `/slice revise` の引数と同じである(例: `1、3 を反映。5 は案B`。`すべて、勧める案の通り` のように、まとめて選んでもよい)。
@@ -85,6 +90,18 @@ gh workflow run relay.yml --ref main -f branch=feature/profile -f from=implement
 - コメントの長さの上限は、文書では、確かめられませんでした。長い判断を示す場合は、退けて、手元で `/slice revise` を呼びます。
 - 承認のコメントは、実行の記録(ジョブの要約)に、そのまま載ります。
 
+## レビューの指摘への判断を、AIに任せる
+
+モードが `auto` の場合は、どこでも、承認を待ちません(開発者の判断、2026-12-24。2026-12-18 の、judge を使わないという判断は、`step` と `nonstop` に残る)。指摘の反映のジョブは、レビューに続けて、セッションを2つ起こします。
+
+1. **判断**(`/slice judge`)。レビューの報告の、すべての番号(直した方が良い点と、開発者に確かめたい判断)について、反映するかどうかと、選ぶ案を決める。決めない点(`/slice judge` の定めの、開発者に残す点)は、分けて挙げる。コミットしない。
+2. **指摘の反映**(`/slice revise`)。レビューの報告と、判断の報告を渡す。反映するのは、判断が選んだものに限る。
+
+- **リレーを `auto` で起こすことが、レビューの指摘への判断を、AIに任せる、開発者の判断です。** 手元の定め(反映するのは、開発者が選んだ指摘に限る。`/slice judge` の結果は、開発者が見て、`/slice revise` に渡す)は、変わりません。成果物と、コミットの本文には、出どころを、AIの判断として書きます(「開発者の判断」とは、書きません)。
+- **仕様は、開発者が読む前に、確定とします。** `auto` で起こすことが、反映した後の仕様を確定とする判断を兼ねます(進む先の adr が、確定した仕様を求めるため)。反映のセッションが、対応が分からない判断か、指摘の箇所が現在の内容と合わない指摘を、反映せずに残した場合は、案のまま残して、revise-spec のジョブで止まります。
+- **開発者に残す点は、反映せず、止めずに進みます。** 成果物は、その点について、作成のセクションが勧めた案のまま、次のセクションに進みます。残す点は、判断の報告(指摘の反映のジョブの要約)と、指摘の反映のコミットの本文に載ります。反映するものがなく、コミットを作らなかった場合は、ジョブの要約にだけ、載ります。Draft のプルリクエストを確かめるときに、読みます。
+- セッションが、進めないと報告した場合などには、`auto` でも、止まります(下の「進み方と、止まったとき」)。
+
 ## 進み方と、止まったとき
 
 - セッションの報告と、セッションごとの消費の量(費用の目安、ターン、時間、トークン、モデルごとの内訳、ツールの呼び出しの数、使用率)は、実行の記録(ジョブの要約)に載ります。リポジトリは、公開しているため、実行の記録は、誰でも読めます。
@@ -101,10 +118,11 @@ gh workflow run relay.yml --ref main -f branch=feature/profile -f from=implement
 セクションごとのモデルと effort は、[config.json](config.json) の `sections` にあります(開発者の判断、2026-12-18。`spec`、`adr` と、`default` のモデルは、開発者の判断、2026-12-21)。`sections` にないセクションは、`default` を使います。
 
 - 起こすときに、`models` で上書きできます。`<名前>=<モデル>:<effort>` を、空白で区切って並べます(例: `implement=claude-fable-5-2:high default=:medium`)。モデルか、effort の一方は、省けます。`default=` は、すべてのセクションに当たります。
-- 本体のモデルが Fable のセクション(spec、adr、design、review、revise)では、サブエージェントを、`subagent_model` のモデルで動かします(開発者の判断、2026-12-23)。`subagent_model` がないセクションでは、サブエージェントは、本体のモデルで動きます。起こすときには、上書きできません。
+- 本体のモデルが Fable のセクション(spec、adr、design、review、judge、revise)では、サブエージェントを、`subagent_model` のモデルで動かします(開発者の判断、2026-12-23)。`subagent_model` がないセクションでは、サブエージェントは、本体のモデルで動きます。起こすときには、上書きできません。
   - 仕組みは、Claude Code の環境変数 `CLAUDE_CODE_SUBAGENT_MODEL` です。本体が、サブエージェントを起こすときに、モデルを渡した場合は、そちらが優先されます。会話を引き継ぐサブエージェント(fork)は、本体のモデルで動き、この指定が効かないため、`subagent_model` があるセクションでは、起こせなくします(`CLAUDE_CODE_FORK_SUBAGENT=0`)。出所は、Claude Code Docs(<https://code.claude.com/docs/en/env-vars>、<https://code.claude.com/docs/en/sub-agents>。2026-12-23 に、AIが、ページの要約を通して読んだ)です。
   - 手元の 2.1.355 で、本体を Fable として、同じ環境変数で1回起こし、`general-purpose` と `Explore` が、`subagent_model` のモデルで動くことと、fork を起こせないことを、セッションの流れで確かめました(2026-12-23)。ランナーの上では、確かめていません。実行の記録の「モデルごとの消費」で、確かめられます。サブエージェントの effort は、指定していません(本体の effort が、別のモデルのサブエージェントに引き継がれるかは、確かめていません)。
-- spec、adr、design、review では、`Workflow`(多数のエージェントを起こすツール)を、使わせません(`disallowed_tools`。消費の量を、数倍にしうるため。起こすときには、上書きできません)。
+- judge(モードが `auto` の場合の、判断のセッション)の設定は、review と同じにしてあります(2026-12-24。開発者は、指定していない)。
+- spec、adr、design、review、judge では、`Workflow`(多数のエージェントを起こすツール)を、使わせません(`disallowed_tools`。消費の量を、数倍にしうるため。起こすときには、上書きできません)。
 - 導入する Claude Code の版(`claude_code_version`)は、開発者の手元の版(2.1.355。2026-12-22)に合わせてあります。手で改めます。
 - セッションの、許可の方式(`permission_mode`)は、`auto` です(操作ごとに、別のモデルが、行ってよいかを判定する)。対応するモデルは、Claude Code Docs「Permission modes」に、Opus 4.6 以降、Sonnet 4.6 以降、Haiku 5.5、Fable とあります(2026-12-18 に、AIが、ページの要約を通して読んだ)。対応しないモデルを指定すると、承認が要る操作が退けられ、セクションが止まります。
 - `timezone` は、開発者の判断に添える日付を求めるための、時間帯です。
