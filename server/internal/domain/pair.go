@@ -24,6 +24,10 @@ func NewPair(a, b UserID) (Pair, error) {
 	return Pair{low: a, high: b}, nil
 }
 
+// RestorePair は、保管した値から、2人を再現する。判定と、並べ直しを、やり直さない。
+// low と high には、Low と High が返した値を、その順で渡す。保管からの再現に限って使う。
+func RestorePair(low, high UserID) Pair { return Pair{low: low, high: high} }
+
 // Low は、並べ直した順で、先の利用者を返す。
 func (p Pair) Low() UserID { return p.low }
 

@@ -102,11 +102,7 @@ WHERE m.sender_id = $1 AND m.send_id = $2`, string(sender), sendID.String()).Sca
 	if !found {
 		return domain.Message{}, false, nil
 	}
-	msg, err := row.restore()
-	if err != nil {
-		return domain.Message{}, false, err
-	}
-	return msg, true, nil
+	return row.restore(), true, nil
 }
 
 // errSameSend は、同じ送信を、既に保管していたことを、トランザクションの外へ伝える。
@@ -200,11 +196,7 @@ func (s Messages) Latest(ctx context.Context, pair domain.Pair, before *int64, l
 		if err := scan(&row.userLow, &row.userHigh, &row.position, &row.senderID, &row.sendID, &row.body, &row.sentAtMs); err != nil {
 			return err
 		}
-		msg, err := row.restore()
-		if err != nil {
-			return err
-		}
-		msgs = append(msgs, msg)
+		msgs = append(msgs, row.restore())
 		return nil
 	}, `
 SELECT c.user_low, c.user_high, m.position, m.sender_id, m.send_id, m.body, m.sent_at_ms
@@ -233,20 +225,16 @@ type messageRow struct {
 	sentAtMs          int64
 }
 
-// restore は、保管した値から、メッセージを組み立て直す。本文と、送信の識別子の検証を、やり直さない。
-func (r messageRow) restore() (domain.Message, error) {
-	pair, err := domain.NewPair(domain.UserID(r.userLow), domain.UserID(r.userHigh))
-	if err != nil {
-		return domain.Message{}, fmt.Errorf("sqlstore: 保管した会話の2人を、再現できなかった: %w", err)
-	}
+// restore は、保管した値から、メッセージを組み立て直す。会話の2人、本文、送信の識別子の検証を、やり直さない。
+func (r messageRow) restore() domain.Message {
 	return domain.Message{
-		Pair:     pair,
+		Pair:     domain.RestorePair(domain.UserID(r.userLow), domain.UserID(r.userHigh)),
 		Sender:   domain.UserID(r.senderID),
 		Body:     domain.RestoreBody(r.body),
 		SendID:   domain.RestoreSendID(r.sendID),
 		Position: r.position,
 		SentAt:   time.UnixMilli(r.sentAtMs).UTC(),
-	}, nil
+	}
 }
 
 // errNotFound は、あるはずの行が、なかった場合のエラーを返す。found が true の場合は、nil を返す。
