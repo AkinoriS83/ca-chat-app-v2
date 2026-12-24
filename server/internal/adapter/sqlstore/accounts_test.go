@@ -51,7 +51,7 @@ func register(t *testing.T, s *Store, a domain.Account) {
 func TestNewStoreHasNoUsers(t *testing.T) {
 	onEachStore(t, func(t *testing.T, tg target) {
 		s := tg.open(t)
-		for _, table := range []string{"users", "applications", "secret_resets", "sessions"} {
+		for _, table := range []string{"users", "applications", "secret_resets", "contact_changes", "sessions"} {
 			if n := count(t, s, table); n != 0 {
 				t.Errorf("新しい保管先の %s に、行がある: %d", table, n)
 			}

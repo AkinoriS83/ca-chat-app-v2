@@ -50,6 +50,9 @@ services:
   # ポートを、端末に公開しない。届くのは、同じ Compose の中のコンテナだけである。ports を、加えない。
   db:
     image: postgres:19.0-bookworm
+    # エラーの詳細(DETAIL)を、サーバーのログに出さない。重複を許さない制約の違反が、当たった連絡先の値を、ログに残すためである
+    # (ADR-0028)。この指定を、外さない。
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     environment:
       POSTGRES_USER: chat
       POSTGRES_DB: chat
@@ -109,6 +112,8 @@ services:
   postgres-test:
     profiles: ["check"]
     image: postgres:19.0-bookworm
+    # db と同じ設定で動かす(ADR-0028)。
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     environment:
       POSTGRES_USER: chat
       POSTGRES_DB: chat_test

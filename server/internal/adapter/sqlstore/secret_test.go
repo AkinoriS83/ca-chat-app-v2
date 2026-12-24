@@ -253,7 +253,7 @@ func TestReplaceSecret_FailureChangesNothing(t *testing.T) {
 			return s.Accounts().ChangeSecret(ctx, "id-alice", secretAlice.SecretHash, newHash, digest("ca1"))
 		}
 
-		tg.failSessionDeletes(t, s)
+		tg.failWrites(t, s, sessionDeletes)
 		for name, replace := range map[string]func() ([]domain.SessionMark, error){"再設定": reset, "変更": change} {
 			ended, err := replace()
 			if err == nil || errors.Is(err, outport.ErrResetNotFound) || errors.Is(err, outport.ErrSecretChanged) || ended != nil {
@@ -266,7 +266,7 @@ func TestReplaceSecret_FailureChangesNothing(t *testing.T) {
 			wantSessions(t, s, "ca1", "ca2", "cb1")
 			wantReset(t, s, "reset-a", true)
 		}
-		tg.allowSessionDeletes(t, s)
+		tg.allowWrites(t, s)
 		if _, err := reset(); err != nil {
 			t.Errorf("失敗の後に、やり直せない: %v", err)
 		}

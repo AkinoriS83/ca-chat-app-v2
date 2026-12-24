@@ -26,7 +26,7 @@ import (
 
 // Store は、開いた保管先。出力ポートを、自身では、実装しない。
 //
-// 出力ポートごとに、実装する型を、1つ置く(Users、Accounts、Applications、Resets、Sessions、Messages、Conversations)。
+// 出力ポートごとに、実装する型を、1つ置く(Users、Accounts、Applications、Resets、ContactChanges、Sessions、Messages、Conversations)。
 // 1つの型が、複数の出力ポートを実装する形にしない。出力ポートが、同じ名前の操作を持つと、実装できなくなるためである。
 // どの型も、Store と、同じ保管先を指す。
 type Store struct {

@@ -36,7 +36,15 @@ var (
 	ErrSecretChanged = errors.New("outport: 保管されている秘密が、照合に使った値と異なる")
 )
 
-// AccountStore は、利用者と、認証に必要な情報を保管する。扱うのは、登録の完了、ログインの照合、秘密の置き換えだけである。
+// 連絡先の置き換え(AccountStore.ReplaceContact)の結果を表すエラー。
+var (
+	// ErrContactChangeNotFound は、変更の資格の行がない。
+	ErrContactChangeNotFound = errors.New("outport: 連絡先の変更の資格がない")
+	// ErrContactTaken は、新しい連絡先が、ほかの利用者の連絡先である。
+	ErrContactTaken = errors.New("outport: 新しい連絡先が、ほかの利用者の連絡先である")
+)
+
+// AccountStore は、利用者と、認証に必要な情報を保管する。扱うのは、登録の完了、ログインの照合、秘密の置き換え、連絡先の置き換えだけである。
 //
 // 秘密の置き換え(ResetSecret、ChangeSecret)は、1つのトランザクションで、変換した秘密を、to に書き換え、
 // user のログイン状態を消して、消したものの、見分ける値を返す(ADR-0027)。どちらも、次を約束する。
@@ -62,6 +70,18 @@ type AccountStore interface {
 	// ChangeSecret は、秘密を置き換え、user のログイン状態を、keep のものを除いて消す。keep の行を、書き換えない。
 	// 同じ from で、同時に呼ばれた場合、成功するのは、1つだけである。
 	ChangeSecret(ctx context.Context, user domain.UserID, from, to domain.SecretHash, keep domain.CredentialDigest) (ended []domain.SessionMark, err error)
+	// ReplaceContact は、1つのトランザクションで、変更の資格を消し(使用済み)、user の、再設定の資格を消し、
+	// user の連絡先を置き換える(ADR-0028)。
+	//   - 置き換わる先は、消した資格の行が持つ、新しい連絡先である(CC-15)。
+	//   - 資格の行(変換した資格と、user が、ともに一致するもの)がなければ、何も変えず、ErrContactChangeNotFound を返す。
+	//   - 新しい連絡先が、ほかの利用者の連絡先であれば、何も変えず(資格の行も、残す)、ErrContactTaken を返す。
+	//   - 同じ資格で、同時に呼ばれた場合、成功するのは、1つだけである。
+	//   - 同じ連絡先への、同時の書き込み(ほかの利用者の ReplaceContact、Register)があっても、その連絡先の利用者は、
+	//     1人だけである。置き換えられなかった呼び出しは、何も変えず、ErrContactTaken か、そのほかの失敗を返す。
+	//     失敗のエラーの文面は、連絡先を含まない。
+	//   - 途中で失敗した場合は、何も変えない。
+	//   - 秘密と、ログイン状態を、変えない。有効期限を、判定しない。呼ぶ側は、user の排他(UserLock)の中で判定し、呼ぶ。
+	ReplaceContact(ctx context.Context, change domain.CredentialDigest, user domain.UserID) error
 }
 
 // ApplicationStore は、登録の申し込みを保管する。
@@ -80,6 +100,18 @@ type ResetStore interface {
 	Replace(ctx context.Context, reset domain.SecretReset) error
 	// Find は、変換した資格が一致するものを引く。有効期限を、判定しない。
 	Find(ctx context.Context, digest domain.CredentialDigest) (reset domain.SecretReset, found bool, err error)
+	// DeleteExpired は、有効期限が、at 以前のものを消す。
+	DeleteExpired(ctx context.Context, at time.Time) error
+}
+
+// ContactChangeStore は、確認を待つ、連絡先の変更を保管する。
+type ContactChangeStore interface {
+	// Replace は、変更を保管する。同じ利用者の変更があれば、置き換える(以前の資格では、引けなくなる)。1つの操作として行う。
+	Replace(ctx context.Context, change domain.ContactChange) error
+	// Find は、変換した資格が一致するものを引く。有効期限と、利用者を、判定しない。
+	Find(ctx context.Context, digest domain.CredentialDigest) (change domain.ContactChange, found bool, err error)
+	// Delete は、user の変更を消す。なくても、失敗としない。
+	Delete(ctx context.Context, user domain.UserID) error
 	// DeleteExpired は、有効期限が、at 以前のものを消す。
 	DeleteExpired(ctx context.Context, at time.Time) error
 }

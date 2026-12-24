@@ -153,14 +153,20 @@ type replaceCall struct {
 	reset, keep domain.CredentialDigest
 }
 
-type fakeAccounts struct {
-	calls     *[]string
-	byContact map[domain.Contact]domain.Account
-	registers []registerCall
-	replaces  []replaceCall
-	ended     []domain.SessionMark // 秘密の置き換えが、消したものとして返す値
+type contactReplaceCall struct {
+	change domain.CredentialDigest
+	user   domain.UserID
+}
 
-	findErr, registerErr, replaceErr error
+type fakeAccounts struct {
+	calls           *[]string
+	byContact       map[domain.Contact]domain.Account
+	registers       []registerCall
+	replaces        []replaceCall
+	ended           []domain.SessionMark // 秘密の置き換えが、消したものとして返す値
+	contactReplaces []contactReplaceCall
+
+	findErr, registerErr, replaceErr, contactErr error
 }
 
 func (f *fakeAccounts) Find(_ context.Context, id domain.UserID) (domain.Account, bool, error) {
@@ -207,6 +213,13 @@ func (f *fakeAccounts) Register(_ context.Context, application domain.Credential
 	*f.calls = append(*f.calls, "accounts.register")
 	f.registers = append(f.registers, registerCall{application: application, account: account})
 	return f.registerErr
+}
+
+// ReplaceContact は、呼ばれたことだけを残す。保管した値は、変えない。
+func (f *fakeAccounts) ReplaceContact(_ context.Context, change domain.CredentialDigest, user domain.UserID) error {
+	*f.calls = append(*f.calls, "accounts.replaceContact")
+	f.contactReplaces = append(f.contactReplaces, contactReplaceCall{change: change, user: user})
+	return f.contactErr
 }
 
 type fakeApplications struct {
@@ -272,6 +285,49 @@ func (f *fakeResets) Find(_ context.Context, digest domain.CredentialDigest) (do
 
 func (f *fakeResets) DeleteExpired(_ context.Context, at time.Time) error {
 	*f.calls = append(*f.calls, "resets.deleteExpired")
+	f.purgedAt = append(f.purgedAt, at)
+	return f.expireErr
+}
+
+type fakeContactChanges struct {
+	calls    *[]string
+	rows     map[domain.CredentialDigest]domain.ContactChange
+	replaced []domain.ContactChange
+	deleted  []domain.UserID
+	purgedAt []time.Time
+
+	findErr, replaceErr, deleteErr, expireErr error
+}
+
+var _ outport.ContactChangeStore = (*fakeContactChanges)(nil)
+
+func (f *fakeContactChanges) Replace(_ context.Context, change domain.ContactChange) error {
+	*f.calls = append(*f.calls, "contactChanges.replace")
+	if f.replaceErr != nil {
+		return f.replaceErr
+	}
+	f.replaced = append(f.replaced, change)
+	f.rows[change.Digest] = change
+	return nil
+}
+
+func (f *fakeContactChanges) Find(_ context.Context, digest domain.CredentialDigest) (domain.ContactChange, bool, error) {
+	*f.calls = append(*f.calls, "contactChanges.find")
+	if f.findErr != nil {
+		return domain.ContactChange{}, false, f.findErr
+	}
+	change, ok := f.rows[digest]
+	return change, ok, nil
+}
+
+func (f *fakeContactChanges) Delete(_ context.Context, user domain.UserID) error {
+	*f.calls = append(*f.calls, "contactChanges.delete")
+	f.deleted = append(f.deleted, user)
+	return f.deleteErr
+}
+
+func (f *fakeContactChanges) DeleteExpired(_ context.Context, at time.Time) error {
+	*f.calls = append(*f.calls, "contactChanges.deleteExpired")
 	f.purgedAt = append(f.purgedAt, at)
 	return f.expireErr
 }
