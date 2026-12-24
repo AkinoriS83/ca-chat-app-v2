@@ -57,16 +57,16 @@ func TestIDs(t *testing.T) {
 	}
 }
 
-// RL-08、RL-17、SR-05: 有効期限の境界。期限の時刻ちょうどは、無効である。
+// RL-17、SR-05、CC-08、CC-25: 有効期限の境界。期限の時刻ちょうどは、無効である。
 func TestValidAt(t *testing.T) {
 	issued := time.Date(2026, 12, 14, 4, 5, 6, 0, time.UTC)
 
 	app := Application{ExpiresAt: issued.Add(ApplicationTTL)}
-	if !app.ValidAt(issued) || !app.ValidAt(issued.Add(24*time.Hour-time.Nanosecond)) {
-		t.Error("申し込みが、24時間の直前に、無効である")
+	if !app.ValidAt(issued) || !app.ValidAt(issued.Add(time.Hour-time.Nanosecond)) {
+		t.Error("申し込みが、1時間の直前に、無効である")
 	}
-	if app.ValidAt(issued.Add(24*time.Hour)) || app.ValidAt(issued.Add(25*time.Hour)) {
-		t.Error("申し込みが、24時間が経った時点で、有効である")
+	if app.ValidAt(issued.Add(time.Hour)) || app.ValidAt(issued.Add(2*time.Hour)) {
+		t.Error("申し込みが、1時間が経った時点で、有効である")
 	}
 
 	session := Session{ExpiresAt: issued.Add(SessionTTL)}
@@ -84,23 +84,33 @@ func TestValidAt(t *testing.T) {
 	if reset.ValidAt(issued.Add(time.Hour)) || reset.ValidAt(issued.Add(2*time.Hour)) {
 		t.Error("再設定の資格が、1時間が経った時点で、有効である")
 	}
+
+	change := ContactChange{ExpiresAt: issued.Add(ContactChangeTTL)}
+	if !change.ValidAt(issued) || !change.ValidAt(issued.Add(time.Hour-time.Nanosecond)) {
+		t.Error("連絡先の変更の資格が、1時間の直前に、無効である")
+	}
+	if change.ValidAt(issued.Add(time.Hour)) || change.ValidAt(issued.Add(2*time.Hour)) {
+		t.Error("連絡先の変更の資格が、1時間が経った時点で、有効である")
+	}
 }
 
 // 上限の値(仕様「値」)。
 func TestRateLimits(t *testing.T) {
 	want := map[RateLimit][2]any{
-		LimitRegistrationRequestPerContact: {5, 24 * time.Hour},
-		LimitRegistrationRequestPerSource:  {20, time.Hour},
-		LimitRegistrationCompletePerSource: {30, time.Hour},
-		LimitLoginFailurePerContact:        {10, 15 * time.Minute},
-		LimitLoginFailurePerSource:         {30, 15 * time.Minute},
-		LimitPartnerLookupPerUser:          {30, time.Hour},
-		LimitSendPerUser:                   {60, time.Minute},
-		LimitSecretResetRequestPerContact:  {5, 24 * time.Hour},
-		LimitSecretResetRequestPerSource:   {20, time.Hour},
-		LimitSecretChangeFailurePerUser:    {10, 15 * time.Minute},
+		LimitRegistrationRequestPerContact:  {5, 24 * time.Hour},
+		LimitRegistrationRequestPerSource:   {20, time.Hour},
+		LimitRegistrationCompletePerSource:  {30, time.Hour},
+		LimitLoginFailurePerContact:         {10, 15 * time.Minute},
+		LimitLoginFailurePerSource:          {30, 15 * time.Minute},
+		LimitPartnerLookupPerUser:           {30, time.Hour},
+		LimitSendPerUser:                    {60, time.Minute},
+		LimitSecretResetRequestPerContact:   {5, 24 * time.Hour},
+		LimitSecretResetRequestPerSource:    {20, time.Hour},
+		LimitSecretChangeFailurePerUser:     {10, 15 * time.Minute},
+		LimitContactChangeRequestPerUser:    {5, time.Hour},
+		LimitContactChangeRequestPerContact: {5, 24 * time.Hour},
 	}
-	if len(want) != 10 {
+	if len(want) != 12 {
 		t.Fatal("上限の名前が、重なっている")
 	}
 	for limit, w := range want {

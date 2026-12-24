@@ -50,6 +50,12 @@ func kindName(kind outport.EventKind) string {
 		return "secret_changed"
 	case outport.EventSecretChangeFailed:
 		return "secret_change_failed"
+	case outport.EventContactChangeFailed:
+		return "contact_change_failed"
+	case outport.EventContactChanged:
+		return "contact_changed"
+	case outport.EventContactChangeRejected:
+		return "contact_change_rejected"
 	default:
 		return "unknown"
 	}

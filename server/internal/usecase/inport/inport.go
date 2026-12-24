@@ -64,6 +64,17 @@ type ChangeSecret interface {
 	Execute(ctx context.Context, in ChangeSecretInput) error
 }
 
+// RequestContactChange は、連絡先の変更を求める(UC-06 基本フロー 1〜4)。
+type RequestContactChange interface {
+	// Execute は、新しい連絡先が、ほかの利用者の連絡先である場合も、そうでない場合と、同じ結果を返す(CC-04)。
+	Execute(ctx context.Context, in RequestContactChangeInput) error
+}
+
+// CompleteContactChange は、連絡先の変更の、確認を完了する(UC-06 基本フロー 5〜6)。
+type CompleteContactChange interface {
+	Execute(ctx context.Context, in CompleteContactChangeInput) error
+}
+
 // CurrentSession は、現在のログイン状態を返す。
 type CurrentSession interface {
 	// Execute は、ログイン状態がない、または、無効な場合は、拒否とせず、loggedIn を false にする。
@@ -168,6 +179,21 @@ type ChangeSecretInput struct {
 	Caller  Caller
 	Current string // 現在の秘密
 	New     string // 新しい秘密
+}
+
+// RequestContactChangeInput は、連絡先の変更の求めの入力。
+type RequestContactChangeInput struct {
+	Caller        Caller
+	CurrentSecret string // 現在の秘密
+	NewContact    string // 新しい連絡先
+	Language      string // 扱いは、RequestRegistrationInput と同じである
+}
+
+// CompleteContactChangeInput は、連絡先の変更の、確認の完了の入力。
+// 置き換える利用者と、置き換わる先の連絡先を指す項目を、置かない(CC-15)。
+type CompleteContactChangeInput struct {
+	Caller     Caller
+	Credential string // 変更の資格
 }
 
 // CurrentSessionInput は、現在のログイン状態を返す操作の入力。見分ける値を、求めない。
@@ -309,22 +335,24 @@ type Reason int
 
 // 拒否の理由の値。
 const (
-	ReasonSessionInvalid      Reason = iota + 1 // ログイン状態がない、無効である、見分ける値が合わない(RL-25、RL-38)
-	ReasonSendID                                // 送信の識別子の形式が、正しくない(WS-D2)
-	ReasonPartnerIsSelf                         // 自分自身を、相手に指定した(WS-07、WS-17、RL-22)
-	ReasonPartnerNotFound                       // 相手が、存在しない。識別名の形式が、正しくない(WS-09、WS-17、RL-22)
-	ReasonBodyInvalidChar                       // 本文が、使えない文字を含む(WS-08)
-	ReasonBodyEmpty                             // 本文が、空である(WS-08)
-	ReasonBodyTooLong                           // 本文が、長さの上限を超える(WS-08)
-	ReasonContactInvalid                        // 申し込みの連絡先が、正しくない(RL-05)
-	ReasonRegistrationInvalid                   // 確認のための資格が、無効である。理由を、区別しない(RL-08)
-	ReasonInputInvalid                          // 識別名、表示名、秘密が、正しくない(RL-05、SR-06、SR-14)
-	ReasonHandleTaken                           // 識別名が、使われている(RL-07)
-	ReasonLoginFailed                           // 照合の失敗。理由を、区別しない(RL-15)
-	ReasonRateLimited                           // 上限を超えた。ログインの、連続した失敗を含む(RL-09、RL-16、RL-23)
-	ReasonCursorInvalid                         // 起点の形式が、正しくない(CL-19)
-	ReasonResetInvalid                          // 再設定の資格が、無効である。理由を、区別しない(SR-05)
-	ReasonSecretMismatch                        // 変更で、現在の秘密が違う(SR-13)
+	ReasonSessionInvalid       Reason = iota + 1 // ログイン状態がない、無効である、見分ける値が合わない(RL-25、RL-38)
+	ReasonSendID                                 // 送信の識別子の形式が、正しくない(WS-D2)
+	ReasonPartnerIsSelf                          // 自分自身を、相手に指定した(WS-07、WS-17、RL-22)
+	ReasonPartnerNotFound                        // 相手が、存在しない。識別名の形式が、正しくない(WS-09、WS-17、RL-22)
+	ReasonBodyInvalidChar                        // 本文が、使えない文字を含む(WS-08)
+	ReasonBodyEmpty                              // 本文が、空である(WS-08)
+	ReasonBodyTooLong                            // 本文が、長さの上限を超える(WS-08)
+	ReasonContactInvalid                         // 申し込みの連絡先か、変更の、新しい連絡先が、正しくない(RL-05、CC-07)
+	ReasonRegistrationInvalid                    // 確認のための資格が、無効である。理由を、区別しない(RL-08、CC-25)
+	ReasonInputInvalid                           // 識別名、表示名、秘密が、正しくない(RL-05、SR-06、SR-14)
+	ReasonHandleTaken                            // 識別名が、使われている(RL-07)
+	ReasonLoginFailed                            // 照合の失敗。理由を、区別しない(RL-15)
+	ReasonRateLimited                            // 上限を超えた。ログインの、連続した失敗を含む(RL-09、RL-16、RL-23)
+	ReasonCursorInvalid                          // 起点の形式が、正しくない(CL-19)
+	ReasonResetInvalid                           // 再設定の資格が、無効である。理由を、区別しない(SR-05)
+	ReasonSecretMismatch                         // 秘密の変更か、連絡先の変更の求めで、現在の秘密が違う(SR-13、CC-06)
+	ReasonContactChangeInvalid                   // 連絡先の変更の資格が、無効である。理由を、区別しない(CC-08、CC-10)
+	ReasonContactUnchanged                       // 新しい連絡先が、今の連絡先と同じである(CC-07)
 )
 
 // RejectedError は、拒否を表すエラー。ユースケースが返す、これ以外のエラーは、すべて、処理の失敗である。
@@ -368,6 +396,10 @@ func (e *RejectedError) Error() string {
 		return "拒否: 再設定の資格が、無効である"
 	case ReasonSecretMismatch:
 		return "拒否: 現在の秘密が違う"
+	case ReasonContactChangeInvalid:
+		return "拒否: 連絡先の変更の資格が、無効である"
+	case ReasonContactUnchanged:
+		return "拒否: 新しい連絡先が、今の連絡先と同じである"
 	default:
 		return "拒否"
 	}

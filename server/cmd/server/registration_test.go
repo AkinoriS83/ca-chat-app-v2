@@ -47,8 +47,8 @@ func TestRegistrationFlow(t *testing.T) {
 	if !strings.Contains(guidance, "To: alice@example.com\n") || strings.Count(guidance, "To: ") != 1 {
 		t.Errorf("案内の宛先が違う: %s", guidance)
 	}
-	// 有効期限は、申し込みから、24時間である(協定世界時)。
-	if want := "有効期限: " + t0.Add(24*time.Hour).Format("2006/01/02 15:04") + "(協定世界時)"; !strings.Contains(guidance, want) {
+	// 有効期限は、申し込みから、1時間である(CC-25。協定世界時)。
+	if want := "有効期限: " + t0.Add(time.Hour).Format("2006/01/02 15:04") + "(協定世界時)"; !strings.Contains(guidance, want) {
 		t.Errorf("案内の有効期限が違う: %s", guidance)
 	}
 	credential := credentialIn(t, guidance)
@@ -184,7 +184,7 @@ func TestRegistration_ValidationAndHandleTaken(t *testing.T) {
 	}
 }
 
-// RL-08: 資格は、24時間の直前まで有効で、24時間が経つと、無効になる。無効の応答は、理由に依らず、同じである。
+// RL-08、CC-25: 資格は、1時間の直前まで有効で、1時間が経つと、無効になる。無効の応答は、理由に依らず、同じである。
 func TestRegistration_CredentialExpiry(t *testing.T) {
 	a := startApp(t)
 	expiring := a.apply("alice@example.com")
@@ -195,15 +195,15 @@ func TestRegistration_CredentialExpiry(t *testing.T) {
 	replaced := a.apply("carol@example.com")
 	a.apply("carol@example.com")
 
-	a.clock.advance(24*time.Hour - time.Nanosecond)
+	a.clock.advance(time.Hour - time.Nanosecond)
 	if resp := a.browser().checkRegistration(expiring); resp.status != 200 {
-		t.Errorf("24時間の直前に、無効とされた: %d %s", resp.status, resp.body)
+		t.Errorf("1時間の直前に、無効とされた: %d %s", resp.status, resp.body)
 	}
 	a.clock.advance(time.Nanosecond)
 	b := a.browser()
 	expired := b.completeRegistration(expiring, "alice_01", "アリス", validSecret)
 	if expired.status != 422 || expired.errorCode(t) != "registration_invalid" {
-		t.Errorf("24時間が経った資格で、完了できた: %d %s", expired.status, expired.body)
+		t.Errorf("1時間が経った資格で、完了できた: %d %s", expired.status, expired.body)
 	}
 	for name, credential := range map[string]string{"使用済み": used, "正しくない": "wrong", "後の申し込みで使えなくなった": replaced} {
 		if resp := b.completeRegistration(credential, "someone_01", "誰か", validSecret); !resp.same(expired) {
@@ -217,7 +217,7 @@ func TestRegistration_CredentialExpiry(t *testing.T) {
 		t.Errorf("完了していないのに、ログインできた: %d", resp.status)
 	}
 
-	// RL-10: 定期的な処理が、期限を過ぎた申し込みを消す。消した後も、応答は、変わらず、申し込み直せる。
+	// RL-10、CC-25: 定期的な処理が、期限を過ぎた申し込みを消す。消した後も、応答は、変わらず、申し込み直せる。
 	a.clock.advance(time.Minute)
 	a.runSweep()
 	if resp := b.checkRegistration(expiring); !resp.same(expired) {
@@ -378,8 +378,8 @@ func TestRegistration_GuidanceLanguage(t *testing.T) {
 	steps := []struct {
 		contact, language, subject, text string
 	}{
-		{contact: "alice@example.com", language: "en", subject: subjectRegistrationEn, text: "Valid until: Dec 15, 2026, 4:05 AM (Coordinated Universal Time, UTC)"},
-		{contact: "alice@example.com", language: "ja", subject: subjectRegistrationJa, text: "有効期限: 2026/12/15 04:05(協定世界時)"},
+		{contact: "alice@example.com", language: "en", subject: subjectRegistrationEn, text: "Valid until: Dec 14, 2026, 5:05 AM (Coordinated Universal Time, UTC)"},
+		{contact: "alice@example.com", language: "ja", subject: subjectRegistrationJa, text: "有効期限: 2026/12/14 05:05(協定世界時)"},
 		{contact: "bob@example.com", language: "en", subject: subjectAlreadyRegisteredEn, text: "This email address is already registered."},
 		{contact: "bob@example.com", language: "ja", subject: subjectAlreadyRegisteredJa, text: "このメールアドレスは、既に登録されています。"},
 	}

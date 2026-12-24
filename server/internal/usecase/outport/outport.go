@@ -199,7 +199,10 @@ const (
 	EventSecretResetCompleted                        // 秘密の再設定の完了
 	EventSecretResetRejected                         // 無効な、再設定の資格を示した要求の拒否
 	EventSecretChanged                               // 秘密の変更
-	EventSecretChangeFailed                          // 変更での、現在の秘密の照合の失敗
+	EventSecretChangeFailed                          // 秘密の変更での、現在の秘密の照合の失敗
+	EventContactChangeFailed                         // 連絡先の変更の求めでの、現在の秘密の照合の失敗
+	EventContactChanged                              // 連絡先の置き換え
+	EventContactChangeRejected                       // 無効な、連絡先の変更の資格を示した要求の拒否
 )
 
 // Event は、記録する出来事。入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。
