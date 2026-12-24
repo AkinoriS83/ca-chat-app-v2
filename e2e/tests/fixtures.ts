@@ -258,6 +258,40 @@ export function uiFor(t: Texts) {
     await expect(contactChangeSection(page).getByRole('status')).toHaveText(t.contactChangeRequested);
   }
 
+  // プロフィールの編集の欄。
+  function profileEditSection(page: Page): Locator {
+    return meSection(page).getByRole('region', { name: t.profileEdit, exact: true });
+  }
+
+  // プロフィールの編集の欄を開く。
+  async function openProfileEdit(page: Page): Promise<void> {
+    await meSection(page).getByRole('button', { name: t.openProfileEdit, exact: true }).click();
+    await expect(profileEditSection(page)).toBeVisible();
+  }
+
+  // 開いてある、プロフィールの編集の欄で、入力して、保存を求める。結果は、待たない。
+  async function submitProfileEdit(page: Page, handle: string, displayName: string): Promise<void> {
+    const section = profileEditSection(page);
+    await section.getByLabel(t.handle).fill(handle);
+    await section.getByLabel(t.displayName).fill(displayName);
+    await section.getByRole('button', { name: t.saveProfile, exact: true }).click();
+  }
+
+  // プロフィールの編集の欄を開いて、profile の識別名と表示名に変え、保存されるまで待つ。欄を閉じる。
+  async function editProfile(page: Page, profile: User): Promise<void> {
+    await openProfileEdit(page);
+    await submitProfileEdit(page, profile.handle, profile.displayName);
+    const section = profileEditSection(page);
+    await expect(section.getByRole('status')).toHaveText(t.profileSaved);
+    await section.getByRole('button', { name: t.closeProfileEdit, exact: true }).click();
+  }
+
+  // 本人のプロフィールとして、user の表示名と識別名が示されるまで待つ。
+  async function expectMe(page: Page, user: User): Promise<void> {
+    await expect(meSection(page).locator('.display-name')).toHaveText(user.displayName);
+    await expect(meSection(page).locator('.handle')).toHaveText(user.handle);
+  }
+
   // アプリを開く。ログイン状態がないブラウザでは、ログインの画面が示される。
   async function openLoginScreen(context: BrowserContext, app: App): Promise<Page> {
     const page = await context.newPage();
@@ -408,6 +442,11 @@ export function uiFor(t: Texts) {
     contactChangeSection,
     submitContactChange,
     requestContactChange,
+    profileEditSection,
+    openProfileEdit,
+    submitProfileEdit,
+    editProfile,
+    expectMe,
     openLoginScreen,
     submitLogin,
     loginOn,
