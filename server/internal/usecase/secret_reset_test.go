@@ -314,7 +314,7 @@ func TestCompleteSecretReset_InvalidatedWhileWaiting(t *testing.T) {
 		fx.wantRecorded(t, outport.Event{Kind: outport.EventSecretResetRejected, Source: testSource, User: "alice"})
 	}
 
-	// 引き直しの後に、資格がなくなった(排他が働かない場合)。
+	// 引き直しの後に、資格がなくなった(排他が働かない場合か、定期的な処理が、期限を過ぎた資格を、先に消した場合)。
 	fx, in := resetFixture(t)
 	fx.accounts.replaceErr = outport.ErrResetNotFound
 	wantRejected(t, fx.completeSecretReset().Execute(ctx, in), inport.ReasonResetInvalid)

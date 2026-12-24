@@ -241,7 +241,9 @@ func (uc *CompleteSecretReset) replace(ctx context.Context, source string, diges
 
 	ended, err := uc.accounts.ResetSecret(ctx, digest, user, account.SecretHash, hash)
 	if errors.Is(err, outport.ErrResetNotFound) {
-		// 資格を書き換える操作は、どれも、この排他の中で行うため、通るのは、排他が働かない場合だけである。
+		// 通るのは、排他が働かない場合か、定期的な処理(Sweep)が、期限を過ぎた資格を、先に消した場合である。
+		// 資格を書き換える、ほかの操作は、どれも、この排他の中で行う。定期的な処理は、排他を通らず、
+		// 上の判定の後、秘密の計算の間に、期限が来ると、資格を消す。
 		return fail(resetInvalid(ctx, uc.events, source, user))
 	}
 	if err != nil {

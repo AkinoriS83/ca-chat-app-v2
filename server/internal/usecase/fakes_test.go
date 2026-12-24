@@ -167,6 +167,8 @@ type fakeAccounts struct {
 	contactReplaces []contactReplaceCall
 
 	findErr, registerErr, replaceErr, contactErr error
+	// findByContactErr は、FindByContact だけを失敗させる。findErr は、Find と FindByContact の、両方を失敗させる。
+	findByContactErr error
 }
 
 func (f *fakeAccounts) Find(_ context.Context, id domain.UserID) (domain.Account, bool, error) {
@@ -204,6 +206,9 @@ func (f *fakeAccounts) FindByContact(_ context.Context, contact domain.Contact) 
 	*f.calls = append(*f.calls, "accounts.findByContact")
 	if f.findErr != nil {
 		return domain.Account{}, false, f.findErr
+	}
+	if f.findByContactErr != nil {
+		return domain.Account{}, false, f.findByContactErr
 	}
 	account, ok := f.byContact[contact]
 	return account, ok, nil

@@ -197,6 +197,8 @@ func TestRequestContactChange_PortFailures(t *testing.T) {
 		},
 		"数を消せない":       func(fx *fixture, _ *inport.RequestContactChangeInput) { fx.limiter.resetErr = boom },
 		"送信の上限を判定できない": func(fx *fixture, _ *inport.RequestContactChangeInput) { fx.limiter.takeErr = boom },
+		// 先の照合の Find は、通す。新しい連絡先が、登録されているかを確かめられない求めを、保管と、案内に進ませない(CC-04)。
+		"新しい連絡先のアカウントを引けない": func(fx *fixture, _ *inport.RequestContactChangeInput) { fx.accounts.findByContactErr = boom },
 		"以前の変更を消せない": func(fx *fixture, in *inport.RequestContactChangeInput) {
 			in.NewContact = bobContact
 			fx.changes.deleteErr = boom
