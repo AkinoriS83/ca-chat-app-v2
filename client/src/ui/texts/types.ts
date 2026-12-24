@@ -85,6 +85,14 @@ export type Texts = {
     requested: string; // ほかの利用者の連絡先でも、同じである
     unchanged: string; // 今の連絡先と同じである
   };
+  // 項目の名前と、完了しなかった理由は、registration、fieldError、formError の文言を使う。
+  profileEdit: {
+    open: string;
+    heading: string;
+    submit: string;
+    close: string;
+    saved: string; // 何も変えない求めでも、同じである
+  };
   contactConfirm: {
     heading: string;
     description: string;

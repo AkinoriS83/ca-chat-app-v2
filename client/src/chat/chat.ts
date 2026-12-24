@@ -12,7 +12,7 @@ import { ConversationList } from './list';
 import { Operations } from './operations';
 import { PresenceBoard } from './presence';
 import { ProfileBoard } from './profiles';
-import { noContactChange, noConversation, noList, noPresence, noSecretChange, Store } from './store';
+import { noContactChange, noConversation, noList, noPresence, noProfileEdit, noSecretChange, Store } from './store';
 import type { ChatState, Language, NumberedProfile, Transport } from './types';
 
 // 公開している定数。置き場所は、使う部分と、共通の補助である。
@@ -43,6 +43,8 @@ export class Chat {
     this.profiles = new ProfileBoard(this.store);
     this.operations = new Operations(this.store, transport, {
       enterChat: (me) => this.enterChat(me),
+      // プロフィールの編集の応答が届いた。応答より新しい変更が、先に配信で届いていれば、採らない(PF-12)。
+      profileEdited: (me) => this.profiles.apply([me]),
       // 相手を特定した。プロフィールを当ててから、会話を開く。
       partnerFound: (partner) => {
         this.profiles.applyUnnumbered(partner);
@@ -174,6 +176,18 @@ export class Chat {
     this.operations.completeContactChange();
   }
 
+  openProfileEdit(): void {
+    this.operations.openProfileEdit();
+  }
+
+  closeProfileEdit(): void {
+    this.operations.closeProfileEdit();
+  }
+
+  editProfile(handle: string, displayName: string): void {
+    this.operations.editProfile(handle, displayName);
+  }
+
   findPartner(handle: string): void {
     this.operations.findPartner(handle);
   }
@@ -192,7 +206,7 @@ export class Chat {
   //
   // 相手の特定の完了を待つ間も、開ける。待ちを終え、後から届いた特定の結果は、捨てる。特定の失敗の表示は、消す。
   // ログアウトの完了を待つ間は、開けない(仕様「会話の一覧を見る」5)。
-  // 秘密の変更と、連絡先の変更の求めの、完了を待つ間も、開ける。その待ちは、終えない。結果を、画面に示すためである。
+  // 秘密の変更、連絡先の変更の求め、プロフィールの編集の、完了を待つ間も、開ける。その待ちは、終えない。結果を、画面に示すためである。
   openFromList(partnerId: string): void {
     if (this.store.state.screen !== 'chat' || this.store.state.loggingOut) return;
     if (!this.store.state.conversations.some((c) => c.partnerId === partnerId)) return;
@@ -242,6 +256,7 @@ export class Chat {
       loggingOut: false,
       ...noSecretChange,
       ...noContactChange,
+      ...noProfileEdit,
       formError: null,
       invalidFields: [],
       ...noList,
@@ -274,6 +289,7 @@ export class Chat {
       loggingOut: false,
       ...noSecretChange,
       ...noContactChange,
+      ...noProfileEdit,
       formError: null,
       invalidFields: [],
       requestAccepted: false,

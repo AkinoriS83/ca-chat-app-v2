@@ -38,6 +38,14 @@ export const noContactChange = {
   requestingContactChange: false,
 } satisfies Partial<ChatState>;
 
+// プロフィールの編集の欄についての状態の、空の値(閉じている)。
+export const noProfileEdit = {
+  profileEdit: 'closed',
+  profileEditError: null,
+  profileEditInvalidFields: [],
+  editingProfile: false,
+} satisfies Partial<ChatState>;
+
 const initialState: ChatState = {
   screen: 'starting',
   startFailed: false,
@@ -53,6 +61,7 @@ const initialState: ChatState = {
   loggingOut: false,
   ...noSecretChange,
   ...noContactChange,
+  ...noProfileEdit,
   ...noList,
   ...noPresence,
   ...noConversation,

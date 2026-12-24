@@ -135,6 +135,10 @@ class FakeTransport implements Transport {
     return this.op('completeContactChange', [credential], signal);
   }
 
+  editProfile(handle: string, displayName: string, signal: AbortSignal): Promise<Result<NumberedProfile>> {
+    return this.op('editProfile', [handle, displayName], signal);
+  }
+
   findPartner(handle: string, signal: AbortSignal): Promise<Result<Profile>> {
     return this.op('findPartner', [handle], signal);
   }
@@ -303,6 +307,10 @@ function expectLoggedOut(state: ChatState): void {
     contactChange: 'closed',
     contactChangeError: null,
     requestingContactChange: false,
+    profileEdit: 'closed',
+    profileEditError: null,
+    profileEditInvalidFields: [],
+    editingProfile: false,
     conversations: [],
     conversationList: 'none',
     moreConversations: 'none',
@@ -3419,5 +3427,191 @@ describe('プロフィールの変更', () => {
     expect(chat.getState().profiles).toEqual({ [ALICE.id]: ALICE });
     await resolveList(transport.lastList(), listOf([conv(BOB, 1, T1)], [numbered(BOB, 1)]));
     expect(held(BOB)).toEqual(BOB);
+  });
+});
+
+describe('プロフィールの編集(PF-01、PF-03、PF-05、PF-09、PF-12、PF-19)', () => {
+  const ALICE2: Profile = { ...ALICE, handle: 'alice_new', displayName: '新しいアリス' };
+  const ALICE3: Profile = { ...ALICE, handle: 'alice_newer', displayName: 'もっと新しいアリス' };
+  const edits = () => transport.ops.filter((o) => o.name === 'editProfile');
+
+  // 接続が成り立ち、会話が1つある一覧を示し、編集の欄を開いた状態にする。
+  async function openProfileEdit(): Promise<void> {
+    await loginConnected([conv(BOB, 2, T1)]);
+    chat.openProfileEdit();
+  }
+
+  it('欄を開いて、求めると、返されたプロフィールと、保存したことを示す。接続は、変わらない(PF-01)', async () => {
+    await loginConnected([conv(BOB, 2, T1)]);
+    expect(chat.getState().profileEdit).toBe('closed');
+    // 欄を開いていない間は、編集を求めない。
+    chat.editProfile('alice_new', '新しいアリス');
+    expect(edits()).toHaveLength(0);
+
+    chat.openProfileEdit();
+    expect(chat.getState()).toMatchObject({ profileEdit: 'input', secretChange: 'closed', contactChange: 'closed' });
+    chat.editProfile('Alice_New', ' 新しいアリス ');
+    expect(chat.getState()).toMatchObject({ pending: true, editingProfile: true });
+    // 値は、揃えずに渡す。揃えるのは、サーバーである。
+    expect(transport.lastOp('editProfile').args).toEqual(['Alice_New', ' 新しいアリス ']);
+
+    // 保存したことを示した時点で、前のプロフィールが、残っていないことを確かめる。
+    const savedWith: (Profile | undefined)[] = [];
+    chat.subscribe((state) => {
+      if (state.profileEdit === 'saved') savedWith.push(state.profiles[ALICE.id]);
+    });
+    await resolveOp('editProfile', { kind: 'ok', value: numbered(ALICE2, 2) });
+    expect(savedWith).toEqual([ALICE2]);
+    expect(shown()).toMatchObject({
+      screen: 'chat',
+      me: ALICE2,
+      profileEdit: 'saved',
+      profileEditError: null,
+      editingProfile: false,
+      pending: false,
+    });
+    expect(transport.streams).toHaveLength(1);
+    expect(transport.lastStream().closed).toBe(false);
+  });
+
+  it('何も変えない求めも、保存したことを示す(PF-D1)', async () => {
+    await openProfileEdit();
+    chat.editProfile(ALICE.handle, ALICE.displayName);
+    await resolveOp('editProfile', { kind: 'ok', value: numbered(ALICE, 1) });
+    expect(shown()).toMatchObject({ me: ALICE, profileEdit: 'saved', pending: false });
+  });
+
+  it('正しくない項目を、すべて示し、入力し直せる。登録の項目の表示とは、分ける(PF-03)', async () => {
+    await openProfileEdit();
+    chat.editProfile('a', '');
+    await resolveOp('editProfile', {
+      kind: 'rejected',
+      reason: 'input_invalid',
+      fields: ['handle', 'displayName'],
+    });
+    expect(shown()).toMatchObject({
+      me: ALICE,
+      profileEdit: 'input',
+      profileEditError: 'input_invalid',
+      profileEditInvalidFields: ['handle', 'displayName'],
+      invalidFields: [],
+      formError: null,
+      editingProfile: false,
+      pending: false,
+    });
+    chat.editProfile('alice_new', '新しいアリス');
+    expect(chat.getState()).toMatchObject({ profileEditError: null, profileEditInvalidFields: [], pending: true });
+  });
+
+  it.each(['handle_taken', 'rate_limited'] as const)(
+    '拒否(%s)を、編集の欄の理由として示し、入力し直せる。ほかの欄には、示さない(PF-04、PF-05)',
+    async (reason) => {
+      await openProfileEdit();
+      chat.editProfile('bob_02', '新しいアリス');
+      await resolveOp('editProfile', { kind: 'rejected', reason });
+      expect(shown()).toMatchObject({
+        me: ALICE,
+        profileEdit: 'input',
+        profileEditError: reason,
+        profileEditInvalidFields: [],
+        secretChangeError: null,
+        contactChangeError: null,
+        formError: null,
+        editingProfile: false,
+        pending: false,
+      });
+      chat.editProfile('alice_new', '新しいアリス');
+      expect(edits()).toHaveLength(2);
+    },
+  );
+
+  it.each(UNAVAILABLE)('処理の失敗と、応答を得られない場合($kind)は、操作できなかったことを示し、やり直せる(PF-19)', async (result) => {
+    await openProfileEdit();
+    chat.editProfile('alice_new', '新しいアリス');
+    await resolveOp('editProfile', result);
+    expect(shown()).toMatchObject({
+      screen: 'chat',
+      me: ALICE,
+      profileEdit: 'input',
+      profileEditError: 'unavailable',
+      editingProfile: false,
+      pending: false,
+    });
+    chat.editProfile('alice_new', '新しいアリス');
+    await resolveOp('editProfile', { kind: 'ok', value: numbered(ALICE2, 2) });
+    expect(shown()).toMatchObject({ me: ALICE2, profileEdit: 'saved', profileEditError: null });
+  });
+
+  it('10秒のうちに、結果が届かない場合は、操作できなかったことを示し、要求を取り消す(PF-19)', async () => {
+    await openProfileEdit();
+    chat.editProfile('alice_new', '新しいアリス');
+    const call = transport.lastOp('editProfile');
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(chat.getState()).toMatchObject({
+      profileEdit: 'input',
+      profileEditError: 'unavailable',
+      editingProfile: false,
+      pending: false,
+    });
+    expect(call.signal.aborted).toBe(true);
+  });
+
+  it('編集の応答より新しい変更が、先に届いた場合は、応答のプロフィールを採らない(PF-12)', async () => {
+    await openProfileEdit();
+    chat.editProfile('alice_new', '新しいアリス');
+    transport.lastStream().onProfile(numbered(ALICE3, 3));
+    await resolveOp('editProfile', { kind: 'ok', value: numbered(ALICE2, 2) });
+    expect(shown()).toMatchObject({ me: ALICE3, profileEdit: 'saved' });
+  });
+
+  it('欄を開いたままで、本人の変更が届いても、欄が示すものは、変わらない(PF-09)', async () => {
+    await openProfileEdit();
+    chat.editProfile('bob_02', '新しいアリス');
+    await resolveOp('editProfile', { kind: 'rejected', reason: 'handle_taken' });
+    const before = chat.getState();
+    transport.lastStream().onProfile(numbered(ALICE2, 2));
+    expect(chat.getState()).toEqual({ ...before, profiles: { ...before.profiles, [ALICE.id]: ALICE2 } });
+  });
+
+  it('欄を閉じると、表示を消す。開き直すと、入力を求める', async () => {
+    await openProfileEdit();
+    chat.editProfile('a', '新しいアリス');
+    await resolveOp('editProfile', { kind: 'rejected', reason: 'input_invalid', fields: ['handle'] });
+    chat.closeProfileEdit();
+    const cleared = { profileEditError: null, profileEditInvalidFields: [] };
+    expect(chat.getState()).toMatchObject({ profileEdit: 'closed', ...cleared });
+    chat.openProfileEdit();
+    expect(chat.getState()).toMatchObject({ profileEdit: 'input', ...cleared });
+  });
+
+  it('完了を待つ間は、欄を閉じず、重ねて求めず、ほかの画面の操作を、行わない', async () => {
+    await openProfileEdit();
+    chat.openSecretChange();
+    chat.editProfile('alice_new', '新しいアリス');
+    const count = transport.ops.length;
+    chat.closeProfileEdit();
+    chat.editProfile('alice_new', '新しいアリス');
+    chat.changeSecret('correct-horse', 'battery-staple');
+    chat.logout();
+    chat.findPartner('carol_03');
+    expect(transport.ops).toHaveLength(count);
+    expect(chat.getState()).toMatchObject({ profileEdit: 'input', editingProfile: true });
+  });
+
+  it('完了を待つ間に、一覧から会話を開いても、待ちは続き、編集の結果を示す', async () => {
+    await openProfileEdit();
+    chat.editProfile('alice_new', '新しいアリス');
+    chat.openFromList(BOB.id);
+    expect(shown()).toMatchObject({ partner: BOB, pending: true, editingProfile: true });
+    await resolveOp('editProfile', { kind: 'ok', value: numbered(ALICE2, 2) });
+    expect(shown()).toMatchObject({ me: ALICE2, partner: BOB, profileEdit: 'saved', pending: false });
+  });
+
+  it('session_invalid で拒否されると、ログインの画面に替え、欄の状態も消す(RL-38)', async () => {
+    await openProfileEdit();
+    chat.editProfile('alice_new', '新しいアリス');
+    await resolveOp('editProfile', { kind: 'rejected', reason: 'session_invalid' });
+    expectLoggedOut(chat.getState());
+    expect(transport.forgotten).toBe(1);
   });
 });

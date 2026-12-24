@@ -93,7 +93,13 @@ export type ContactChangeError =
   | 'contact_unchanged'
   | 'unavailable';
 
-// 登録の完了で、サーバーが、正しくないとした項目。再設定と変更の、新しい秘密は、secret である。
+// プロフィールの編集の欄が示すもの。閉じている、入力を求めている、保存した(何も変えない求めを含む)。
+export type ProfileEditStep = 'closed' | 'input' | 'saved';
+
+// プロフィールの編集が、完了しなかった理由。
+export type ProfileEditError = 'rate_limited' | 'input_invalid' | 'handle_taken' | 'unavailable';
+
+// 登録の完了と、プロフィールの編集で、サーバーが、正しくないとした項目。再設定と変更の、新しい秘密は、secret である。
 export type Field = 'handle' | 'displayName' | 'secret';
 
 // 画面の操作(ログイン、ログアウト、登録と再設定の申し込みと完了、連絡先の変更の確認、相手の特定)が、完了しなかった理由。
@@ -129,6 +135,12 @@ export type ChatState = {
   contactChange: ContactChangeStep; // チャットの画面の、連絡先の変更の欄
   contactChangeError: ContactChangeError | null; // 求めが、受け付けられなかった理由。秘密の変更の欄とは、分ける
   requestingContactChange: boolean; // pending のうち、連絡先の変更の求めの完了を待っている
+  // チャットの画面の、プロフィールの編集の欄。入力中の値は、欄の部品だけが持ち、状態に含めない。
+  // 配信と、取得の結果が、入力に及ばないようにするためである(PF-09)。
+  profileEdit: ProfileEditStep;
+  profileEditError: ProfileEditError | null; // 編集が、完了しなかった理由。ほかの欄とは、分ける
+  profileEditInvalidFields: Field[]; // profileEditError が input_invalid の場合の、正しくない項目
+  editingProfile: boolean; // pending のうち、プロフィールの編集の完了を待っている
   conversations: Conversation[]; // 会話の一覧。並びの順
   conversationList: 'none' | 'loading' | 'loaded' | 'failed'; // 一覧の、最初の取得
   moreConversations: 'none' | 'available' | 'loading' | 'failed'; // 一覧の続き(ない、求められる、待っている、取得できなかった)
@@ -198,6 +210,8 @@ export interface Transport {
   ): Promise<Result<null>>;
   // 連絡先の変更の、確認を完了する。この端末のログイン状態は、変わらない。
   completeContactChange(credential: string, signal: AbortSignal): Promise<Result<null>>;
+  // ログインした利用者の、識別名と表示名を書き換える。結果は、その時点の、本人のプロフィールである。
+  editProfile(handle: string, displayName: string, signal: AbortSignal): Promise<Result<NumberedProfile>>;
   findPartner(handle: string, signal: AbortSignal): Promise<Result<Profile>>;
   // 会話の一覧を、並びの順に取得する。after は、前の結果の next であり、先頭から取得する場合は、null である。
   listConversations(after: string | null, signal: AbortSignal): Promise<Result<ConversationPage>>;

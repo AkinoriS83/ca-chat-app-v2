@@ -1,18 +1,20 @@
 // 画面の操作。起動、登録と再設定の申し込みと完了、ログイン、ログアウト、秘密の変更、
-// 連絡先の変更の求めと確認、相手の特定を行い、
+// 連絡先の変更の求めと確認、プロフィールの編集、相手の特定を行い、
 // 画面と、操作の待ちと、完了しなかった理由を持つ。
 // 状態と手順の、ほかの部分のファイルを、import しない。またがる出来事は、窓口(chat.ts)が配る。
 
 import { isSessionInvalid, WAIT_MS } from './request';
-import { noContactChange, noSecretChange, type StoreFor } from './store';
+import { noContactChange, noProfileEdit, noSecretChange, type StoreFor } from './store';
 import type {
   ChatState,
   ContactChangeError,
+  Field,
   FormError,
   GuidedStep,
   Language,
   NumberedProfile,
   Profile,
+  ProfileEditError,
   Result,
   SecretChangeError,
   Transport,
@@ -40,13 +42,19 @@ type Own =
   | 'changingSecret'
   | 'contactChange'
   | 'contactChangeError'
-  | 'requestingContactChange';
+  | 'requestingContactChange'
+  | 'profileEdit'
+  | 'profileEditError'
+  | 'profileEditInvalidFields'
+  | 'editingProfile';
 type Patch = Partial<Pick<ChatState, Own>>;
 
 // 窓口から受け取る関数。
 export type OperationEvents = {
   // チャットの画面に替える(起動で、ログイン状態があった。ログインに成功した)。
   enterChat: (me: NumberedProfile) => void;
+  // プロフィールの編集が、完了した。me は、応答の、本人のプロフィールである。
+  profileEdited: (me: NumberedProfile) => void;
   // 相手を特定した。
   partnerFound: (partner: Profile) => void;
   // ログイン状態を失った。
@@ -156,9 +164,7 @@ export class Operations {
           return { registration: 'invalid' };
         }
         const formError = toReason<FormError>(result, ['input_invalid', 'handle_taken', 'rate_limited']);
-        const invalidFields =
-          formError === 'input_invalid' && result.kind === 'rejected' ? (result.fields ?? []) : [];
-        return { formError, invalidFields };
+        return { formError, invalidFields: toInvalidFields(result) };
       },
     );
   }
@@ -303,6 +309,44 @@ export class Operations {
     );
   }
 
+  // プロフィールの編集の欄を開く。
+  openProfileEdit(): void {
+    if (this.store.state.screen !== 'chat' || this.store.state.profileEdit !== 'closed') return;
+    this.store.update({ profileEdit: 'input' });
+  }
+
+  // プロフィールの編集の欄を閉じ、表示を消す。編集の完了を待つ間は、閉じない。結果を、画面に示すためである。
+  closeProfileEdit(): void {
+    if (this.store.state.editingProfile) return;
+    this.store.update(noProfileEdit);
+  }
+
+  // ログインした利用者の、識別名と表示名を書き換える。何も変えない求めも、保存したこととして示す(PF-D1)。
+  editProfile(handle: string, displayName: string): void {
+    const { screen, profileEdit, pending } = this.store.state;
+    if (screen !== 'chat' || profileEdit !== 'input' || pending) return;
+    this.run(
+      (signal) => this.transport.editProfile(handle, displayName, signal),
+      (result) => {
+        if (result.kind === 'ok') {
+          // 保存したことより先に、プロフィールを当てる。
+          this.events.profileEdited(result.value);
+          return { profileEdit: 'saved', editingProfile: false };
+        }
+        if (isSessionInvalid(result)) {
+          this.events.sessionLost();
+          return null;
+        }
+        return {
+          profileEditError: toReason<ProfileEditError>(result, ['rate_limited', 'input_invalid', 'handle_taken']),
+          profileEditInvalidFields: toInvalidFields(result),
+          editingProfile: false,
+        };
+      },
+    );
+    this.store.update({ editingProfile: true, profileEditError: null, profileEditInvalidFields: [] });
+  }
+
   // 相手を特定して、会話を開く。同じ相手を特定し直すと、会話を開き直す。
   findPartner(handle: string): void {
     if (this.store.state.screen !== 'chat' || this.store.state.pending) return;
@@ -329,9 +373,10 @@ export class Operations {
   }
 
   // 待っている画面の操作(相手の特定)の結果を、捨て、待ちと、失敗の表示を消す(一覧から、会話を開いた)。
-  // 秘密の変更か、連絡先の変更の求めを待っている場合は、何もしない。サーバーで行われた操作の結果を、捨てないためである。
+  // 秘密の変更、連絡先の変更の求め、プロフィールの編集を待っている場合は、何もしない。サーバーで行われた操作の結果を、捨てないためである。
   cancel(): void {
-    if (this.store.state.changingSecret || this.store.state.requestingContactChange) return;
+    const { changingSecret, requestingContactChange, editingProfile } = this.store.state;
+    if (changingSecret || requestingContactChange || editingProfile) return;
     this.op++;
     this.store.update({ pending: false, formError: null, invalidFields: [] });
   }
@@ -404,4 +449,9 @@ export class Operations {
 function toReason<R extends string>(result: Result<unknown>, known: readonly R[]): R | 'unavailable' {
   if (result.kind !== 'rejected') return 'unavailable';
   return known.find((reason) => reason === result.reason) ?? 'unavailable';
+}
+
+// 入力の検証で拒否された結果から、正しくない項目を取り出す。そのほかの結果では、空である。
+function toInvalidFields(result: Result<unknown>): Field[] {
+  return result.kind === 'rejected' && result.reason === 'input_invalid' ? (result.fields ?? []) : [];
 }

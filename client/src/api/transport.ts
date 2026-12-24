@@ -249,6 +249,15 @@ export function createTransport(): Transport {
       return request('POST', '/api/account/contact-changes/complete', parseEmpty, { json: { credential }, signal });
     },
 
+    editProfile(handle, displayName, signal) {
+      return request(
+        'POST',
+        '/api/account/profile',
+        (body) => (isRecord(body) && isNumberedProfile(body.profile) ? body.profile : undefined),
+        { json: { handle, displayName }, signal },
+      );
+    },
+
     findPartner(handle, signal) {
       return request(
         'POST',
