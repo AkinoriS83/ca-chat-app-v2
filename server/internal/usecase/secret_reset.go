@@ -15,6 +15,7 @@ import (
 type RequestSecretReset struct {
 	accounts outport.AccountStore
 	resets   outport.ResetStore
+	locks    outport.UserLock
 	limiter  outport.RateLimiter
 	guidance outport.GuidanceSender
 	events   outport.EventRecorder
@@ -24,9 +25,9 @@ type RequestSecretReset struct {
 var _ inport.RequestSecretReset = (*RequestSecretReset)(nil)
 
 // NewRequestSecretReset は、RequestSecretReset を作る。
-func NewRequestSecretReset(accounts outport.AccountStore, resets outport.ResetStore, limiter outport.RateLimiter,
-	guidance outport.GuidanceSender, events outport.EventRecorder, now func() time.Time) *RequestSecretReset {
-	return &RequestSecretReset{accounts: accounts, resets: resets, limiter: limiter, guidance: guidance, events: events, now: now}
+func NewRequestSecretReset(accounts outport.AccountStore, resets outport.ResetStore, locks outport.UserLock,
+	limiter outport.RateLimiter, guidance outport.GuidanceSender, events outport.EventRecorder, now func() time.Time) *RequestSecretReset {
+	return &RequestSecretReset{accounts: accounts, resets: resets, locks: locks, limiter: limiter, guidance: guidance, events: events, now: now}
 }
 
 // Execute は、申し込みを受け付けて、連絡先が登録されている場合に限り、案内を送る。
@@ -62,16 +63,47 @@ func (uc *RequestSecretReset) Execute(ctx context.Context, in inport.RequestSecr
 	}
 
 	// 4. 資格を保管してから、案内を送る。以前の資格は、置き換えられて、無効になる(SR-04)。
-	credential := newCredential()
-	reset := domain.SecretReset{User: account.User.ID, Digest: credential.Digest(), ExpiresAt: at.Add(domain.ResetTTL)}
-	if err := uc.resets.Replace(ctx, reset); err != nil {
-		return fmt.Errorf("再設定の資格を保管できなかった: %w", err)
+	reset, credential, stored, err := uc.store(ctx, account.User.ID, contact)
+	if err != nil || !stored {
+		return err
 	}
-	// 案内の送信の失敗は、記録して、結果には、表さない(SR-09)。保管した資格は、取り消さない。
+	// 案内は、排他を返した後に送る。案内の送信の失敗は、記録して、結果には、表さない(SR-09)。保管した資格は、取り消さない。
 	if err := uc.guidance.SendSecretReset(ctx, contact, guidanceLanguage(in.Language), credential, reset.ExpiresAt); err != nil {
 		uc.events.Record(ctx, outport.Event{Kind: outport.EventGuidanceFailed, Source: in.Source, Err: err})
 	}
 	return nil
+}
+
+// store は、user の排他の中で、アカウントを引き直し、連絡先が contact のままである場合に限って、再設定の資格を保管する。
+// 連絡先が置き換わっていた場合は、保管せず、stored は false になる。登録されていない連絡先と、同じ扱いである。
+//
+// 引き直すのは、連絡先を引いてから保管するまでの間に、連絡先が置き換わった場合に、以前の連絡先へ送る資格を、残さないためである(CC-11、ADR-0028)。
+// 連絡先ではなく、利用者のIDで引くのは、その連絡先を、後から得た、ほかの利用者を引かないためである。
+func (uc *RequestSecretReset) store(ctx context.Context, user domain.UserID, contact domain.Contact) (reset domain.SecretReset, credential domain.Credential, stored bool, err error) {
+	fail := func(err error) (domain.SecretReset, domain.Credential, bool, error) {
+		return domain.SecretReset{}, domain.Credential{}, false, err
+	}
+	release, err := uc.locks.Acquire(ctx, user)
+	if err != nil {
+		return fail(fmt.Errorf("利用者の排他を得られなかった: %w", err))
+	}
+	defer release()
+	// 有効期限は、排他を得た時点から数える。
+	at := uc.now()
+
+	account, err := findAccount(ctx, uc.accounts, user)
+	if err != nil {
+		return fail(err)
+	}
+	if account.Contact != contact {
+		return fail(nil)
+	}
+	credential = newCredential()
+	reset = domain.SecretReset{User: user, Digest: credential.Digest(), ExpiresAt: at.Add(domain.ResetTTL)}
+	if err := uc.resets.Replace(ctx, reset); err != nil {
+		return fail(fmt.Errorf("再設定の資格を保管できなかった: %w", err))
+	}
+	return reset, credential, true, nil
 }
 
 // CheckSecretReset は、再設定の資格が、有効かを確かめる(UC-04)。
@@ -209,7 +241,9 @@ func (uc *CompleteSecretReset) replace(ctx context.Context, source string, diges
 
 	ended, err := uc.accounts.ResetSecret(ctx, digest, user, account.SecretHash, hash)
 	if errors.Is(err, outport.ErrResetNotFound) {
-		// 排他を通さない申し込みが、間に、資格を置き換えた。
+		// 通るのは、排他が働かない場合か、定期的な処理(Sweep)が、期限を過ぎた資格を、先に消した場合である。
+		// 資格を書き換える、ほかの操作は、どれも、この排他の中で行う。定期的な処理は、排他を通らず、
+		// 上の判定の後、秘密の計算の間に、期限が来ると、資格を消す。
 		return fail(resetInvalid(ctx, uc.events, source, user))
 	}
 	if err != nil {

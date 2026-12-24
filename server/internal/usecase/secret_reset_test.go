@@ -22,7 +22,7 @@ func resetRequestKeys(contact string) []domain.RateKey {
 	}
 }
 
-// SR-01、SR-04: 申し込みは、上限、登録の確認、資格の保管、案内の順に行う。連絡先は、揃えた形で扱う。
+// SR-01、SR-04: 申し込みは、上限、登録の確認、排他の中での引き直しと、資格の保管、案内の順に行う。連絡先は、揃えた形で扱う。
 func TestRequestSecretReset_StoresCredentialThenSendsGuidance(t *testing.T) {
 	fx := newFixture()
 	fx.addAccount(t, testUsers[0], aliceContact, aliceSecret)
@@ -30,7 +30,7 @@ func TestRequestSecretReset_StoresCredentialThenSendsGuidance(t *testing.T) {
 	if err := fx.requestSecretReset().Execute(ctx, in); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"limiter.take", "accounts.findByContact", "resets.replace", "guidance.secret_reset"}; !slices.Equal(fx.calls, want) {
+	if want := []string{"limiter.take", "accounts.findByContact", "lock.acquire", "accounts.find", "resets.replace", "lock.release", "guidance.secret_reset"}; !slices.Equal(fx.calls, want) {
 		t.Errorf("呼び出しの順が違う: got %v, want %v", fx.calls, want)
 	}
 	if !slices.Equal(fx.limiter.taken[0], resetRequestKeys(aliceContact)) {
@@ -60,6 +60,50 @@ func TestRequestSecretReset_UnknownContact(t *testing.T) {
 	}
 	if want := []string{"limiter.take", "accounts.findByContact"}; !slices.Equal(fx.calls, want) {
 		t.Errorf("呼び出しが違う: got %v, want %v", fx.calls, want)
+	}
+}
+
+// CC-11: 排他を待つ間に、連絡先が置き換わった場合は、登録されていない連絡先と同じ結果を返し、保管せず、送らず、記録しない。
+// その連絡先を、ほかの利用者が得ていても、同じである。
+func TestRequestSecretReset_ContactReplacedWhileWaiting(t *testing.T) {
+	contact, err := domain.NewContact(aliceContact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, during := range map[string]func(*fixture){
+		"置き換わった": func(*fixture) {},
+		"置き換わった後に、ほかの利用者が得た": func(fx *fixture) { fx.addAccount(t, testUsers[1], aliceContact, "bob-secret") },
+	} {
+		fx := newFixture()
+		fx.addAccount(t, testUsers[0], aliceContact, aliceSecret)
+		fx.locks.onAcquire = func() {
+			delete(fx.accounts.byContact, contact)
+			fx.addAccount(t, testUsers[0], newContact, aliceSecret)
+			during(fx)
+		}
+		if err := fx.requestSecretReset().Execute(ctx, inport.RequestSecretResetInput{Source: testSource, Contact: aliceContact}); err != nil {
+			t.Errorf("%s: 結果が違う: %v", name, err)
+		}
+		if want := []string{"limiter.take", "accounts.findByContact", "lock.acquire", "accounts.find", "lock.release"}; !slices.Equal(fx.calls, want) {
+			t.Errorf("%s: 呼び出しの順が違う: got %v, want %v", name, fx.calls, want)
+		}
+		if !slices.Equal(fx.locks.users, []domain.UserID{"alice"}) {
+			t.Errorf("%s: 排他を得た利用者が違う: %v", name, fx.locks.users)
+		}
+	}
+}
+
+// CC-11: 有効期限は、排他を得た時点から数える。
+func TestRequestSecretReset_ExpiryCountsFromLock(t *testing.T) {
+	fx := newFixture()
+	fx.addAccount(t, testUsers[0], aliceContact, aliceSecret)
+	fx.locks.onAcquire = func() { fx.clock.at = t0.Add(time.Second) }
+	if err := fx.requestSecretReset().Execute(ctx, inport.RequestSecretResetInput{Source: testSource, Contact: aliceContact}); err != nil {
+		t.Fatal(err)
+	}
+	want := t0.Add(time.Second + domain.ResetTTL)
+	if !fx.resets.replaced[0].ExpiresAt.Equal(want) || !fx.guidance.sent[0].expiresAt.Equal(want) {
+		t.Errorf("有効期限が違う: %v %v", fx.resets.replaced[0].ExpiresAt, fx.guidance.sent[0].expiresAt)
 	}
 }
 
@@ -103,6 +147,8 @@ func TestRequestSecretReset_PortFailures(t *testing.T) {
 	for name, inject := range map[string]func(*fixture){
 		"上限を判定できない":  func(fx *fixture) { fx.limiter.takeErr = boom },
 		"アカウントを引けない": func(fx *fixture) { fx.accounts.findErr = boom },
+		"排他を得られない":   func(fx *fixture) { fx.locks.acquireErr = boom },
+		"引き直せない":     func(fx *fixture) { fx.locks.onAcquire = func() { fx.accounts.findErr = boom } },
 		"資格を保管できない":  func(fx *fixture) { fx.resets.replaceErr = boom },
 	} {
 		fx := newFixture()
@@ -112,6 +158,7 @@ func TestRequestSecretReset_PortFailures(t *testing.T) {
 		if len(fx.guidance.sent) != 0 {
 			t.Errorf("%s: 失敗したのに、案内を送った", name)
 		}
+		fx.wantReleased(t, name)
 	}
 }
 
@@ -267,11 +314,11 @@ func TestCompleteSecretReset_InvalidatedWhileWaiting(t *testing.T) {
 		fx.wantRecorded(t, outport.Event{Kind: outport.EventSecretResetRejected, Source: testSource, User: "alice"})
 	}
 
-	// 排他を通さない申し込みが、引き直しの後に、資格を置き換えた。
+	// 引き直しの後に、資格がなくなった(排他が働かない場合か、定期的な処理が、期限を過ぎた資格を、先に消した場合)。
 	fx, in := resetFixture(t)
 	fx.accounts.replaceErr = outport.ErrResetNotFound
 	wantRejected(t, fx.completeSecretReset().Execute(ctx, in), inport.ReasonResetInvalid)
-	fx.wantReleased(t, "申し込みが、置き換えた")
+	fx.wantReleased(t, "資格がなくなった")
 	fx.wantRecorded(t, outport.Event{Kind: outport.EventSecretResetRejected, Source: testSource, User: "alice"})
 }
 

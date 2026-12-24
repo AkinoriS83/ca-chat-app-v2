@@ -207,6 +207,12 @@ func resetCredentialIn(t *testing.T, guidance string) string {
 	return linkCredential(t, guidance, "reset")
 }
 
+// contactCredentialIn は、案内の行き先から、連絡先の変更の資格を取り出す。
+func contactCredentialIn(t *testing.T, guidance string) string {
+	t.Helper()
+	return linkCredential(t, guidance, "contact-change")
+}
+
 func linkCredential(t *testing.T, guidance, name string) string {
 	t.Helper()
 	marker := publicURL + "/#" + name + "="
@@ -464,6 +470,22 @@ func (tb *tab) find(handle string) profile {
 func (tb *tab) changeSecret(current, secret string) response {
 	tb.b.a.t.Helper()
 	return tb.do(http.MethodPost, "/api/account/secret", jsonBody(tb.b.a.t, map[string]string{"currentSecret": current, "newSecret": secret}))
+}
+
+// requestContact は、連絡先の変更を求める。表示言語は、日本語を添える。
+func (tb *tab) requestContact(current, contact string) response {
+	tb.b.a.t.Helper()
+	return tb.requestContactIn(current, contact, "ja")
+}
+
+func (tb *tab) requestContactIn(current, contact string, language any) response {
+	tb.b.a.t.Helper()
+	return tb.b.post("/api/account/contact-changes", tb.mark, map[string]any{"currentSecret": current, "newContact": contact, "language": language})
+}
+
+func (tb *tab) completeContact(credential string) response {
+	tb.b.a.t.Helper()
+	return tb.b.post("/api/account/contact-changes/complete", tb.mark, map[string]string{"credential": credential})
 }
 
 func (tb *tab) logout() response {

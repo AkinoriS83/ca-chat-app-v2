@@ -64,6 +64,18 @@ export type Texts = {
   changed: string;
   changeSecretInvalid: string;
   subjectReset: string;
+  openContactChange: string; // 連絡先の変更の欄を、開く操作
+  contactChange: string; // 連絡先の変更の見出し
+  newContact: string;
+  contactChangeButton: string;
+  contactChangeRequested: string;
+  contactInvalid: string;
+  contactUnchanged: string;
+  contactConfirm: string; // 確認の画面の見出し
+  contactConfirmButton: string;
+  contactChanged: string;
+  toChat: string;
+  subjectContactChange: string;
 };
 
 export const TEXTS: Record<Lang, Texts> = {
@@ -130,6 +142,20 @@ export const TEXTS: Record<Lang, Texts> = {
     changeSecretInvalid:
       'パスワードは、10〜128文字の、半角の英字、数字、記号で入力してください。現在のパスワードと同じものは、使えません',
     subjectReset: 'パスワードの再設定のご案内',
+    openContactChange: 'メールアドレスを変更する',
+    contactChange: 'メールアドレスの変更',
+    newContact: '新しいメールアドレス',
+    contactChangeButton: '案内を送る',
+    contactChangeRequested:
+      '新しいメールアドレスへ、案内を送りました。ログインした状態で、案内の行き先を開いて、変更を完了してください。届かない場合は、もう一度、お試しください',
+    contactInvalid: 'メールアドレスの形式が、正しくありません',
+    contactUnchanged: '今のメールアドレスと同じです。別のメールアドレスを入力してください',
+    contactConfirm: 'メールアドレスの変更の確認',
+    contactConfirmButton: '置き換える',
+    contactChanged:
+      'メールアドレスを変更しました。今後のログインと、パスワードの再設定には、新しいメールアドレスを使ってください',
+    toChat: 'チャットへ',
+    subjectContactChange: 'メールアドレスの変更のご案内',
   },
   en: {
     lang: 'en',
@@ -195,6 +221,20 @@ export const TEXTS: Record<Lang, Texts> = {
     changeSecretInvalid:
       'Enter a password of 10 to 128 characters, using English letters, digits, and symbols. It must be different from your current password',
     subjectReset: 'Instructions for resetting your password',
+    openContactChange: 'Change email address',
+    contactChange: 'Change email address',
+    newContact: 'New email address',
+    contactChangeButton: 'Send instructions',
+    contactChangeRequested:
+      'We have sent instructions to your new email address. Open the link in them while logged in to complete the change. If they do not arrive, try again',
+    contactInvalid: 'The format of the email address is not valid',
+    contactUnchanged: 'This is the same as your current email address. Enter a different one',
+    contactConfirm: 'Confirm email address change',
+    contactConfirmButton: 'Replace',
+    contactChanged:
+      'Your email address has been changed. From now on, use your new email address to log in and to reset your password',
+    toChat: 'Go to chat',
+    subjectContactChange: 'Instructions for changing your email address',
   },
 };
 

@@ -36,7 +36,15 @@ var (
 	ErrSecretChanged = errors.New("outport: 保管されている秘密が、照合に使った値と異なる")
 )
 
-// AccountStore は、利用者と、認証に必要な情報を保管する。扱うのは、登録の完了、ログインの照合、秘密の置き換えだけである。
+// 連絡先の置き換え(AccountStore.ReplaceContact)の結果を表すエラー。
+var (
+	// ErrContactChangeNotFound は、変更の資格の行がない。
+	ErrContactChangeNotFound = errors.New("outport: 連絡先の変更の資格がない")
+	// ErrContactTaken は、新しい連絡先が、ほかの利用者の連絡先である。
+	ErrContactTaken = errors.New("outport: 新しい連絡先が、ほかの利用者の連絡先である")
+)
+
+// AccountStore は、利用者と、認証に必要な情報を保管する。扱うのは、登録の完了、ログインの照合、秘密の置き換え、連絡先の置き換えだけである。
 //
 // 秘密の置き換え(ResetSecret、ChangeSecret)は、1つのトランザクションで、変換した秘密を、to に書き換え、
 // user のログイン状態を消して、消したものの、見分ける値を返す(ADR-0027)。どちらも、次を約束する。
@@ -62,6 +70,18 @@ type AccountStore interface {
 	// ChangeSecret は、秘密を置き換え、user のログイン状態を、keep のものを除いて消す。keep の行を、書き換えない。
 	// 同じ from で、同時に呼ばれた場合、成功するのは、1つだけである。
 	ChangeSecret(ctx context.Context, user domain.UserID, from, to domain.SecretHash, keep domain.CredentialDigest) (ended []domain.SessionMark, err error)
+	// ReplaceContact は、1つのトランザクションで、変更の資格を消し(使用済み)、user の、再設定の資格を消し、
+	// user の連絡先を置き換える(ADR-0028)。
+	//   - 置き換わる先は、消した資格の行が持つ、新しい連絡先である(CC-15)。
+	//   - 資格の行(変換した資格と、user が、ともに一致するもの)がなければ、何も変えず、ErrContactChangeNotFound を返す。
+	//   - 新しい連絡先が、ほかの利用者の連絡先であれば、何も変えず(資格の行も、残す)、ErrContactTaken を返す。
+	//   - 同じ資格で、同時に呼ばれた場合、成功するのは、1つだけである。
+	//   - 同じ連絡先への、同時の書き込み(ほかの利用者の ReplaceContact、Register)があっても、その連絡先の利用者は、
+	//     1人だけである。置き換えられなかった呼び出しは、何も変えず、ErrContactTaken か、そのほかの失敗を返す。
+	//     失敗のエラーの文面は、連絡先を含まない。
+	//   - 途中で失敗した場合は、何も変えない。
+	//   - 秘密と、ログイン状態を、変えない。有効期限を、判定しない。呼ぶ側は、user の排他(UserLock)の中で判定し、呼ぶ。
+	ReplaceContact(ctx context.Context, change domain.CredentialDigest, user domain.UserID) error
 }
 
 // ApplicationStore は、登録の申し込みを保管する。
@@ -77,6 +97,7 @@ type ApplicationStore interface {
 // ResetStore は、秘密の再設定の資格を保管する。
 type ResetStore interface {
 	// Replace は、資格を保管する。同じ利用者の資格があれば、置き換える(以前の資格では、引けなくなる)。1つの操作として行う。
+	// 呼ぶ側は、利用者の排他(UserLock)の中で、案内を送る連絡先が、利用者の連絡先のままであることを確かめてから、呼ぶ(ADR-0028)。
 	Replace(ctx context.Context, reset domain.SecretReset) error
 	// Find は、変換した資格が一致するものを引く。有効期限を、判定しない。
 	Find(ctx context.Context, digest domain.CredentialDigest) (reset domain.SecretReset, found bool, err error)
@@ -84,8 +105,20 @@ type ResetStore interface {
 	DeleteExpired(ctx context.Context, at time.Time) error
 }
 
+// ContactChangeStore は、確認を待つ、連絡先の変更を保管する。
+type ContactChangeStore interface {
+	// Replace は、変更を保管する。同じ利用者の変更があれば、置き換える(以前の資格では、引けなくなる)。1つの操作として行う。
+	Replace(ctx context.Context, change domain.ContactChange) error
+	// Find は、変換した資格が一致するものを引く。有効期限と、利用者を、判定しない。
+	Find(ctx context.Context, digest domain.CredentialDigest) (change domain.ContactChange, found bool, err error)
+	// Delete は、user の変更を消す。なくても、失敗としない。
+	Delete(ctx context.Context, user domain.UserID) error
+	// DeleteExpired は、有効期限が、at 以前のものを消す。
+	DeleteExpired(ctx context.Context, at time.Time) error
+}
+
 // UserLock は、利用者ごとの排他(ADR-0027)。
-// 秘密を置き換える操作と、ログイン状態の保管は、その利用者の排他の中で行う。この約束は、機械的に検査されない。
+// 秘密を置き換える操作、連絡先を置き換える操作、ログイン状態の保管、再設定の資格の保管は、その利用者の排他の中で行う(ADR-0028)。この約束は、機械的に検査されない。
 type UserLock interface {
 	// Acquire は、user の排他を得る。ほかの要求が得ている間は、返されるか、ctx が終わるまで待つ。
 	// ctx が終わった場合は、得ずに、失敗を返す。ほかの利用者の排他を、待たない。
@@ -165,6 +198,8 @@ type GuidanceSender interface {
 	SendAlreadyRegistered(ctx context.Context, to domain.Contact, language domain.Language) error
 	// SendSecretReset は、秘密の再設定を続けるための案内を送る。credential は、行き先に含める資格である。
 	SendSecretReset(ctx context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error
+	// SendContactChange は、連絡先の変更を続けるための案内を、新しい連絡先へ送る。credential は、行き先に含める資格である。
+	SendContactChange(ctx context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error
 }
 
 // RateLimiter は、頻度の上限を数える(ADR-0015)。
@@ -199,7 +234,10 @@ const (
 	EventSecretResetCompleted                        // 秘密の再設定の完了
 	EventSecretResetRejected                         // 無効な、再設定の資格を示した要求の拒否
 	EventSecretChanged                               // 秘密の変更
-	EventSecretChangeFailed                          // 変更での、現在の秘密の照合の失敗
+	EventSecretChangeFailed                          // 秘密の変更での、現在の秘密の照合の失敗
+	EventContactChangeFailed                         // 連絡先の変更の求めでの、現在の秘密の照合の失敗
+	EventContactChanged                              // 連絡先の置き換え
+	EventContactChangeRejected                       // 無効な、連絡先の変更の資格を示した要求の拒否
 )
 
 // Event は、記録する出来事。入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。

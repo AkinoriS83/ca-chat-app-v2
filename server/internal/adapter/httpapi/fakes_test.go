@@ -19,7 +19,7 @@ import (
 
 // 入力ポートの、偽の実装。ハンドラーだけで決まる振る舞いを、ユースケースなしで確かめる。
 
-// fakeOp は、結果を持たない口(登録と再設定の、申し込み、資格の確認、完了と、秘密の変更、ログアウト)に、共通の部分。
+// fakeOp は、結果を持たない口(登録と再設定の、申し込み、資格の確認、完了と、秘密の変更、連絡先の変更の求めと完了、ログアウト)に、共通の部分。
 type fakeOp[In any] struct {
 	calls []In
 	err   error
@@ -89,6 +89,24 @@ func (f *fakeChangeSecret) Execute(ctx context.Context, in inport.ChangeSecretIn
 	if f.during != nil {
 		f.during(ctx)
 	}
+	return f.err
+}
+
+type fakeRequestContactChange struct {
+	fakeOp[inport.RequestContactChangeInput]
+}
+
+func (f *fakeRequestContactChange) Execute(_ context.Context, in inport.RequestContactChangeInput) error {
+	f.calls = append(f.calls, in)
+	return f.err
+}
+
+type fakeCompleteContactChange struct {
+	fakeOp[inport.CompleteContactChangeInput]
+}
+
+func (f *fakeCompleteContactChange) Execute(_ context.Context, in inport.CompleteContactChangeInput) error {
+	f.calls = append(f.calls, in)
 	return f.err
 }
 
@@ -226,24 +244,26 @@ func (f *fakeSubscribe) waitCancelled(t *testing.T) {
 }
 
 type fixture struct {
-	request       *fakeRequestRegistration
-	check         *fakeCheckRegistration
-	complete      *fakeCompleteRegistration
-	resetRequest  *fakeRequestSecretReset
-	resetCheck    *fakeCheckSecretReset
-	resetComplete *fakeCompleteSecretReset
-	change        *fakeChangeSecret
-	login         *fakeLogin
-	logout        *fakeLogout
-	current       *fakeCurrentSession
-	find          *fakeFindPartner
-	send          *fakeSendMessage
-	history       *fakeReadHistory
-	list          *fakeListConversations
-	subscribe     *fakeSubscribe
-	logs          *syncBuffer
-	staticDir     string
-	handler       *Handler
+	request         *fakeRequestRegistration
+	check           *fakeCheckRegistration
+	complete        *fakeCompleteRegistration
+	resetRequest    *fakeRequestSecretReset
+	resetCheck      *fakeCheckSecretReset
+	resetComplete   *fakeCompleteSecretReset
+	change          *fakeChangeSecret
+	contactRequest  *fakeRequestContactChange
+	contactComplete *fakeCompleteContactChange
+	login           *fakeLogin
+	logout          *fakeLogout
+	current         *fakeCurrentSession
+	find            *fakeFindPartner
+	send            *fakeSendMessage
+	history         *fakeReadHistory
+	list            *fakeListConversations
+	subscribe       *fakeSubscribe
+	logs            *syncBuffer
+	staticDir       string
+	handler         *Handler
 }
 
 // syncBuffer は、並行して書き込める、ログの書き込み先。
@@ -269,46 +289,50 @@ const indexHTML = "<!doctype html><title>テストの配布物</title>"
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	fx := &fixture{
-		request:       &fakeRequestRegistration{},
-		check:         &fakeCheckRegistration{},
-		complete:      &fakeCompleteRegistration{},
-		resetRequest:  &fakeRequestSecretReset{},
-		resetCheck:    &fakeCheckSecretReset{},
-		resetComplete: &fakeCompleteSecretReset{},
-		change:        &fakeChangeSecret{},
-		login:         &fakeLogin{},
-		logout:        &fakeLogout{},
-		current:       &fakeCurrentSession{},
-		find:          &fakeFindPartner{},
-		send:          &fakeSendMessage{},
-		history:       &fakeReadHistory{},
-		list:          &fakeListConversations{},
-		subscribe:     &fakeSubscribe{cancelled: make(chan struct{}, 16)},
-		logs:          &syncBuffer{},
-		staticDir:     t.TempDir(),
+		request:         &fakeRequestRegistration{},
+		check:           &fakeCheckRegistration{},
+		complete:        &fakeCompleteRegistration{},
+		resetRequest:    &fakeRequestSecretReset{},
+		resetCheck:      &fakeCheckSecretReset{},
+		resetComplete:   &fakeCompleteSecretReset{},
+		change:          &fakeChangeSecret{},
+		contactRequest:  &fakeRequestContactChange{},
+		contactComplete: &fakeCompleteContactChange{},
+		login:           &fakeLogin{},
+		logout:          &fakeLogout{},
+		current:         &fakeCurrentSession{},
+		find:            &fakeFindPartner{},
+		send:            &fakeSendMessage{},
+		history:         &fakeReadHistory{},
+		list:            &fakeListConversations{},
+		subscribe:       &fakeSubscribe{cancelled: make(chan struct{}, 16)},
+		logs:            &syncBuffer{},
+		staticDir:       t.TempDir(),
 	}
 	if err := os.WriteFile(filepath.Join(fx.staticDir, "index.html"), []byte(indexHTML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	fx.handler = New(Config{
-		RequestRegistration:  fx.request,
-		CheckRegistration:    fx.check,
-		CompleteRegistration: fx.complete,
-		RequestSecretReset:   fx.resetRequest,
-		CheckSecretReset:     fx.resetCheck,
-		CompleteSecretReset:  fx.resetComplete,
-		ChangeSecret:         fx.change,
-		Login:                fx.login,
-		Logout:               fx.logout,
-		CurrentSession:       fx.current,
-		FindPartner:          fx.find,
-		SendMessage:          fx.send,
-		ReadHistory:          fx.history,
-		ListConversations:    fx.list,
-		Subscribe:            fx.subscribe,
-		StaticDir:            fx.staticDir,
-		AllowedHosts:         []string{"localhost", "127.0.0.1"},
-		Logger:               slog.New(slog.NewTextHandler(fx.logs, nil)),
+		RequestRegistration:   fx.request,
+		CheckRegistration:     fx.check,
+		CompleteRegistration:  fx.complete,
+		RequestSecretReset:    fx.resetRequest,
+		CheckSecretReset:      fx.resetCheck,
+		CompleteSecretReset:   fx.resetComplete,
+		ChangeSecret:          fx.change,
+		RequestContactChange:  fx.contactRequest,
+		CompleteContactChange: fx.contactComplete,
+		Login:                 fx.login,
+		Logout:                fx.logout,
+		CurrentSession:        fx.current,
+		FindPartner:           fx.find,
+		SendMessage:           fx.send,
+		ReadHistory:           fx.history,
+		ListConversations:     fx.list,
+		Subscribe:             fx.subscribe,
+		StaticDir:             fx.staticDir,
+		AllowedHosts:          []string{"localhost", "127.0.0.1"},
+		Logger:                slog.New(slog.NewTextHandler(fx.logs, nil)),
 	})
 	return fx
 }
@@ -316,6 +340,11 @@ func newFixture(t *testing.T) *fixture {
 // secretCalls は、秘密の再設定と変更の口が、呼ばれた数を返す。
 func (fx *fixture) secretCalls() int {
 	return len(fx.resetRequest.calls) + len(fx.resetCheck.calls) + len(fx.resetComplete.calls) + len(fx.change.calls)
+}
+
+// contactCalls は、連絡先の変更の口が、呼ばれた数を返す。
+func (fx *fixture) contactCalls() int {
+	return len(fx.contactRequest.calls) + len(fx.contactComplete.calls)
 }
 
 // do は、要求を、ハンドラーに渡して、応答を返す。Host は、既定で、localhost:8080 である。

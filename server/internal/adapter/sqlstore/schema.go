@@ -5,9 +5,11 @@ package sqlstore
 // 自動で採番する列にする点だけである(SQLite では、INTEGER PRIMARY KEY が、64ビットで、自動で採番される)。
 // 表と列を、加える・変えるときは、両方を直す。
 //
-//   - users の、連絡先と、識別名の、重複を許さない制約が、重複を防ぐ(RL-07、RL-08)。値は、揃えた形で入る(RL-06)。
+//   - users の、連絡先と、識別名の、重複を許さない制約が、重複を防ぐ(RL-07、RL-08、CC-10)。値は、揃えた形で入る(RL-06)。
 //   - applications の主キー(連絡先)が、同じ連絡先の、有効な申し込みを、1つにする(RL-04)。
 //   - secret_resets の主キー(利用者)が、同じ利用者の、有効な、再設定の資格を、1つにする(SR-04)。
+//   - contact_changes の主キー(利用者)が、同じ利用者の、確認を待つ変更を、1つにする(CC-05)。新しい連絡先の列には、
+//     重複を許さない制約を、置かない。2人の利用者が、同じ連絡先への変更を、ともに求められるためである(CC-10)。
 //   - 資格の列(credential_digest)には、変換した値だけが入る(RL-26)。
 //   - conversations の user_low、user_high は、domain.Pair が並べ直した順の、2人のIDである。
 //     2人の組の、重複を許さない制約が、同じ2人の間の会話を、1つにする(WS-06)。id は、このパッケージの外に出さない。
@@ -38,6 +40,13 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE TABLE IF NOT EXISTS secret_resets (
   user_id           TEXT PRIMARY KEY REFERENCES users (id),
+  credential_digest TEXT NOT NULL UNIQUE,
+  expires_at_ms     BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS contact_changes (
+  user_id           TEXT PRIMARY KEY REFERENCES users (id),
+  new_contact       TEXT NOT NULL,
   credential_digest TEXT NOT NULL UNIQUE,
   expires_at_ms     BIGINT NOT NULL
 );
@@ -85,6 +94,13 @@ CREATE TABLE IF NOT EXISTS sessions (
 
 CREATE TABLE IF NOT EXISTS secret_resets (
   user_id           TEXT PRIMARY KEY REFERENCES users (id),
+  credential_digest TEXT NOT NULL UNIQUE,
+  expires_at_ms     INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS contact_changes (
+  user_id           TEXT PRIMARY KEY REFERENCES users (id),
+  new_contact       TEXT NOT NULL,
   credential_digest TEXT NOT NULL UNIQUE,
   expires_at_ms     INTEGER NOT NULL
 );

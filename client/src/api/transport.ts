@@ -225,6 +225,17 @@ export function createTransport(): Transport {
       return request('POST', '/api/account/secret', parseEmpty, { json: { currentSecret, newSecret }, signal });
     },
 
+    requestContactChange(currentSecret, newContact, language, signal) {
+      return request('POST', '/api/account/contact-changes', parseEmpty, {
+        json: { currentSecret, newContact, language },
+        signal,
+      });
+    },
+
+    completeContactChange(credential, signal) {
+      return request('POST', '/api/account/contact-changes/complete', parseEmpty, { json: { credential }, signal });
+    },
+
     findPartner(handle, signal) {
       return request(
         'POST',

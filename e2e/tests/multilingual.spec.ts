@@ -325,6 +325,18 @@ test('ML-12: 表示言語が日本語の利用者と、英語の利用者が、�
   expect(await sentAt(alice, ja)).toEqual(await sentAt(dave, en));
 });
 
+// 表示言語を順に選んで、選んだ後の画面を確かめ、英語の側では、日本語の文字が現れないことを確かめて(ML-08)、元の表示言語に戻す。
+function inBothLanguages(t: Texts) {
+  return async (page: Page, check: (texts: Texts) => Promise<void>): Promise<void> => {
+    for (const texts of [t, otherTexts(t), t]) {
+      await choose(page, texts);
+      await expectLanguage(page, texts);
+      await check(texts);
+      if (texts.lang === 'en') expect(await shownTexts(page)).not.toMatch(JAPANESE);
+    }
+  };
+}
+
 test('SR-26: 再設定の申し込み、再設定の入力、秘密の変更の画面で、表示言語を選ぶと、入力した内容を残して、拒否の文言を含めて替わる', async ({
   browser,
   app,
@@ -332,16 +344,7 @@ test('SR-26: 再設定の申し込み、再設定の入力、秘密の変更の�
   t,
 }) => {
   await registerUsers(app, DAVE);
-  const other = otherTexts(t);
-  // 選んだ後の画面を確かめ、英語の側では、日本語の文字が現れないことを確かめて(ML-08)、元の表示言語に戻す。
-  const inBoth = async (page: Page, check: (texts: Texts) => Promise<void>) => {
-    for (const texts of [t, other, t]) {
-      await choose(page, texts);
-      await expectLanguage(page, texts);
-      await check(texts);
-      if (texts.lang === 'en') expect(await shownTexts(page)).not.toMatch(JAPANESE);
-    }
-  };
+  const inBoth = inBothLanguages(t);
 
   // 再設定の申し込み。登録されていない連絡先でも、案内を送ったことだけが示される。
   const page = await ui.openLoginScreen(await browser.newContext(), app);
@@ -383,5 +386,46 @@ test('SR-26: 再設定の申し込み、再設定の入力、秘密の変更の�
     await expect(chat.getByRole('alert')).toHaveText(texts.changeSecretInvalid);
     await expect(chat.getByLabel(texts.currentSecret)).toHaveValue(DAVE.secret);
     await expect(chat.getByLabel(texts.newSecret)).toHaveValue('123456789');
+  });
+});
+
+test('CC-23: 連絡先の変更の欄と、確認の画面で、表示言語を選ぶと、入力した内容を残して、拒否の文言を含めて替わる', async ({
+  browser,
+  app,
+  ui,
+  t,
+}) => {
+  await registerUsers(app, DAVE, ERIN);
+  const inBoth = inBothLanguages(t);
+
+  // 連絡先の変更の欄。正しくない連絡先は、拒否される。
+  const context = await browser.newContext();
+  const chat = await ui.login(context, app, DAVE);
+  await ui.meSection(chat).getByRole('button', { name: t.openContactChange, exact: true }).click();
+  await ui.submitContactChange(chat, DAVE.secret, 'not-an-address');
+  await inBoth(chat, async (texts) => {
+    const section = uiFor(texts).contactChangeSection(chat);
+    await expect(section.getByRole('alert')).toHaveText(texts.contactInvalid);
+    await expect(section.getByLabel(texts.currentSecret)).toHaveValue(DAVE.secret);
+    await expect(section.getByLabel(texts.newContact)).toHaveValue('not-an-address');
+  });
+
+  // ほかの利用者の連絡先でも、案内を送ったことだけが示される。
+  await ui.submitContactChange(chat, DAVE.secret, ERIN.contact);
+  await inBoth(chat, async (texts) => {
+    await expect(uiFor(texts).contactChangeSection(chat).getByRole('status')).toHaveText(texts.contactChangeRequested);
+  });
+
+  // 確認の画面と、無効な資格。無効である理由は、示されない。
+  const confirm = await context.newPage();
+  await confirm.goto(`${app.url}/#contact-change=invalid`);
+  await inBoth(confirm, async (texts) => {
+    await expect(confirm.getByRole('heading', { name: texts.contactConfirm, exact: true })).toBeVisible();
+    await expect(confirm.getByRole('button', { name: texts.contactConfirmButton, exact: true })).toBeVisible();
+  });
+  await confirm.getByRole('button', { name: t.contactConfirmButton, exact: true }).click();
+  await inBoth(confirm, async (texts) => {
+    await expect(confirm.getByRole('alert')).toContainText(texts.invalid);
+    await expect(confirm.getByRole('button', { name: texts.toChat, exact: true })).toBeVisible();
   });
 });

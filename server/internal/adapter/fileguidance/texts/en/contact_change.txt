@@ -1,0 +1,11 @@
+{{define "subject" -}}
+Instructions for changing your email address
+{{- end}}
+
+{{define "body" -}}
+Open the following link while logged in to complete the change of your email address.
+{{.Link}}
+
+Valid until: {{.ExpiresAt}} (Coordinated Universal Time, UTC)
+If you did not request this, you do not need to do anything. Nothing will change.
+{{end}}

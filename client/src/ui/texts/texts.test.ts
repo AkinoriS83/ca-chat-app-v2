@@ -51,6 +51,15 @@ describe('ML-09: 理由の区別と、文言の中の値', () => {
       t.formError.rate_limited,
       t.formError.unavailable,
     ]);
+    // 連絡先の変更の求めが、受け付けられなかった理由。確認の画面の、3つの表示(CC-23)。
+    distinct([
+      t.contactChange.unchanged,
+      t.secretChange.mismatch,
+      t.formError.contact_invalid,
+      t.formError.rate_limited,
+      t.formError.unavailable,
+    ]);
+    distinct([t.contactConfirm.completed, t.contactConfirm.invalid, t.formError.unavailable]);
     // オンラインと、オフライン(PS-18)。
     distinct([t.presence.online, t.presence.offline]);
     // 一覧がない場合と、取得できなかった場合。履歴の5つの文言(CL-24)。

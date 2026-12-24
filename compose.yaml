@@ -43,13 +43,16 @@ services:
       # アドレスを省くと、端末の、すべてのネットワークに公開される(WS-D9、SEC-2)。
       - "127.0.0.1:8080:8080"
     volumes:
-      # 案内(登録と、秘密の再設定の、連絡先への案内)の置き場所。開発者は、make guidance で、最新の1通を読む(ADR-0014)。
+      # 案内(登録、秘密の再設定、連絡先の変更の、連絡先への案内)の置き場所。開発者は、make guidance で、最新の1通を読む(ADR-0014)。
       - chat-guidance:/guidance
 
   # 保管先(PostgreSQL)。動作検証と、通常の起動で使う(ADR-0011)。
   # ポートを、端末に公開しない。届くのは、同じ Compose の中のコンテナだけである。ports を、加えない。
   db:
     image: postgres:19.0-bookworm
+    # エラーの詳細(DETAIL)を、サーバーのログに出さない。重複を許さない制約の違反が、当たった連絡先の値を、ログに残すためである
+    # (ADR-0028)。この指定を、外さない。
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     environment:
       POSTGRES_USER: chat
       POSTGRES_DB: chat
@@ -109,6 +112,8 @@ services:
   postgres-test:
     profiles: ["check"]
     image: postgres:19.0-bookworm
+    # db と同じ設定で動かす(ADR-0028)。
+    command: ["postgres", "-c", "log_error_verbosity=terse"]
     environment:
       POSTGRES_USER: chat
       POSTGRES_DB: chat_test

@@ -11,15 +11,17 @@ import (
 
 // 有効期限(仕様「値」)。
 const (
-	// ApplicationTTL は、確認のための資格(申し込み)の有効期限。
-	ApplicationTTL = 24 * time.Hour
+	// ApplicationTTL は、確認のための資格(申し込み)の有効期限(CC-25)。
+	ApplicationTTL = time.Hour
 	// SessionTTL は、ログイン状態の有効期限。操作によって、延ばさない(RL-D4)。
 	SessionTTL = 14 * 24 * time.Hour
 	// ResetTTL は、再設定の資格の有効期限。
 	ResetTTL = time.Hour
+	// ContactChangeTTL は、連絡先の変更の資格の有効期限(CC-D2)。
+	ContactChangeTTL = time.Hour
 )
 
-// Credential は、資格。ログイン状態を示す資格、確認のための資格、再設定の資格は、同じ形である。
+// Credential は、資格。ログイン状態を示す資格、確認のための資格、再設定の資格、連絡先の変更の資格は、同じ形である。
 //
 // サーバーが作る資格は、256ビットの乱数を、URL に使える Base64(詰め物なし、43文字)で表す。
 // 保管先には、資格そのものを置かず、変換した値(Digest)だけを置く(ADR-0013「保管する形」)。
@@ -70,7 +72,7 @@ type Application struct {
 	ExpiresAt time.Time
 }
 
-// ValidAt は、t の時点で、有効期限の内であるかを返す。期限の時刻ちょうどは、無効である(RL-08)。
+// ValidAt は、t の時点で、有効期限の内であるかを返す。期限の時刻ちょうどは、無効である(CC-25)。
 func (a Application) ValidAt(t time.Time) bool { return t.Before(a.ExpiresAt) }
 
 // SecretReset は、秘密の再設定の申し込み。
@@ -82,6 +84,17 @@ type SecretReset struct {
 
 // ValidAt は、t の時点で、有効期限の内であるかを返す。期限の時刻ちょうどは、無効である(SR-05)。
 func (r SecretReset) ValidAt(t time.Time) bool { return t.Before(r.ExpiresAt) }
+
+// ContactChange は、確認を待つ、連絡先の変更。
+type ContactChange struct {
+	User      UserID
+	Contact   Contact          // 新しい連絡先
+	Digest    CredentialDigest // 変更の資格を、変換した値
+	ExpiresAt time.Time
+}
+
+// ValidAt は、t の時点で、有効期限の内であるかを返す。期限の時刻ちょうどは、無効である(CC-08)。
+func (c ContactChange) ValidAt(t time.Time) bool { return t.Before(c.ExpiresAt) }
 
 // SessionMark は、ログイン状態を見分ける値。128ビットの乱数(16進の小文字、32文字)である。
 //

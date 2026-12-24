@@ -153,14 +153,22 @@ type replaceCall struct {
 	reset, keep domain.CredentialDigest
 }
 
-type fakeAccounts struct {
-	calls     *[]string
-	byContact map[domain.Contact]domain.Account
-	registers []registerCall
-	replaces  []replaceCall
-	ended     []domain.SessionMark // 秘密の置き換えが、消したものとして返す値
+type contactReplaceCall struct {
+	change domain.CredentialDigest
+	user   domain.UserID
+}
 
-	findErr, registerErr, replaceErr error
+type fakeAccounts struct {
+	calls           *[]string
+	byContact       map[domain.Contact]domain.Account
+	registers       []registerCall
+	replaces        []replaceCall
+	ended           []domain.SessionMark // 秘密の置き換えが、消したものとして返す値
+	contactReplaces []contactReplaceCall
+
+	findErr, registerErr, replaceErr, contactErr error
+	// findByContactErr は、FindByContact だけを失敗させる。findErr は、Find と FindByContact の、両方を失敗させる。
+	findByContactErr error
 }
 
 func (f *fakeAccounts) Find(_ context.Context, id domain.UserID) (domain.Account, bool, error) {
@@ -199,6 +207,9 @@ func (f *fakeAccounts) FindByContact(_ context.Context, contact domain.Contact) 
 	if f.findErr != nil {
 		return domain.Account{}, false, f.findErr
 	}
+	if f.findByContactErr != nil {
+		return domain.Account{}, false, f.findByContactErr
+	}
 	account, ok := f.byContact[contact]
 	return account, ok, nil
 }
@@ -207,6 +218,13 @@ func (f *fakeAccounts) Register(_ context.Context, application domain.Credential
 	*f.calls = append(*f.calls, "accounts.register")
 	f.registers = append(f.registers, registerCall{application: application, account: account})
 	return f.registerErr
+}
+
+// ReplaceContact は、呼ばれたことだけを残す。保管した値は、変えない。
+func (f *fakeAccounts) ReplaceContact(_ context.Context, change domain.CredentialDigest, user domain.UserID) error {
+	*f.calls = append(*f.calls, "accounts.replaceContact")
+	f.contactReplaces = append(f.contactReplaces, contactReplaceCall{change: change, user: user})
+	return f.contactErr
 }
 
 type fakeApplications struct {
@@ -272,6 +290,49 @@ func (f *fakeResets) Find(_ context.Context, digest domain.CredentialDigest) (do
 
 func (f *fakeResets) DeleteExpired(_ context.Context, at time.Time) error {
 	*f.calls = append(*f.calls, "resets.deleteExpired")
+	f.purgedAt = append(f.purgedAt, at)
+	return f.expireErr
+}
+
+type fakeContactChanges struct {
+	calls    *[]string
+	rows     map[domain.CredentialDigest]domain.ContactChange
+	replaced []domain.ContactChange
+	deleted  []domain.UserID
+	purgedAt []time.Time
+
+	findErr, replaceErr, deleteErr, expireErr error
+}
+
+var _ outport.ContactChangeStore = (*fakeContactChanges)(nil)
+
+func (f *fakeContactChanges) Replace(_ context.Context, change domain.ContactChange) error {
+	*f.calls = append(*f.calls, "contactChanges.replace")
+	if f.replaceErr != nil {
+		return f.replaceErr
+	}
+	f.replaced = append(f.replaced, change)
+	f.rows[change.Digest] = change
+	return nil
+}
+
+func (f *fakeContactChanges) Find(_ context.Context, digest domain.CredentialDigest) (domain.ContactChange, bool, error) {
+	*f.calls = append(*f.calls, "contactChanges.find")
+	if f.findErr != nil {
+		return domain.ContactChange{}, false, f.findErr
+	}
+	change, ok := f.rows[digest]
+	return change, ok, nil
+}
+
+func (f *fakeContactChanges) Delete(_ context.Context, user domain.UserID) error {
+	*f.calls = append(*f.calls, "contactChanges.delete")
+	f.deleted = append(f.deleted, user)
+	return f.deleteErr
+}
+
+func (f *fakeContactChanges) DeleteExpired(_ context.Context, at time.Time) error {
+	*f.calls = append(*f.calls, "contactChanges.deleteExpired")
 	f.purgedAt = append(f.purgedAt, at)
 	return f.expireErr
 }
@@ -427,7 +488,7 @@ func (s *fakeSlot) Release() {
 }
 
 type sentGuidance struct {
-	kind       string // "registration"、"already_registered"、"secret_reset" のいずれか
+	kind       string // "registration"、"already_registered"、"secret_reset"、"contact_change" のいずれか
 	to         domain.Contact
 	language   domain.Language
 	credential domain.Credential
@@ -455,6 +516,12 @@ func (f *fakeGuidance) SendAlreadyRegistered(_ context.Context, to domain.Contac
 func (f *fakeGuidance) SendSecretReset(_ context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error {
 	*f.calls = append(*f.calls, "guidance.secret_reset")
 	f.sent = append(f.sent, sentGuidance{kind: "secret_reset", to: to, language: language, credential: credential, expiresAt: expiresAt})
+	return f.err
+}
+
+func (f *fakeGuidance) SendContactChange(_ context.Context, to domain.Contact, language domain.Language, credential domain.Credential, expiresAt time.Time) error {
+	*f.calls = append(*f.calls, "guidance.contact_change")
+	f.sent = append(f.sent, sentGuidance{kind: "contact_change", to: to, language: language, credential: credential, expiresAt: expiresAt})
 	return f.err
 }
 
@@ -719,6 +786,7 @@ type fixture struct {
 	accounts      *fakeAccounts
 	applications  *fakeApplications
 	resets        *fakeResets
+	changes       *fakeContactChanges
 	locks         *fakeLock
 	limiter       *fakeLimiter
 	hasher        *fakeHasher
@@ -736,6 +804,7 @@ func newFixture() *fixture {
 	fx.accounts = &fakeAccounts{calls: &fx.calls, byContact: map[domain.Contact]domain.Account{}}
 	fx.applications = &fakeApplications{calls: &fx.calls, rows: map[domain.CredentialDigest]domain.Application{}}
 	fx.resets = &fakeResets{calls: &fx.calls, rows: map[domain.CredentialDigest]domain.SecretReset{}}
+	fx.changes = &fakeContactChanges{calls: &fx.calls, rows: map[domain.CredentialDigest]domain.ContactChange{}}
 	fx.locks = &fakeLock{calls: &fx.calls}
 	fx.limiter = &fakeLimiter{calls: &fx.calls, exceeded: map[domain.RateKey]bool{}}
 	fx.hasher = &fakeHasher{calls: &fx.calls}
@@ -789,11 +858,11 @@ func (fx *fixture) findPartner() *FindPartner {
 }
 
 func (fx *fixture) sweep() *Sweep {
-	return NewSweep(fx.sessions, fx.applications, fx.resets, fx.limiter, fx.delivery, fx.clock.now)
+	return NewSweep(fx.sessions, fx.applications, fx.resets, fx.changes, fx.limiter, fx.delivery, fx.clock.now)
 }
 
 func (fx *fixture) requestSecretReset() *RequestSecretReset {
-	return NewRequestSecretReset(fx.accounts, fx.resets, fx.limiter, fx.guidance, fx.recorder, fx.clock.now)
+	return NewRequestSecretReset(fx.accounts, fx.resets, fx.locks, fx.limiter, fx.guidance, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) checkSecretReset() *CheckSecretReset {
@@ -806,6 +875,14 @@ func (fx *fixture) completeSecretReset() *CompleteSecretReset {
 
 func (fx *fixture) changeSecret() *ChangeSecret {
 	return NewChangeSecret(fx.sessions, fx.accounts, fx.locks, fx.limiter, fx.hasher, fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) requestContactChange() *RequestContactChange {
+	return NewRequestContactChange(fx.sessions, fx.accounts, fx.changes, fx.locks, fx.limiter, fx.hasher, fx.guidance, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) completeContactChange() *CompleteContactChange {
+	return NewCompleteContactChange(fx.sessions, fx.accounts, fx.changes, fx.locks, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) advancePresence() *AdvancePresence {

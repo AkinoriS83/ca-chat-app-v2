@@ -92,6 +92,28 @@ export const en: Texts = {
       'Enter a password of 10 to 128 characters, using English letters, digits, and symbols. It must be different from your current password',
     mismatch: 'The current password is incorrect',
   },
+  contactChange: {
+    open: 'Change email address',
+    heading: 'Change email address',
+    currentSecret: 'Current password',
+    newContact: 'New email address',
+    submit: 'Send instructions',
+    close: 'Close',
+    requested:
+      'We have sent instructions to your new email address. Open the link in them while logged in to complete the change. If they do not arrive, try again',
+    unchanged: 'This is the same as your current email address. Enter a different one',
+  },
+  contactConfirm: {
+    heading: 'Confirm email address change',
+    description:
+      'The email address of the account you are logged in to will be replaced with the one that received these instructions',
+    submit: 'Replace',
+    completed:
+      'Your email address has been changed. From now on, use your new email address to log in and to reset your password',
+    invalid:
+      'This link cannot be used. Try changing your email address again. If you have already completed the change, you can log in with your new email address',
+    toChat: 'Go to chat',
+  },
   partner: {
     heading: 'Find a user',
     handle: 'Username of the other user',

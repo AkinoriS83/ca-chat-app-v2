@@ -41,14 +41,14 @@ func TestRequestRegistration_StoresApplicationThenSendsGuidance(t *testing.T) {
 	if app.Contact.String() != "newcomer@example.com" || sent.to != app.Contact {
 		t.Errorf("連絡先が、揃えた形でない: %q, %q", app.Contact, sent.to)
 	}
-	// 保管するのは、資格を変換した値であり、案内に渡すのは、資格そのものである。有効期限は、24時間である。
+	// 保管するのは、資格を変換した値であり、案内に渡すのは、資格そのものである。有効期限は、1時間である(CC-25)。
 	if app.Digest != sent.credential.Digest() || app.Digest.String() == sent.credential.Reveal() {
 		t.Error("保管した値が、案内の資格を変換した値でない")
 	}
 	if len(sent.credential.Reveal()) != 43 {
 		t.Errorf("資格の長さが違う: %d", len(sent.credential.Reveal()))
 	}
-	if want := t0.Add(24 * time.Hour); !app.ExpiresAt.Equal(want) || !sent.expiresAt.Equal(want) {
+	if want := t0.Add(time.Hour); !app.ExpiresAt.Equal(want) || !sent.expiresAt.Equal(want) {
 		t.Errorf("有効期限が違う: %v, %v", app.ExpiresAt, sent.expiresAt)
 	}
 	if len(fx.accounts.registers) != 0 {
@@ -178,12 +178,12 @@ func TestCheckRegistration(t *testing.T) {
 	wantRejected(t, fx.checkRegistration().Execute(ctx, inport.CheckRegistrationInput{Credential: "wrong"}), inport.ReasonRegistrationInvalid)
 	wantRejected(t, fx.checkRegistration().Execute(ctx, inport.CheckRegistrationInput{Credential: ""}), inport.ReasonRegistrationInvalid)
 
-	// 24時間の直前は、有効であり、ちょうどで、無効になる(RL-08)。
-	fx.clock.at = t0.Add(24*time.Hour - time.Nanosecond)
+	// 1時間の直前は、有効であり、ちょうどで、無効になる(CC-25)。
+	fx.clock.at = t0.Add(time.Hour - time.Nanosecond)
 	if err := fx.checkRegistration().Execute(ctx, inport.CheckRegistrationInput{Credential: credential}); err != nil {
-		t.Errorf("24時間の直前に、拒否された: %v", err)
+		t.Errorf("1時間の直前に、拒否された: %v", err)
 	}
-	fx.clock.at = t0.Add(24 * time.Hour)
+	fx.clock.at = t0.Add(time.Hour)
 	wantRejected(t, fx.checkRegistration().Execute(ctx, inport.CheckRegistrationInput{Credential: credential}), inport.ReasonRegistrationInvalid)
 
 	// 数えず、記録しない。
@@ -233,7 +233,7 @@ func TestCompleteRegistration_Registers(t *testing.T) {
 	}
 }
 
-// RL-08: 資格が無効な場合(正しくない、期限切れ)は、同じ理由で拒否し、上限、検証、重複の判定に進まない。
+// RL-08、CC-25: 資格が無効な場合(正しくない、期限切れ)は、同じ理由で拒否し、上限、検証、重複の判定に進まない。
 // 使用済みと、後の申し込みで使えなくなった資格は、保管先で、引けなくなる(保管のアダプターのテストが確かめる)。
 func TestCompleteRegistration_InvalidCredential(t *testing.T) {
 	fx := newFixture()
@@ -243,13 +243,13 @@ func TestCompleteRegistration_InvalidCredential(t *testing.T) {
 	in.Handle, in.Secret = "x", "short" // 入力も、正しくない
 	wantRejected(t, fx.completeRegistration().Execute(ctx, in), inport.ReasonRegistrationInvalid)
 
-	fx.clock.at = t0.Add(24*time.Hour - time.Nanosecond)
+	fx.clock.at = t0.Add(time.Hour - time.Nanosecond)
 	in = validCompletion(credential)
 	in.Handle = "x"
 	wantRejected(t, fx.completeRegistration().Execute(ctx, in), inport.ReasonInputInvalid) // 直前は、有効である
 
 	fx.calls = nil
-	fx.clock.at = t0.Add(24 * time.Hour)
+	fx.clock.at = t0.Add(time.Hour)
 	wantRejected(t, fx.completeRegistration().Execute(ctx, in), inport.ReasonRegistrationInvalid)
 	if len(fx.calls) != 0 {
 		t.Errorf("資格が無効なのに、先へ進んだ: %v", fx.calls)

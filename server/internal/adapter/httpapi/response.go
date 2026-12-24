@@ -10,25 +10,27 @@ import (
 
 // 拒否と、処理の失敗の応答の、符号。応答の本体は、この符号だけである(WS-26)。
 const (
-	codeInvalidRequest      = "invalid_request"
-	codeSessionInvalid      = "session_invalid"
-	codeLoginFailed         = "login_failed"
-	codeForbidden           = "forbidden"
-	codePartnerNotFound     = "partner_not_found"
-	codeNotFound            = "not_found"
-	codeHandleTaken         = "handle_taken"
-	codeRequestTooLarge     = "request_too_large"
-	codePartnerIsSelf       = "partner_is_self"
-	codeBodyInvalidChar     = "body_invalid_char"
-	codeBodyEmpty           = "body_empty"
-	codeBodyTooLong         = "body_too_long"
-	codeContactInvalid      = "contact_invalid"
-	codeRegistrationInvalid = "registration_invalid"
-	codeInputInvalid        = "input_invalid"
-	codeResetInvalid        = "reset_invalid"
-	codeSecretMismatch      = "secret_mismatch"
-	codeRateLimited         = "rate_limited"
-	codeInternal            = "internal"
+	codeInvalidRequest       = "invalid_request"
+	codeSessionInvalid       = "session_invalid"
+	codeLoginFailed          = "login_failed"
+	codeForbidden            = "forbidden"
+	codePartnerNotFound      = "partner_not_found"
+	codeNotFound             = "not_found"
+	codeHandleTaken          = "handle_taken"
+	codeRequestTooLarge      = "request_too_large"
+	codePartnerIsSelf        = "partner_is_self"
+	codeBodyInvalidChar      = "body_invalid_char"
+	codeBodyEmpty            = "body_empty"
+	codeBodyTooLong          = "body_too_long"
+	codeContactInvalid       = "contact_invalid"
+	codeRegistrationInvalid  = "registration_invalid"
+	codeInputInvalid         = "input_invalid"
+	codeResetInvalid         = "reset_invalid"
+	codeSecretMismatch       = "secret_mismatch"
+	codeContactUnchanged     = "contact_unchanged"
+	codeContactChangeInvalid = "contact_change_invalid"
+	codeRateLimited          = "rate_limited"
+	codeInternal             = "internal"
 )
 
 // rejection は、拒否の理由を、状態コードと、符号に対応させる。対応は、この関数だけに置く。
@@ -52,6 +54,10 @@ func rejection(reason inport.Reason) (status int, code string) {
 	case inport.ReasonSecretMismatch:
 		// 401 は、ログイン状態がない場合の応答であり、分ける。
 		return http.StatusUnprocessableEntity, codeSecretMismatch
+	case inport.ReasonContactUnchanged:
+		return http.StatusUnprocessableEntity, codeContactUnchanged
+	case inport.ReasonContactChangeInvalid:
+		return http.StatusUnprocessableEntity, codeContactChangeInvalid
 	case inport.ReasonRateLimited:
 		return http.StatusTooManyRequests, codeRateLimited
 	case inport.ReasonSendID, inport.ReasonCursorInvalid:
@@ -96,7 +102,7 @@ type partnerResponse struct {
 	Partner profileJSON `json:"partner"`
 }
 
-// emptyResponse は、登録と再設定の、申し込み、資格の確認、完了と、秘密の変更、ログアウトの、成功の応答({})。
+// emptyResponse は、登録と再設定の、申し込み、資格の確認、完了と、秘密の変更、連絡先の変更の求めと完了、ログアウトの、成功の応答({})。
 type emptyResponse struct{}
 
 type messageJSON struct {

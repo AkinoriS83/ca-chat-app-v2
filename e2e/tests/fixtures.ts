@@ -161,6 +161,11 @@ export function resetFragment(guidance: string): string {
   return fragmentIn(guidance, /#reset=\S+/);
 }
 
+// 連絡先の変更の案内の行き先から、場所の断片(「#contact-change=<資格>」)を取り出す。
+export function contactChangeFragment(guidance: string): string {
+  return fragmentIn(guidance, /#contact-change=\S+/);
+}
+
 function fragmentIn(guidance: string, pattern: RegExp): string {
   const match = pattern.exec(guidance);
   if (!match) throw new Error(`案内に、行き先がない:\n${guidance}`);
@@ -231,6 +236,26 @@ export function uiFor(t: Texts) {
   // ログインした利用者の、表示の部分。
   function meSection(page: Page): Locator {
     return page.getByRole('region', { name: t.me });
+  }
+
+  // 連絡先の変更の欄。秘密の変更の欄と、入力の名前が重なるため、見出しで探す。
+  function contactChangeSection(page: Page): Locator {
+    return meSection(page).getByRole('region', { name: t.contactChange, exact: true });
+  }
+
+  // 開いてある、連絡先の変更の欄で、入力して、変更を求める。結果は、待たない。
+  async function submitContactChange(page: Page, currentSecret: string, newContact: string): Promise<void> {
+    const section = contactChangeSection(page);
+    await section.getByLabel(t.currentSecret).fill(currentSecret);
+    await section.getByLabel(t.newContact).fill(newContact);
+    await section.getByRole('button', { name: t.contactChangeButton, exact: true }).click();
+  }
+
+  // 連絡先の変更の欄を開いて、変更を求め、受け付けられるまで待つ。
+  async function requestContactChange(page: Page, currentSecret: string, newContact: string): Promise<void> {
+    await meSection(page).getByRole('button', { name: t.openContactChange, exact: true }).click();
+    await submitContactChange(page, currentSecret, newContact);
+    await expect(contactChangeSection(page).getByRole('status')).toHaveText(t.contactChangeRequested);
   }
 
   // アプリを開く。ログイン状態がないブラウザでは、ログインの画面が示される。
@@ -380,6 +405,9 @@ export function uiFor(t: Texts) {
   return {
     loginHeading,
     meSection,
+    contactChangeSection,
+    submitContactChange,
+    requestContactChange,
     openLoginScreen,
     submitLogin,
     loginOn,

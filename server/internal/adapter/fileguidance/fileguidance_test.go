@@ -151,6 +151,43 @@ func TestSendSecretReset(t *testing.T) {
 	}
 }
 
+// CC-12: 連絡先の変更の案内は、言語ごとの件名と本文で書き、行き先、有効期限、ログインした状態で開くこと、
+// 心当たりがない場合の扱いだけを含む。宛先は、渡した連絡先の、1つである。
+func TestSendContactChange(t *testing.T) {
+	cred := credential()
+	link := "http://localhost:8080/#contact-change=" + cred.Reveal()
+	expiresAt := time.Date(2026, 1, 5, 9, 3, 59, 0, time.FixedZone("JST", 9*60*60)) // 協定世界時の 2026-01-05 00:03
+	wants := map[domain.Language]string{
+		domain.LanguageJapanese: "To: someone+tag@example.com\n" +
+			"Subject: メールアドレスの変更のご案内\n" +
+			"\n" +
+			"ログインした状態で、次の行き先を開いて、メールアドレスの変更を完了してください。\n" +
+			link + "\n" +
+			"\n" +
+			"有効期限: 2026/01/05 00:03(協定世界時)\n" +
+			"この案内に、心当たりがない場合は、何もしなくて構いません。何も変わりません。\n",
+		domain.LanguageEnglish: "To: someone+tag@example.com\n" +
+			"Subject: Instructions for changing your email address\n" +
+			"\n" +
+			"Open the following link while logged in to complete the change of your email address.\n" +
+			link + "\n" +
+			"\n" +
+			"Valid until: Jan 5, 2026, 12:03 AM (Coordinated Universal Time, UTC)\n" +
+			"If you did not request this, you do not need to do anything. Nothing will change.\n",
+	}
+	for _, language := range languages {
+		dir := t.TempDir()
+		s := New(dir, "http://localhost:8080/")
+		if err := s.SendContactChange(ctx, domain.RestoreContact("someone+tag@example.com"), language, cred, expiresAt); err != nil {
+			t.Fatal(err)
+		}
+		contents := readAll(t, dir)
+		if len(contents) != 1 || contents[0] != wants[language] {
+			t.Errorf("%s: 案内の内容が違う: %q\nwant: %q", language, contents, wants[language])
+		}
+	}
+}
+
 // ML-D4、ML-15: 有効期限の形。協定世界時でない時刻を渡しても、協定世界時で示す。午前0時と、正午の表記。
 func TestFormatExpiry(t *testing.T) {
 	jst := time.FixedZone("JST", 9*60*60)
@@ -239,7 +276,7 @@ func TestTemplates_SameFilesForEachLanguage(t *testing.T) {
 	if !slices.Equal(files["ja"], files["en"]) {
 		t.Errorf("2つの言語で、ファイルの組が違う: ja %v, en %v", files["ja"], files["en"])
 	}
-	if want := []string{kindAlreadyRegistered + ".txt", kindRegistration + ".txt", kindSecretReset + ".txt"}; !slices.Equal(files["ja"], want) {
+	if want := []string{kindAlreadyRegistered + ".txt", kindContactChange + ".txt", kindRegistration + ".txt", kindSecretReset + ".txt"}; !slices.Equal(files["ja"], want) {
 		t.Errorf("ファイルの組が、案内の種類と違う: %v, want %v", files["ja"], want)
 	}
 }
@@ -254,6 +291,7 @@ func TestTemplates_ComposeEveryLanguageAndKind(t *testing.T) {
 	}{
 		{kind: kindRegistration, values: linkValues{Link: "@@link@@", ExpiresAt: "@@expires@@"}, markers: []string{"@@link@@", "@@expires@@"}},
 		{kind: kindSecretReset, values: linkValues{Link: "@@link@@", ExpiresAt: "@@expires@@"}, markers: []string{"@@link@@", "@@expires@@"}},
+		{kind: kindContactChange, values: linkValues{Link: "@@link@@", ExpiresAt: "@@expires@@"}, markers: []string{"@@link@@", "@@expires@@"}},
 		{kind: kindAlreadyRegistered, values: alreadyRegisteredValues{}},
 	}
 	for _, language := range languages {
@@ -313,12 +351,12 @@ func TestWrite_OneFilePerGuidance(t *testing.T) {
 	}
 }
 
-// linkSenders は、資格を含む行き先を示す案内を書き出す、2つの操作を返す。
+// linkSenders は、資格を含む行き先を示す案内を書き出す、3つの操作を返す。
 func linkSenders(s *Sender) []func(context.Context, domain.Contact, domain.Language, domain.Credential, time.Time) error {
-	return []func(context.Context, domain.Contact, domain.Language, domain.Credential, time.Time) error{s.SendRegistration, s.SendSecretReset}
+	return []func(context.Context, domain.Contact, domain.Language, domain.Credential, time.Time) error{s.SendRegistration, s.SendSecretReset, s.SendContactChange}
 }
 
-// RL-11、ML-16、SR-09: 書けない場合は、失敗を返す。エラーの文面に、言語を含め、宛先と、資格を含めない。
+// RL-11、ML-16、SR-09、CC-13: 書けない場合は、失敗を返す。エラーの文面に、言語を含め、宛先と、資格を含めない。
 func TestWrite_Failure(t *testing.T) {
 	s := New(filepath.Join(t.TempDir(), "missing"), "http://localhost:8080")
 	cred := credential()
@@ -343,7 +381,7 @@ func TestWrite_Failure(t *testing.T) {
 	}
 }
 
-// ML-16、SR-09: 組み立てに失敗した場合は、何も書き出さず、エラーの文面に、言語を含める。
+// ML-16、SR-09、CC-13: 組み立てに失敗した場合は、何も書き出さず、エラーの文面に、言語を含める。
 func TestCompose_Failure(t *testing.T) {
 	broken := []string{
 		`{{define "body"}}本文{{end}}`,                                       // 件名がない

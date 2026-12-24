@@ -33,10 +33,16 @@ type target struct {
 	// failInserts は、table への、行の追加を、失敗させる。allowInserts は、元に戻す。
 	failInserts  func(t *testing.T, s *Store, table string)
 	allowInserts func(t *testing.T, s *Store)
-	// failSessionDeletes は、ログイン状態の行を消すことを、失敗させる。allowSessionDeletes は、元に戻す。
-	failSessionDeletes  func(t *testing.T, s *Store)
-	allowSessionDeletes func(t *testing.T, s *Store)
+	// failWrites は、write(sessionDeletes、userUpdates)を、失敗させる。allowWrites は、元に戻す。
+	failWrites  func(t *testing.T, s *Store, write string)
+	allowWrites func(t *testing.T, s *Store)
 }
+
+// failWrites で、失敗させる書き込み。
+const (
+	sessionDeletes = "ログイン状態の行を消す"
+	userUpdates    = "利用者の行を書き換える"
+)
 
 var targets = []target{
 	{
@@ -48,8 +54,8 @@ var targets = []target{
 		failInserts:  failInsertsPostgres,
 		allowInserts: allowInsertsPostgres,
 
-		failSessionDeletes:  failSessionDeletesPostgres,
-		allowSessionDeletes: allowSessionDeletesPostgres,
+		failWrites:  failWritesPostgres,
+		allowWrites: allowWritesPostgres,
 	},
 	{
 		name: "sqlite",
@@ -61,8 +67,8 @@ var targets = []target{
 		failInserts:  failInsertsSQLite,
 		allowInserts: allowInsertsSQLite,
 
-		failSessionDeletes:  failSessionDeletesSQLite,
-		allowSessionDeletes: allowSessionDeletesSQLite,
+		failWrites:  failWritesSQLite,
+		allowWrites: allowWritesSQLite,
 	},
 }
 
@@ -105,7 +111,7 @@ func connectPostgres(t *testing.T) *Store {
 func openPostgres(t *testing.T) *Store {
 	t.Helper()
 	s := connectPostgres(t)
-	if _, err := s.db.Exec(ctx, `TRUNCATE sessions, secret_resets, applications, messages, conversations, users RESTART IDENTITY`); err != nil {
+	if _, err := s.db.Exec(ctx, `TRUNCATE sessions, secret_resets, contact_changes, applications, messages, conversations, users RESTART IDENTITY`); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -190,24 +196,33 @@ func allowInsertsSQLite(t *testing.T, s *Store) {
 	}
 }
 
-// failSessionDeletesPostgres は、PostgreSQL で、ログイン状態の行を消すことを、失敗させる。テストの終わりに、元に戻す。
-func failSessionDeletesPostgres(t *testing.T, s *Store) {
+// failWritesPostgres は、PostgreSQL で、write を、失敗させる。テストの終わりに、元に戻す。
+func failWritesPostgres(t *testing.T, s *Store, write string) {
 	t.Helper()
 	if _, err := s.db.Exec(ctx, `
-CREATE OR REPLACE FUNCTION fail_delete() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION fail_write() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   RAISE EXCEPTION 'テストのための失敗';
 END $$`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(ctx, `CREATE TRIGGER fail_delete BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION fail_delete()`); err != nil {
+	var err error
+	switch write {
+	case sessionDeletes:
+		_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_write BEFORE DELETE ON sessions FOR EACH ROW EXECUTE FUNCTION fail_write()`)
+	case userUpdates:
+		_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_write BEFORE UPDATE ON users FOR EACH ROW EXECUTE FUNCTION fail_write()`)
+	default:
+		t.Fatalf("知らない書き込み: %s", write)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { allowSessionDeletesPostgres(t, s) })
+	t.Cleanup(func() { allowWritesPostgres(t, s) })
 }
 
-// allowSessionDeletesPostgres は、failSessionDeletesPostgres を、元に戻す。何度呼んでもよい。
-func allowSessionDeletesPostgres(t *testing.T, _ *Store) {
+// allowWritesPostgres は、failWritesPostgres を、元に戻す。何度呼んでもよい。
+func allowWritesPostgres(t *testing.T, _ *Store) {
 	t.Helper()
 	// 保管先を閉じた後の、後始末では、新しく開く。
 	url, password := postgresTarget(t)
@@ -216,23 +231,35 @@ func allowSessionDeletesPostgres(t *testing.T, _ *Store) {
 		t.Fatal(err)
 	}
 	defer func() { _ = fresh.Close() }()
-	if _, err := fresh.db.Exec(ctx, `DROP TRIGGER IF EXISTS fail_delete ON sessions`); err != nil {
+	if _, err := fresh.db.Exec(ctx, `DROP TRIGGER IF EXISTS fail_write ON sessions`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fresh.db.Exec(ctx, `DROP TRIGGER IF EXISTS fail_write ON users`); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// failSessionDeletesSQLite は、SQLite で、ログイン状態の行を消すことを、失敗させる。後始末は、しない(failInsertsSQLite と同じ)。
-func failSessionDeletesSQLite(t *testing.T, s *Store) {
+// failWritesSQLite は、SQLite で、write を、失敗させる。後始末は、しない(failInsertsSQLite と同じ)。
+func failWritesSQLite(t *testing.T, s *Store, write string) {
 	t.Helper()
-	if _, err := s.db.Exec(ctx, `CREATE TRIGGER fail_delete BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`); err != nil {
+	var err error
+	switch write {
+	case sessionDeletes:
+		_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_write BEFORE DELETE ON sessions BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`)
+	case userUpdates:
+		_, err = s.db.Exec(ctx, `CREATE TRIGGER fail_write BEFORE UPDATE ON users BEGIN SELECT RAISE(ABORT, 'テストのための失敗'); END`)
+	default:
+		t.Fatalf("知らない書き込み: %s", write)
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-// allowSessionDeletesSQLite は、failSessionDeletesSQLite を、元に戻す。
-func allowSessionDeletesSQLite(t *testing.T, s *Store) {
+// allowWritesSQLite は、failWritesSQLite を、元に戻す。
+func allowWritesSQLite(t *testing.T, s *Store) {
 	t.Helper()
-	if _, err := s.db.Exec(ctx, `DROP TRIGGER fail_delete`); err != nil {
+	if _, err := s.db.Exec(ctx, `DROP TRIGGER fail_write`); err != nil {
 		t.Fatal(err)
 	}
 }

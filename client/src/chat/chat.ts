@@ -11,7 +11,7 @@ import { OpenConversation } from './conversation';
 import { ConversationList } from './list';
 import { Operations } from './operations';
 import { PresenceBoard } from './presence';
-import { noConversation, noList, noPresence, noSecretChange, Store } from './store';
+import { noContactChange, noConversation, noList, noPresence, noSecretChange, Store } from './store';
 import type { ChatState, Language, Profile, Transport } from './types';
 
 // 公開している定数。置き場所は、使う部分と、共通の補助である。
@@ -146,6 +146,22 @@ export class Chat {
     this.operations.changeSecret(currentSecret, newSecret);
   }
 
+  openContactChange(): void {
+    this.operations.openContactChange();
+  }
+
+  closeContactChange(): void {
+    this.operations.closeContactChange();
+  }
+
+  requestContactChange(currentSecret: string, newContact: string, language: Language): void {
+    this.operations.requestContactChange(currentSecret, newContact, language);
+  }
+
+  completeContactChange(): void {
+    this.operations.completeContactChange();
+  }
+
   findPartner(handle: string): void {
     this.operations.findPartner(handle);
   }
@@ -164,7 +180,7 @@ export class Chat {
   //
   // 相手の特定の完了を待つ間も、開ける。待ちを終え、後から届いた特定の結果は、捨てる。特定の失敗の表示は、消す。
   // ログアウトの完了を待つ間は、開けない(仕様「会話の一覧を見る」5)。
-  // 秘密の変更の完了を待つ間も、開ける。変更の待ちは、終えない。変更の結果を、画面に示すためである。
+  // 秘密の変更と、連絡先の変更の求めの、完了を待つ間も、開ける。その待ちは、終えない。結果を、画面に示すためである。
   openFromList(partnerId: string): void {
     if (this.store.state.screen !== 'chat' || this.store.state.loggingOut) return;
     const conversation = this.store.state.conversations.find((c) => c.partner.id === partnerId);
@@ -213,6 +229,7 @@ export class Chat {
       pending: false,
       loggingOut: false,
       ...noSecretChange,
+      ...noContactChange,
       formError: null,
       invalidFields: [],
       ...noList,
@@ -243,6 +260,7 @@ export class Chat {
       pending: false,
       loggingOut: false,
       ...noSecretChange,
+      ...noContactChange,
       formError: null,
       invalidFields: [],
       requestAccepted: false,

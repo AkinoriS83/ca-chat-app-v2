@@ -40,6 +40,10 @@ func TestRecord_Fields(t *testing.T) {
 		{outport.Event{Kind: outport.EventSecretResetRejected, Source: "s"}, []string{"event=secret_reset_rejected"}, []string{"user_id="}},
 		{outport.Event{Kind: outport.EventSecretChanged, Source: "s", User: "u1"}, []string{"event=secret_changed", "user_id=u1"}, nil},
 		{outport.Event{Kind: outport.EventSecretChangeFailed, Source: "s", User: "u1"}, []string{"event=secret_change_failed", "user_id=u1"}, nil},
+		// CC-18: 連絡先の変更。
+		{outport.Event{Kind: outport.EventContactChangeFailed, Source: "s", User: "u1"}, []string{"event=contact_change_failed", "user_id=u1"}, nil},
+		{outport.Event{Kind: outport.EventContactChanged, Source: "s", User: "u1"}, []string{"event=contact_changed", "user_id=u1"}, nil},
+		{outport.Event{Kind: outport.EventContactChangeRejected, Source: "s", User: "u1"}, []string{"event=contact_change_rejected", "user_id=u1"}, nil},
 		// PS-15: 要求に依らない出来事では、送信元がない。
 		{outport.Event{Kind: outport.EventPresenceDeliveryFailed, Err: errors.New("引けなかった")},
 			[]string{"time=", "event=presence_delivery_failed", "level=ERROR", "引けなかった"}, []string{"source=", "user_id=", "limit="}},

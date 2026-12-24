@@ -220,6 +220,44 @@ func replaceSecret(ctx context.Context, tx *sqldb.Tx, user domain.UserID, from, 
 	return ended, nil
 }
 
+// ReplaceContact は、1つのトランザクションで、変更の資格と、再設定の資格を消し、連絡先を置き換える。約束は、出力ポートにある。
+//
+// 利用者の行は、資格の行の後に書く。再設定(resetSecret)と、同じ順にして、互いを待って止まることを、避けるためである(ADR-0028)。
+// PostgreSQL では、同じ資格での、同時の呼び出しは、行を消す時点で、先のトランザクションの終わりを待ち、後のものは、消える行がなくなる。
+// SQLite では、書き込みが、1つずつ順に行われる。
+func (s Accounts) ReplaceContact(ctx context.Context, change domain.CredentialDigest, user domain.UserID) error {
+	return s.db.InTx(ctx, func(tx *sqldb.Tx) error {
+		// 1. 変更の資格を消し(使用済み)、置き換わる先の連絡先を受け取る。
+		var newContact string
+		found, err := tx.QueryRow(ctx,
+			`DELETE FROM contact_changes WHERE credential_digest = $1 AND user_id = $2 RETURNING new_contact`,
+			change.String(), string(user)).Scan(&newContact)
+		if err != nil {
+			return fmt.Errorf("sqlstore: 連絡先の変更の資格を消せなかった: %w", err)
+		}
+		if !found {
+			return outport.ErrContactChangeNotFound
+		}
+		// 2. 以前の連絡先へ送った、再設定の資格を消す。なくてもよい。
+		if _, err := tx.Exec(ctx, `DELETE FROM secret_resets WHERE user_id = $1`, string(user)); err != nil {
+			return fmt.Errorf("sqlstore: 利用者の、再設定の資格を消せなかった: %w", err)
+		}
+		// 3. その連絡先の利用者がいない場合に限って、書き換える。
+		//    PostgreSQL では、同じ連絡先への、同時の書き込みは、変わった行の数に現れず、制約に当たって、文が失敗する。
+		//    失敗の理由は、見分けず、処理の失敗とする(ADR-0028)。
+		updated, err := tx.Exec(ctx, `
+UPDATE users SET contact = $1
+WHERE id = $2 AND NOT EXISTS (SELECT 1 FROM users AS holder WHERE holder.contact = $1)`, newContact, string(user))
+		if err != nil {
+			return fmt.Errorf("sqlstore: 連絡先を書き換えられなかった: %w", err)
+		}
+		if updated == 0 {
+			return outport.ErrContactTaken
+		}
+		return nil
+	})
+}
+
 // --- 申し込み(outport.ApplicationStore)
 
 // Applications は、outport.ApplicationStore の実装。
@@ -320,6 +358,67 @@ func (r Resets) Find(ctx context.Context, digest domain.CredentialDigest) (domai
 func (r Resets) DeleteExpired(ctx context.Context, at time.Time) error {
 	if _, err := r.db.Exec(ctx, `DELETE FROM secret_resets WHERE expires_at_ms <= $1`, at.UnixMilli()); err != nil {
 		return fmt.Errorf("sqlstore: 期限を過ぎた、再設定の資格を、消せなかった: %w", err)
+	}
+	return nil
+}
+
+// --- 確認を待つ、連絡先の変更(outport.ContactChangeStore)
+
+// ContactChanges は、outport.ContactChangeStore の実装。
+type ContactChanges struct {
+	db *sqldb.DB
+}
+
+var _ outport.ContactChangeStore = ContactChanges{}
+
+// ContactChanges は、確認を待つ変更の保管を返す。
+func (s *Store) ContactChanges() ContactChanges { return ContactChanges{db: s.db} }
+
+// Replace は、変更を保管する。同じ利用者の変更があれば、連絡先、資格、期限を書き換える。1つの文で行う。
+func (c ContactChanges) Replace(ctx context.Context, change domain.ContactChange) error {
+	if _, err := c.db.Exec(ctx, `
+INSERT INTO contact_changes (user_id, new_contact, credential_digest, expires_at_ms) VALUES ($1, $2, $3, $4)
+ON CONFLICT (user_id) DO UPDATE SET
+  new_contact = excluded.new_contact, credential_digest = excluded.credential_digest, expires_at_ms = excluded.expires_at_ms`,
+		string(change.User), change.Contact.String(), change.Digest.String(), change.ExpiresAt.UnixMilli()); err != nil {
+		return fmt.Errorf("sqlstore: 連絡先の変更を保管できなかった: %w", err)
+	}
+	return nil
+}
+
+// Find は、変換した資格が一致するものを引く。有効期限と、利用者を、判定しない。
+func (c ContactChanges) Find(ctx context.Context, digest domain.CredentialDigest) (domain.ContactChange, bool, error) {
+	var user, newContact, storedDigest string
+	var expiresAtMs int64
+	found, err := c.db.QueryRow(ctx,
+		`SELECT user_id, new_contact, credential_digest, expires_at_ms FROM contact_changes WHERE credential_digest = $1`, digest.String()).Scan(
+		&user, &newContact, &storedDigest, &expiresAtMs)
+	if err != nil {
+		return domain.ContactChange{}, false, fmt.Errorf("sqlstore: 連絡先の変更を引けなかった: %w", err)
+	}
+	if !found {
+		return domain.ContactChange{}, false, nil
+	}
+	return domain.ContactChange{
+		User:      domain.UserID(user),
+		Contact:   domain.RestoreContact(newContact),
+		Digest:    domain.RestoreCredentialDigest(storedDigest),
+		ExpiresAt: time.UnixMilli(expiresAtMs).UTC(),
+	}, true, nil
+}
+
+// Delete は、user の変更を消す。なくても、失敗としない。
+func (c ContactChanges) Delete(ctx context.Context, user domain.UserID) error {
+	if _, err := c.db.Exec(ctx, `DELETE FROM contact_changes WHERE user_id = $1`, string(user)); err != nil {
+		return fmt.Errorf("sqlstore: 利用者の、連絡先の変更を、消せなかった: %w", err)
+	}
+	return nil
+}
+
+// DeleteExpired は、有効期限が、at 以前の変更を消す(CC-14)。
+func (c ContactChanges) DeleteExpired(ctx context.Context, at time.Time) error {
+	if _, err := c.db.Exec(ctx, `DELETE FROM contact_changes WHERE expires_at_ms <= $1`, at.UnixMilli()); err != nil {
+		return fmt.Errorf("sqlstore: 期限を過ぎた、連絡先の変更を、消せなかった: %w", err)
 	}
 	return nil
 }

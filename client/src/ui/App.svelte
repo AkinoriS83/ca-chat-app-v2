@@ -6,6 +6,8 @@
   import type { DisplayLanguage } from '../chat/language';
   import type { ChatState, Language } from '../chat/types';
   import Composer from './Composer.svelte';
+  import ContactChange from './ContactChange.svelte';
+  import ContactConfirm from './ContactConfirm.svelte';
   import ConversationList from './ConversationList.svelte';
   import LoginForm from './LoginForm.svelte';
   import MessageList from './MessageList.svelte';
@@ -21,8 +23,8 @@
   let {
     chat,
     displayLanguage,
-    ontologin,
-  }: { chat: Chat; displayLanguage: DisplayLanguage; ontologin: () => void } = $props();
+    onleave,
+  }: { chat: Chat; displayLanguage: DisplayLanguage; onleave: () => void } = $props();
 
   // 状態は、変わるたびに、新しい値として受け取る。
   let view: ChatState = $state.raw(untrack(() => chat.getState()));
@@ -106,7 +108,7 @@
       error={view.formError}
       invalidFields={view.invalidFields}
       oncomplete={(handle, displayName, secret) => chat.completeRegistration(handle, displayName, secret)}
-      {ontologin}
+      ontologin={onleave}
     />
   {:else if view.screen === 'reset-request'}
     <ResetRequest
@@ -124,7 +126,16 @@
       pending={view.pending}
       error={view.formError}
       oncomplete={(secret) => chat.completeSecretReset(secret)}
-      {ontologin}
+      ontologin={onleave}
+    />
+  {:else if view.screen === 'contact-change-confirm'}
+    <ContactConfirm
+      {t}
+      step={view.contactConfirm}
+      pending={view.pending}
+      error={view.formError}
+      onconfirm={() => chat.completeContactChange()}
+      ontochat={onleave}
     />
   {:else if view.me}
     <!-- 配信の接続の表示。知らせの領域は、チャットの画面にいる間、常に置き、中身だけを替える。
@@ -155,6 +166,16 @@
         onopen={() => chat.openSecretChange()}
         onclose={() => chat.closeSecretChange()}
         onsubmit={(currentSecret, newSecret) => chat.changeSecret(currentSecret, newSecret)}
+      />
+      <ContactChange
+        {t}
+        step={view.contactChange}
+        pending={view.pending}
+        requesting={view.requestingContactChange}
+        error={view.contactChangeError}
+        onopen={() => chat.openContactChange()}
+        onclose={() => chat.closeContactChange()}
+        onsubmit={(currentSecret, newContact) => chat.requestContactChange(currentSecret, newContact, language)}
       />
     </section>
 
