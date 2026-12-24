@@ -19,21 +19,23 @@ import (
 
 // Config は、ハンドラーが、組み立てから受け取るもの。
 type Config struct {
-	RequestRegistration  inport.RequestRegistration
-	CheckRegistration    inport.CheckRegistration
-	CompleteRegistration inport.CompleteRegistration
-	RequestSecretReset   inport.RequestSecretReset
-	CheckSecretReset     inport.CheckSecretReset
-	CompleteSecretReset  inport.CompleteSecretReset
-	ChangeSecret         inport.ChangeSecret
-	Login                inport.Login
-	Logout               inport.Logout
-	CurrentSession       inport.CurrentSession
-	FindPartner          inport.FindPartner
-	SendMessage          inport.SendMessage
-	ReadHistory          inport.ReadHistory
-	ListConversations    inport.ListConversations
-	Subscribe            inport.Subscribe
+	RequestRegistration   inport.RequestRegistration
+	CheckRegistration     inport.CheckRegistration
+	CompleteRegistration  inport.CompleteRegistration
+	RequestSecretReset    inport.RequestSecretReset
+	CheckSecretReset      inport.CheckSecretReset
+	CompleteSecretReset   inport.CompleteSecretReset
+	ChangeSecret          inport.ChangeSecret
+	RequestContactChange  inport.RequestContactChange
+	CompleteContactChange inport.CompleteContactChange
+	Login                 inport.Login
+	Logout                inport.Logout
+	CurrentSession        inport.CurrentSession
+	FindPartner           inport.FindPartner
+	SendMessage           inport.SendMessage
+	ReadHistory           inport.ReadHistory
+	ListConversations     inport.ListConversations
+	Subscribe             inport.Subscribe
 
 	// StaticDir は、クライアントの配布物の置き場所。
 	StaticDir string
@@ -92,6 +94,8 @@ func New(cfg Config) *Handler {
 	mux.HandleFunc("POST /api/secret-resets/check", h.handleCheckSecretReset)
 	mux.HandleFunc("POST /api/secret-resets/complete", h.handleCompleteSecretReset)
 	mux.HandleFunc("POST /api/account/secret", h.handleChangeSecret)
+	mux.HandleFunc("POST /api/account/contact-changes", h.handleRequestContactChange)
+	mux.HandleFunc("POST /api/account/contact-changes/complete", h.handleCompleteContactChange)
 	mux.HandleFunc("GET /api/session", h.handleCurrentSession)
 	mux.HandleFunc("POST /api/session/login", h.handleLogin)
 	mux.HandleFunc("POST /api/session/logout", h.handleLogout)

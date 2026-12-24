@@ -327,27 +327,30 @@ func TestFailure_ResponseHasCodeOnly(t *testing.T) {
 	fx.request.err, fx.check.err, fx.complete.err = internal, internal, internal
 	fx.login.err, fx.logout.err, fx.current.err, fx.find.err = internal, internal, internal, internal
 	fx.resetRequest.err, fx.resetCheck.err, fx.resetComplete.err, fx.change.err = internal, internal, internal, internal
+	fx.contactRequest.err, fx.contactComplete.err = internal, internal
 	fx.send.err = internal
 	fx.history.err = internal
 	fx.list.err = internal
 	fx.subscribe.err = internal
 
 	requests := map[string]*http.Request{
-		"request_registration":  newRequest(http.MethodPost, "/api/registrations", `{"contact":"a@example.com"}`),
-		"check_registration":    newRequest(http.MethodPost, "/api/registrations/check", `{"credential":"c"}`),
-		"complete_registration": newRequest(http.MethodPost, "/api/registrations/complete", validCompleteBody),
-		"request_secret_reset":  newRequest(http.MethodPost, "/api/secret-resets", `{"contact":"a@example.com"}`),
-		"check_secret_reset":    newRequest(http.MethodPost, "/api/secret-resets/check", `{"credential":"c"}`),
-		"complete_secret_reset": newRequest(http.MethodPost, "/api/secret-resets/complete", validResetBody),
-		"change_secret":         newRequest(http.MethodPost, "/api/account/secret", validChangeBody),
-		"login":                 newRequest(http.MethodPost, "/api/session/login", `{"contact":"a@example.com","secret":"s"}`),
-		"logout":                newRequest(http.MethodPost, "/api/session/logout", `{}`),
-		"current_session":       newRequest(http.MethodGet, "/api/session", ""),
-		"find_partner":          newRequest(http.MethodPost, "/api/partner-lookup", `{"handle":"bob_02"}`),
-		"send_message":          sendRequest(validSendBody()),
-		"read_history":          newRequest(http.MethodGet, "/api/partners/bob/messages", ""),
-		"list_conversations":    newRequest(http.MethodGet, "/api/conversations", ""),
-		"stream":                newRequest(http.MethodGet, "/api/stream?mark=mark-alice", ""),
+		"request_registration":    newRequest(http.MethodPost, "/api/registrations", `{"contact":"a@example.com"}`),
+		"check_registration":      newRequest(http.MethodPost, "/api/registrations/check", `{"credential":"c"}`),
+		"complete_registration":   newRequest(http.MethodPost, "/api/registrations/complete", validCompleteBody),
+		"request_secret_reset":    newRequest(http.MethodPost, "/api/secret-resets", `{"contact":"a@example.com"}`),
+		"check_secret_reset":      newRequest(http.MethodPost, "/api/secret-resets/check", `{"credential":"c"}`),
+		"complete_secret_reset":   newRequest(http.MethodPost, "/api/secret-resets/complete", validResetBody),
+		"change_secret":           newRequest(http.MethodPost, "/api/account/secret", validChangeBody),
+		"request_contact_change":  newRequest(http.MethodPost, "/api/account/contact-changes", validContactChangeBody),
+		"complete_contact_change": newRequest(http.MethodPost, "/api/account/contact-changes/complete", `{"credential":"c"}`),
+		"login":                   newRequest(http.MethodPost, "/api/session/login", `{"contact":"a@example.com","secret":"s"}`),
+		"logout":                  newRequest(http.MethodPost, "/api/session/logout", `{}`),
+		"current_session":         newRequest(http.MethodGet, "/api/session", ""),
+		"find_partner":            newRequest(http.MethodPost, "/api/partner-lookup", `{"handle":"bob_02"}`),
+		"send_message":            sendRequest(validSendBody()),
+		"read_history":            newRequest(http.MethodGet, "/api/partners/bob/messages", ""),
+		"list_conversations":      newRequest(http.MethodGet, "/api/conversations", ""),
+		"stream":                  newRequest(http.MethodGet, "/api/stream?mark=mark-alice", ""),
 	}
 	for route, req := range requests {
 		rec := fx.do(req)
@@ -427,6 +430,8 @@ func TestUnknownAPIRoute(t *testing.T) {
 		newRequest(http.MethodGet, "/api/secret-resets/check?credential=c", ""),
 		newRequest(http.MethodGet, "/api/secret-resets/complete", ""),
 		newRequest(http.MethodGet, "/api/account/secret", ""),
+		newRequest(http.MethodGet, "/api/account/contact-changes", ""),
+		newRequest(http.MethodGet, "/api/account/contact-changes/complete?credential=c", ""),
 		newRequest(http.MethodGet, "/api/session/login", ""),
 		newRequest(http.MethodGet, "/api/session/logout", ""),
 		newRequest(http.MethodPost, "/api/session", "{}"),
@@ -437,7 +442,7 @@ func TestUnknownAPIRoute(t *testing.T) {
 		rec := fx.do(req)
 		wantError(t, rec, http.StatusNotFound, "not_found")
 	}
-	if fx.send.callCount() != 0 || fx.secretCalls() != 0 || len(fx.login.calls) != 0 || len(fx.logout.calls) != 0 || len(fx.find.calls) != 0 ||
+	if fx.send.callCount() != 0 || fx.secretCalls()+fx.contactCalls() != 0 || len(fx.login.calls) != 0 || len(fx.logout.calls) != 0 || len(fx.find.calls) != 0 ||
 		len(fx.request.calls) != 0 || len(fx.check.calls) != 0 || len(fx.complete.calls) != 0 || len(fx.current.calls) != 0 {
 		t.Error("経路に当たらない要求で、ユースケースを呼んだ")
 	}

@@ -47,7 +47,7 @@ func caller(r *http.Request) inport.Caller {
 const (
 	// maxSendBodyBytes は、送信の要求の上限。4,000 文字の本文は、JSON の、どの表記でも、これに収まる。
 	maxSendBodyBytes = 65536
-	// maxFormBodyBytes は、登録、秘密の再設定と変更、ログイン、相手の特定の要求の上限。
+	// maxFormBodyBytes は、登録、秘密の再設定と変更、連絡先の変更、ログイン、相手の特定の要求の上限。
 	// 最も大きい、登録の完了の入力が、JSON の、どの表記でも収まる値である。
 	maxFormBodyBytes = 8192
 )
@@ -231,6 +231,53 @@ func (h *Handler) handleChangeSecret(w http.ResponseWriter, r *http.Request) {
 	in := inport.ChangeSecretInput{Caller: caller(r), Current: *req.CurrentSecret, New: *req.NewSecret}
 	if err := h.cfg.ChangeSecret.Execute(r.Context(), in); err != nil {
 		h.writeUseCaseError(w, r, "change_secret", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleRequestContactChange は、連絡先の変更の求めを受け付ける。対象は、呼び出した側の利用者であり、本体では、指定できない(CC-15)。
+// 成功の応答は、新しい連絡先が、ほかの利用者の連絡先かどうかと、案内の送信の成否に依らず、同じである(CC-04、CC-13)。
+// 表示言語(language)の扱いは、登録の申し込みと同じである。
+func (h *Handler) handleRequestContactChange(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		CurrentSecret *string `json:"currentSecret"`
+		NewContact    *string `json:"newContact"`
+		Language      any     `json:"language"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.CurrentSecret == nil || req.NewContact == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	language, _ := req.Language.(string)
+	in := inport.RequestContactChangeInput{Caller: caller(r), CurrentSecret: *req.CurrentSecret, NewContact: *req.NewContact, Language: language}
+	if err := h.cfg.RequestContactChange.Execute(r.Context(), in); err != nil {
+		h.writeUseCaseError(w, r, "request_contact_change", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, emptyResponse{})
+}
+
+// handleCompleteContactChange は、連絡先の変更の、確認を完了する。資格は、本体で受ける。
+// 置き換わる先は、保管した変更から決まり、本体に連絡先を添えても、読まない(CC-15)。
+// ログイン状態は、変わらないため、Cookie を、書かない(CC-02)。
+func (h *Handler) handleCompleteContactChange(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Credential *string `json:"credential"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req.Credential == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	in := inport.CompleteContactChangeInput{Caller: caller(r), Credential: *req.Credential}
+	if err := h.cfg.CompleteContactChange.Execute(r.Context(), in); err != nil {
+		h.writeUseCaseError(w, r, "complete_contact_change", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, emptyResponse{})

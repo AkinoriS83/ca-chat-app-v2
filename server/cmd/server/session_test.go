@@ -340,15 +340,20 @@ func TestStaleTabAfterAnotherUserLogsIn(t *testing.T) {
 	// 配信の接続が切れていて、知らせを受けていないタブである(接続を、開いていない)。
 	bobTab := b.login("bob@example.com", secretOf+"bob")
 
+	// ボブの、確認を待つ変更。資格が有効でも、アリスのタブからは、完了できない(CC-15)。
+	pending := bobTab.applyContact("bob-new@example.com")
+
 	// アリスのタブは、ブラウザの Cookie(ボブの資格)と、自分の見分ける値で、要求する。
 	responses := map[string]response{
-		"相手の特定":   aliceTab.findRaw("carol_01"),
-		"会話を開く操作": aliceTab.historyRaw(carol.me.ID),
-		"遡る操作":    aliceTab.olderRaw(carol.me.ID, "5"),
-		"一覧の取得":   aliceTab.conversationsRaw(nil),
-		"送信":      aliceTab.sendRaw(carol.me.ID, sendBody(t, id1, "アリスのつもりの送信")),
-		"秘密の変更":   aliceTab.changeSecret(secretOf+"bob", validSecret),
-		"ログアウト":   aliceTab.logout(),
+		"相手の特定":     aliceTab.findRaw("carol_01"),
+		"会話を開く操作":   aliceTab.historyRaw(carol.me.ID),
+		"遡る操作":      aliceTab.olderRaw(carol.me.ID, "5"),
+		"一覧の取得":     aliceTab.conversationsRaw(nil),
+		"送信":        aliceTab.sendRaw(carol.me.ID, sendBody(t, id1, "アリスのつもりの送信")),
+		"秘密の変更":     aliceTab.changeSecret(secretOf+"bob", validSecret),
+		"連絡先の変更の求め": aliceTab.requestContact(secretOf+"bob", "new@example.com"),
+		"連絡先の変更の完了": aliceTab.completeContact(pending),
+		"ログアウト":     aliceTab.logout(),
 	}
 	want := responses["相手の特定"]
 	for name, resp := range responses {
@@ -376,7 +381,7 @@ func TestStaleTabAfterAnotherUserLogsIn(t *testing.T) {
 		t.Fatal("ボブの資格が、破棄された")
 	}
 	bobTab.send(carol.me.ID, id2, "ボブの送信")
-	a.browser().login("bob@example.com", secretOf+"bob") // ボブの秘密は、変わっていない
+	a.browser().login("bob@example.com", secretOf+"bob") // ボブの秘密と、連絡先は、変わっていない
 	if s := parseSession(t, b.do("GET", "/api/session", "", nil)); s == nil || s.Me.Handle != "bob_01" {
 		t.Errorf("ボブのログイン状態が、残っていない: %+v", s)
 	}
@@ -389,6 +394,8 @@ func TestStaleTabAfterAnotherUserLogsIn(t *testing.T) {
 func TestOperationsRequireSession(t *testing.T) {
 	a := startApp(t)
 	alice, bob := a.user("alice", "アリス"), a.user("bob", "ボブ")
+
+	pending := alice.applyContact("alice-new@example.com")
 
 	type attempt struct{ cookie, mark string }
 	attempts := map[string]attempt{
@@ -404,18 +411,22 @@ func TestOperationsRequireSession(t *testing.T) {
 		b := a.browser()
 		b.cookie = at.cookie
 		for op, resp := range map[string]response{
-			"相手の特定":        b.post("/api/partner-lookup", at.mark, map[string]string{"handle": "bob_01"}),
-			"会話を開く操作":      b.do("GET", messagesPath(bob.me.ID), at.mark, nil),
-			"会話を開く操作(居ない)": b.do("GET", messagesPath(noSuchUser), at.mark, nil),
-			"遡る操作":         b.do("GET", messagesPath(bob.me.ID)+"?before=5", at.mark, nil),
-			"遡る操作(起点の形式)":  b.do("GET", messagesPath(bob.me.ID)+"?before=x", at.mark, nil),
-			"一覧の取得":        b.do("GET", "/api/conversations", at.mark, nil),
-			"一覧の続き(起点の形式)": b.do("GET", "/api/conversations?after=x", at.mark, nil),
-			"送信":           b.do("POST", messagesPath(bob.me.ID), at.mark, sendBody(t, id1, "a")),
-			"送信(居ない)":      b.do("POST", messagesPath(noSuchUser), at.mark, sendBody(t, id1, "a")),
-			"秘密の変更":        (&tab{b: b, mark: at.mark}).changeSecret(secretOf+"alice", validSecret),
-			"秘密の変更(形式)":    (&tab{b: b, mark: at.mark}).changeSecret("", "short"),
-			"ログアウト":        b.do("POST", "/api/session/logout", at.mark, []byte(`{}`)),
+			"相手の特定":            b.post("/api/partner-lookup", at.mark, map[string]string{"handle": "bob_01"}),
+			"会話を開く操作":          b.do("GET", messagesPath(bob.me.ID), at.mark, nil),
+			"会話を開く操作(居ない)":     b.do("GET", messagesPath(noSuchUser), at.mark, nil),
+			"遡る操作":             b.do("GET", messagesPath(bob.me.ID)+"?before=5", at.mark, nil),
+			"遡る操作(起点の形式)":      b.do("GET", messagesPath(bob.me.ID)+"?before=x", at.mark, nil),
+			"一覧の取得":            b.do("GET", "/api/conversations", at.mark, nil),
+			"一覧の続き(起点の形式)":     b.do("GET", "/api/conversations?after=x", at.mark, nil),
+			"送信":               b.do("POST", messagesPath(bob.me.ID), at.mark, sendBody(t, id1, "a")),
+			"送信(居ない)":          b.do("POST", messagesPath(noSuchUser), at.mark, sendBody(t, id1, "a")),
+			"秘密の変更":            (&tab{b: b, mark: at.mark}).changeSecret(secretOf+"alice", validSecret),
+			"秘密の変更(形式)":        (&tab{b: b, mark: at.mark}).changeSecret("", "short"),
+			"連絡先の変更の求め":        (&tab{b: b, mark: at.mark}).requestContact(secretOf+"alice", "new@example.com"),
+			"連絡先の変更の求め(形式)":    (&tab{b: b, mark: at.mark}).requestContact("", "bad"),
+			"連絡先の変更の完了":        (&tab{b: b, mark: at.mark}).completeContact(pending),
+			"連絡先の変更の完了(資格が無効)": (&tab{b: b, mark: at.mark}).completeContact("wrong"),
+			"ログアウト":            b.do("POST", "/api/session/logout", at.mark, []byte(`{}`)),
 		} {
 			if want == nil {
 				want = &resp
@@ -431,7 +442,7 @@ func TestOperationsRequireSession(t *testing.T) {
 	if got := bob.history(alice.me.ID); len(got) != 0 {
 		t.Errorf("拒否した送信が、保管された: %+v", got)
 	}
-	// 拒否の後も、アリスのログイン状態は、有効である。秘密は、変わっていない。
+	// 拒否の後も、アリスのログイン状態は、有効である。秘密と、連絡先は、変わっていない。
 	alice.history(bob.me.ID)
 	a.browser().login("alice@example.com", secretOf+"alice")
 }
