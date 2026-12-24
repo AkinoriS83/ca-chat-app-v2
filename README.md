@@ -240,7 +240,7 @@ make check
 
 - Windows の側のブラウザから、`http://localhost:8080` で、アプリを開けること。WSL2 の側から、`curl` で応答を得られることまでを、確かめた([ADR-0009](docs/adr/0009-dev-environment.md)「確かめたこと、確かめていないこと」)。開けない場合も、ポートの指定は、緩めないでください。
 - GNU Make の、ほかの版と、GNU Make でない `make` での動作。
-- セクションをつなぐ仕組み(リレー)のうち、仕様作成と、ADR作成の分(spec から revise-adr まで)が、GitHub の上で動くこと([.github/relay/README.md](.github/relay/README.md))。
+- セクションをつなぐ仕組み(リレー)のうち、仕様作成と、ADR作成の分(spec から revise-adr まで)が、承認を待つモードで、GitHub の上で動くことと、2026-12-25 に改めた、判断の委任の分が、定めの通りに動くこと([.github/relay/README.md](.github/relay/README.md))。
 - Chromium 系でないブラウザ(Firefox、Safari など)での、画面の日時の表記。表記は、ブラウザが持つ言語のデータに依る。開発者の動作検証(2026-12-17)と、E2Eテストで確かめたのは、Chromium 系のブラウザだけである。
 - Chromium でないブラウザでの、履歴を遡ったときに、見ていたメッセージを、見えている位置に留めること(CL-14)。E2Eテストで確かめたのは、Chromium だけである。
 - Chrome、Edge、Chromium のほかのブラウザが、見えていないタブでも、サーバーからの、接続の確認(ping)に応えること([ADR-0025](docs/adr/0025-server-liveness.md)「確かめたこと、確かめていないこと」)。応えない場合は、アプリを開いていても、オフラインと示される。Chrome と、Edge は、2026-12-23 に、開発者が、動作検証で確かめた。
