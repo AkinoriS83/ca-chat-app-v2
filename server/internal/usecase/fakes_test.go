@@ -781,6 +781,7 @@ type fixture struct {
 	accounts      *fakeAccounts
 	applications  *fakeApplications
 	resets        *fakeResets
+	changes       *fakeContactChanges
 	locks         *fakeLock
 	limiter       *fakeLimiter
 	hasher        *fakeHasher
@@ -798,6 +799,7 @@ func newFixture() *fixture {
 	fx.accounts = &fakeAccounts{calls: &fx.calls, byContact: map[domain.Contact]domain.Account{}}
 	fx.applications = &fakeApplications{calls: &fx.calls, rows: map[domain.CredentialDigest]domain.Application{}}
 	fx.resets = &fakeResets{calls: &fx.calls, rows: map[domain.CredentialDigest]domain.SecretReset{}}
+	fx.changes = &fakeContactChanges{calls: &fx.calls, rows: map[domain.CredentialDigest]domain.ContactChange{}}
 	fx.locks = &fakeLock{calls: &fx.calls}
 	fx.limiter = &fakeLimiter{calls: &fx.calls, exceeded: map[domain.RateKey]bool{}}
 	fx.hasher = &fakeHasher{calls: &fx.calls}
@@ -851,11 +853,11 @@ func (fx *fixture) findPartner() *FindPartner {
 }
 
 func (fx *fixture) sweep() *Sweep {
-	return NewSweep(fx.sessions, fx.applications, fx.resets, fx.limiter, fx.delivery, fx.clock.now)
+	return NewSweep(fx.sessions, fx.applications, fx.resets, fx.changes, fx.limiter, fx.delivery, fx.clock.now)
 }
 
 func (fx *fixture) requestSecretReset() *RequestSecretReset {
-	return NewRequestSecretReset(fx.accounts, fx.resets, fx.limiter, fx.guidance, fx.recorder, fx.clock.now)
+	return NewRequestSecretReset(fx.accounts, fx.resets, fx.locks, fx.limiter, fx.guidance, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) checkSecretReset() *CheckSecretReset {
@@ -868,6 +870,14 @@ func (fx *fixture) completeSecretReset() *CompleteSecretReset {
 
 func (fx *fixture) changeSecret() *ChangeSecret {
 	return NewChangeSecret(fx.sessions, fx.accounts, fx.locks, fx.limiter, fx.hasher, fx.delivery, fx.conversations, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) requestContactChange() *RequestContactChange {
+	return NewRequestContactChange(fx.sessions, fx.accounts, fx.changes, fx.locks, fx.limiter, fx.hasher, fx.guidance, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) completeContactChange() *CompleteContactChange {
+	return NewCompleteContactChange(fx.sessions, fx.accounts, fx.changes, fx.locks, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) advancePresence() *AdvancePresence {

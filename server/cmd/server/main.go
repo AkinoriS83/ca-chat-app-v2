@@ -187,6 +187,7 @@ type stores struct {
 	accounts      outport.AccountStore
 	applications  outport.ApplicationStore
 	resets        outport.ResetStore
+	changes       outport.ContactChangeStore
 	sessions      outport.SessionStore
 	messages      outport.MessageStore
 	conversations outport.ConversationDirectory
@@ -214,7 +215,7 @@ func openStores(ctx context.Context, opts options) (stores, error) {
 			return stores{}, err
 		}
 	}
-	return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), resets: store.Resets(), sessions: store.Sessions(), messages: store.Messages(), conversations: store.Conversations(), close: store.Close}, nil
+	return stores{users: store.Users(), accounts: store.Accounts(), applications: store.Applications(), resets: store.Resets(), changes: store.ContactChanges(), sessions: store.Sessions(), messages: store.Messages(), conversations: store.Conversations(), close: store.Close}, nil
 }
 
 // build は、部品を生成してつなぎ、要求を受け付ける口、定期的な処理の口(2つ)、後始末の関数を返す。
@@ -241,7 +242,7 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		RequestRegistration:  usecase.NewRequestRegistration(st.accounts, st.applications, limiter, guidance, events, now),
 		CheckRegistration:    usecase.NewCheckRegistration(st.applications, now),
 		CompleteRegistration: usecase.NewCompleteRegistration(st.applications, st.accounts, limiter, hasher, events, now),
-		RequestSecretReset:   usecase.NewRequestSecretReset(st.accounts, st.resets, limiter, guidance, events, now),
+		RequestSecretReset:   usecase.NewRequestSecretReset(st.accounts, st.resets, locks, limiter, guidance, events, now),
 		CheckSecretReset:     usecase.NewCheckSecretReset(st.resets, events, now),
 		CompleteSecretReset:  usecase.NewCompleteSecretReset(st.resets, st.accounts, locks, limiter, hasher, delivery, st.conversations, events, now),
 		ChangeSecret:         usecase.NewChangeSecret(st.sessions, st.accounts, locks, limiter, hasher, delivery, st.conversations, events, now),
@@ -257,7 +258,7 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		AllowedHosts:         opts.allowedHosts,
 		Logger:               logger,
 	})
-	var sweep inport.Sweep = usecase.NewSweep(st.sessions, st.applications, st.resets, limiter, delivery, now)
+	var sweep inport.Sweep = usecase.NewSweep(st.sessions, st.applications, st.resets, st.changes, limiter, delivery, now)
 	var advancePresence inport.AdvancePresence = usecase.NewAdvancePresence(delivery, st.conversations, events, now)
 
 	cleanup := func(ctx context.Context) error {

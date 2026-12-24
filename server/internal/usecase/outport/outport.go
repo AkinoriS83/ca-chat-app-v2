@@ -97,6 +97,7 @@ type ApplicationStore interface {
 // ResetStore は、秘密の再設定の資格を保管する。
 type ResetStore interface {
 	// Replace は、資格を保管する。同じ利用者の資格があれば、置き換える(以前の資格では、引けなくなる)。1つの操作として行う。
+	// 呼ぶ側は、利用者の排他(UserLock)の中で、案内を送る連絡先が、利用者の連絡先のままであることを確かめてから、呼ぶ(ADR-0028)。
 	Replace(ctx context.Context, reset domain.SecretReset) error
 	// Find は、変換した資格が一致するものを引く。有効期限を、判定しない。
 	Find(ctx context.Context, digest domain.CredentialDigest) (reset domain.SecretReset, found bool, err error)
@@ -117,7 +118,7 @@ type ContactChangeStore interface {
 }
 
 // UserLock は、利用者ごとの排他(ADR-0027)。
-// 秘密を置き換える操作と、ログイン状態の保管は、その利用者の排他の中で行う。この約束は、機械的に検査されない。
+// 秘密を置き換える操作、連絡先を置き換える操作、ログイン状態の保管、再設定の資格の保管は、その利用者の排他の中で行う(ADR-0028)。この約束は、機械的に検査されない。
 type UserLock interface {
 	// Acquire は、user の排他を得る。ほかの要求が得ている間は、返されるか、ctx が終わるまで待つ。
 	// ctx が終わった場合は、得ずに、失敗を返す。ほかの利用者の排他を、待たない。

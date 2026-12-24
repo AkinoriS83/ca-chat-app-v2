@@ -108,9 +108,9 @@ func findValidApplication(ctx context.Context, applications outport.ApplicationS
 	return app, nil
 }
 
-// findAccount は、秘密を置き換える利用者の、アカウントを引く。利用者の排他の中で呼ぶ。
+// findAccount は、操作の対象の利用者の、アカウントを引く。利用者の排他の中で呼ぶ。
 //
-// 利用者は、再設定の資格か、ログイン状態から決めたものであり、アカウントがない場合は、処理の失敗とする。
+// 利用者は、再設定の資格、ログイン状態、先に引いたアカウントのいずれかから決めたものであり、アカウントがない場合は、処理の失敗とする。
 func findAccount(ctx context.Context, accounts outport.AccountStore, user domain.UserID) (domain.Account, error) {
 	account, found, err := accounts.Find(ctx, user)
 	if err != nil {
