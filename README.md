@@ -20,7 +20,6 @@ Clean Architecture を実践して開発する、チャットアプリの雛形�
 | [docs/specs/secret-reset-change.md](docs/specs/secret-reset-change.md) | 秘密の再設定と変更の仕様(フェーズ1の機能スライス。UC-04、UC-07)。確定している |
 | [docs/specs/contact-change.md](docs/specs/contact-change.md) | 連絡先の変更の仕様(フェーズ1の機能スライス。UC-06)。確定している |
 | [docs/specs/profile.md](docs/specs/profile.md) | プロフィールの編集の仕様(フェーズ1の機能スライス。UC-05)。確定している |
-| [docs/design/profile.md](docs/design/profile.md) | プロフィールの編集の詳細設計(使い捨て。スライスの完了の処理で、削除する) |
 | [docs/adr/index.md](docs/adr/index.md) | ADRの一覧(番号、題、スライス、状態、効力、探すための語) |
 | [docs/architecture.md](docs/architecture.md) | アーキテクチャ概要(今、コードが、どうなっているか)。どこに何があるかと、コードの1箇所からは読めない決まり、仮実装の箇所、レビューで確かめる事項。コードから読める形は、写さない |
 | [docs/personal-data.md](docs/personal-data.md) | 取得する個人データの一覧(項目、用途、保管先)。雛形の利用者が、プライバシーポリシーを作る材料とする |
