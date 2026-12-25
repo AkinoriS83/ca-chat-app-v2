@@ -76,6 +76,12 @@ export type Texts = {
   contactChanged: string;
   toChat: string;
   subjectContactChange: string;
+  openProfileEdit: string; // プロフィールの編集の欄を、開く操作
+  profileEdit: string; // プロフィールの編集の見出し
+  saveProfile: string;
+  profileSaved: string;
+  fieldDisplayName: string;
+  handleTaken: string;
 };
 
 export const TEXTS: Record<Lang, Texts> = {
@@ -156,6 +162,12 @@ export const TEXTS: Record<Lang, Texts> = {
       'メールアドレスを変更しました。今後のログインと、パスワードの再設定には、新しいメールアドレスを使ってください',
     toChat: 'チャットへ',
     subjectContactChange: 'メールアドレスの変更のご案内',
+    openProfileEdit: 'プロフィールを編集する',
+    profileEdit: 'プロフィールの編集',
+    saveProfile: '保存する',
+    profileSaved: 'プロフィールを保存しました',
+    fieldDisplayName: '表示名は、1〜30文字で入力してください。改行などの、使えない文字は、含められません',
+    handleTaken: 'この識別名は、使われています。別の識別名を入力してください',
   },
   en: {
     lang: 'en',
@@ -235,6 +247,13 @@ export const TEXTS: Record<Lang, Texts> = {
       'Your email address has been changed. From now on, use your new email address to log in and to reset your password',
     toChat: 'Go to chat',
     subjectContactChange: 'Instructions for changing your email address',
+    openProfileEdit: 'Edit profile',
+    profileEdit: 'Edit profile',
+    saveProfile: 'Save',
+    profileSaved: 'Your profile has been saved',
+    fieldDisplayName:
+      'Enter a display name of 1 to 30 characters. It cannot contain line breaks or other characters that are not allowed',
+    handleTaken: 'This username is already in use. Enter a different username',
   },
 };
 

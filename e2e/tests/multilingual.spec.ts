@@ -429,3 +429,49 @@ test('CC-23: 連絡先の変更の欄と、確認の画面で、表示言語を�
     await expect(confirm.getByRole('button', { name: texts.toChat, exact: true })).toBeVisible();
   });
 });
+
+test('PF-21: プロフィールの編集の欄で、表示言語を選ぶと、入力した内容を残して、拒否の文言を含めて替わる', async ({
+  browser,
+  app,
+  ui,
+  t,
+}) => {
+  await registerUsers(app, DAVE, ERIN);
+  const inBoth = inBothLanguages(t);
+  const chat = await ui.login(await browser.newContext(), app, DAVE);
+  await ui.openProfileEdit(chat);
+
+  const expectInput = async (texts: Texts, handle: string, displayName: string) => {
+    const section = uiFor(texts).profileEditSection(chat);
+    await expect(section.getByLabel(texts.displayName)).toHaveValue(displayName);
+    await expect(section.getByLabel(texts.handle)).toHaveValue(handle);
+  };
+
+  // 求める前の、入力の途中。
+  await ui.profileEditSection(chat).getByLabel(t.displayName).fill('Dave draft');
+  await inBoth(chat, (texts) => expectInput(texts, DAVE.handle, 'Dave draft'));
+
+  // 正しくない項目。項目ごとに示される。
+  await ui.submitProfile(chat, 'dave-04', ' ');
+  await inBoth(chat, async (texts) => {
+    await expect(uiFor(texts).profileEditSection(chat).getByRole('alert')).toHaveText([
+      texts.fieldDisplayName,
+      texts.fieldHandle,
+    ]);
+    await expectInput(texts, 'dave-04', ' ');
+  });
+
+  // 使われている識別名。
+  await ui.submitProfile(chat, ERIN.handle, 'Dave II');
+  await inBoth(chat, async (texts) => {
+    await expect(uiFor(texts).profileEditSection(chat).getByRole('alert')).toHaveText(texts.handleTaken);
+    await expectInput(texts, ERIN.handle, 'Dave II');
+  });
+
+  // 保存した。
+  await ui.submitProfile(chat, DAVE.handle, 'Dave II');
+  await inBoth(chat, async (texts) => {
+    await expect(uiFor(texts).profileEditSection(chat).getByRole('status')).toHaveText(texts.profileSaved);
+    await uiFor(texts).expectMe(chat, { ...DAVE, displayName: 'Dave II' });
+  });
+});

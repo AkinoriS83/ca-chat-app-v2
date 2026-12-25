@@ -258,6 +258,38 @@ export function uiFor(t: Texts) {
     await expect(contactChangeSection(page).getByRole('status')).toHaveText(t.contactChangeRequested);
   }
 
+  // ログインした利用者の表示名と識別名が、user のものであることを確かめる。
+  async function expectMe(page: Page, user: User): Promise<void> {
+    await expect(meSection(page).locator('.display-name')).toHaveText(user.displayName);
+    await expect(meSection(page).locator('.handle')).toHaveText(user.handle);
+  }
+
+  // プロフィールの編集の欄。入力の名前が、相手の特定と重なるため、見出しで探す。
+  function profileEditSection(page: Page): Locator {
+    return meSection(page).getByRole('region', { name: t.profileEdit, exact: true });
+  }
+
+  // プロフィールの編集の欄を開く。
+  async function openProfileEdit(page: Page): Promise<void> {
+    await meSection(page).getByRole('button', { name: t.openProfileEdit, exact: true }).click();
+    await expect(profileEditSection(page)).toBeVisible();
+  }
+
+  // 開いてある、プロフィールの編集の欄で、入力して、編集を求める。結果は、待たない。
+  async function submitProfile(page: Page, handle: string, displayName: string): Promise<void> {
+    const section = profileEditSection(page);
+    await section.getByLabel(t.displayName).fill(displayName);
+    await section.getByLabel(t.handle).fill(handle);
+    await section.getByRole('button', { name: t.saveProfile, exact: true }).click();
+  }
+
+  // プロフィールの編集の欄を開いて、user の表示名と識別名に変え、保存したことが示されるまで待つ。
+  async function editProfile(page: Page, user: User): Promise<void> {
+    await openProfileEdit(page);
+    await submitProfile(page, user.handle, user.displayName);
+    await expect(profileEditSection(page).getByRole('status')).toHaveText(t.profileSaved);
+  }
+
   // アプリを開く。ログイン状態がないブラウザでは、ログインの画面が示される。
   async function openLoginScreen(context: BrowserContext, app: App): Promise<Page> {
     const page = await context.newPage();
@@ -408,6 +440,11 @@ export function uiFor(t: Texts) {
     contactChangeSection,
     submitContactChange,
     requestContactChange,
+    expectMe,
+    profileEditSection,
+    openProfileEdit,
+    submitProfile,
+    editProfile,
     openLoginScreen,
     submitLogin,
     loginOn,
