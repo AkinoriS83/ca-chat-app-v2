@@ -342,6 +342,7 @@ func TestCrossOrigin_NewOperationsAreRejected(t *testing.T) {
 		"/api/account/contact-changes":          validContactChangeBody,
 		"/api/account/contact-changes/complete": `{"credential":"c"}`,
 		"/api/session/login":                    `{"contact":"a@example.com","secret":"s"}`,
+		"/api/account/profile":                  validProfileBody,
 		"/api/session/logout":                   `{}`,
 		"/api/partner-lookup":                   `{"handle":"bob_02"}`,
 	}
@@ -358,7 +359,7 @@ func TestCrossOrigin_NewOperationsAreRejected(t *testing.T) {
 				req.Header.Set(k, v)
 			}
 			wantError(t, fx.do(req), http.StatusForbidden, "forbidden")
-			if len(fx.request.calls)+len(fx.check.calls)+len(fx.complete.calls)+len(fx.login.calls)+len(fx.logout.calls)+len(fx.find.calls)+fx.secretCalls()+fx.contactCalls() != 0 {
+			if len(fx.request.calls)+len(fx.check.calls)+len(fx.complete.calls)+len(fx.login.calls)+len(fx.logout.calls)+len(fx.find.calls)+len(fx.profile.calls)+fx.secretCalls()+fx.contactCalls() != 0 {
 				t.Errorf("%s(%v): 別のオリジンからの要求で、ユースケースを呼んだ", path, header)
 			}
 		}

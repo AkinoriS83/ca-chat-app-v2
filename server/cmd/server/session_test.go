@@ -426,6 +426,8 @@ func TestOperationsRequireSession(t *testing.T) {
 			"連絡先の変更の求め(形式)":    (&tab{b: b, mark: at.mark}).requestContact("", "bad"),
 			"連絡先の変更の完了":        (&tab{b: b, mark: at.mark}).completeContact(pending),
 			"連絡先の変更の完了(資格が無効)": (&tab{b: b, mark: at.mark}).completeContact("wrong"),
+			"プロフィールの編集":        (&tab{b: b, mark: at.mark}).edit("alice_02", "変更後"),
+			"プロフィールの編集(形式)":    (&tab{b: b, mark: at.mark}).edit("", ""),
 			"ログアウト":            b.do("POST", "/api/session/logout", at.mark, []byte(`{}`)),
 		} {
 			if want == nil {
@@ -441,6 +443,9 @@ func TestOperationsRequireSession(t *testing.T) {
 	}
 	if got := bob.history(alice.me.ID); len(got) != 0 {
 		t.Errorf("拒否した送信が、保管された: %+v", got)
+	}
+	if got := bob.find("alice_01"); got != alice.me {
+		t.Errorf("拒否した編集で、プロフィールが変わった: %+v", got)
 	}
 	// 拒否の後も、アリスのログイン状態は、有効である。秘密と、連絡先は、変わっていない。
 	alice.history(bob.me.ID)

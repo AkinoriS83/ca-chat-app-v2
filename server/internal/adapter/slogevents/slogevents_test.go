@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
 )
 
@@ -44,6 +45,15 @@ func TestRecord_Fields(t *testing.T) {
 		{outport.Event{Kind: outport.EventContactChangeFailed, Source: "s", User: "u1"}, []string{"event=contact_change_failed", "user_id=u1"}, nil},
 		{outport.Event{Kind: outport.EventContactChanged, Source: "s", User: "u1"}, []string{"event=contact_changed", "user_id=u1"}, nil},
 		{outport.Event{Kind: outport.EventContactChangeRejected, Source: "s", User: "u1"}, []string{"event=contact_change_rejected", "user_id=u1"}, nil},
+		// PF-16: プロフィールの変更。変えた項目の名前だけを書く。
+		{outport.Event{Kind: outport.EventProfileChanged, Source: "s", User: "u1", Profile: domain.ProfileChange{Handle: true}},
+			[]string{"time=", "event=profile_changed", "source=s", "user_id=u1", "changed=handle\n"}, []string{"display_name", "error="}},
+		{outport.Event{Kind: outport.EventProfileChanged, Source: "s", User: "u1", Profile: domain.ProfileChange{DisplayName: true}},
+			[]string{"changed=display_name\n"}, []string{"handle"}},
+		{outport.Event{Kind: outport.EventProfileChanged, Source: "s", User: "u1", Profile: domain.ProfileChange{Handle: true, DisplayName: true}},
+			[]string{"changed=handle,display_name\n"}, nil},
+		{outport.Event{Kind: outport.EventProfileDeliveryFailed, Source: "s", User: "u1", Err: errors.New("引けなかった")},
+			[]string{"event=profile_delivery_failed", "level=ERROR", "user_id=u1", "引けなかった"}, []string{"changed="}},
 		// PS-15: 要求に依らない出来事では、送信元がない。
 		{outport.Event{Kind: outport.EventPresenceDeliveryFailed, Err: errors.New("引けなかった")},
 			[]string{"time=", "event=presence_delivery_failed", "level=ERROR", "引けなかった"}, []string{"source=", "user_id=", "limit="}},

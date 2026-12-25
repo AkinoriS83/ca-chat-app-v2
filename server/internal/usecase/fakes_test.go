@@ -879,6 +879,10 @@ func (fx *fixture) findPartner() *FindPartner {
 	return NewFindPartner(fx.sessions, fx.users, fx.limiter, fx.recorder, fx.clock.now)
 }
 
+func (fx *fixture) updateProfile() *UpdateProfile {
+	return NewUpdateProfile(fx.sessions, fx.users, fx.conversations, fx.delivery, fx.limiter, fx.recorder, fx.clock.now)
+}
+
 func (fx *fixture) sweep() *Sweep {
 	return NewSweep(fx.sessions, fx.applications, fx.resets, fx.changes, fx.limiter, fx.delivery, fx.clock.now)
 }
@@ -963,7 +967,7 @@ func (fx *fixture) wantRecorded(t *testing.T, want ...outport.Event) {
 	for i := range want {
 		got := fx.recorder.events[i]
 		if got.Kind != want[i].Kind || got.Source != want[i].Source || got.User != want[i].User || got.Limit != want[i].Limit ||
-			!errors.Is(got.Err, want[i].Err) {
+			got.Profile != want[i].Profile || !errors.Is(got.Err, want[i].Err) {
 			t.Errorf("%d件目の出来事が違う: got %+v, want %+v", i+1, got, want[i])
 		}
 	}

@@ -1,12 +1,13 @@
 // Package slogevents は、アダプター(出力側)として、出来事を、ログに記録する(仕様「記録」)。
 //
 // 標準ライブラリ(log/slog)で、処理の失敗のログと同じ出力に、1行に1つ、書く。発生時刻は、ログの時刻の項目である。
-// 出来事の項目に、入力の内容を入れる場所はなく、連絡先、秘密、資格は、記録に入らない(RL-27、RL-D7)。
+// 出来事の項目に、入力の内容を入れる場所はなく、連絡先、秘密、資格、表示名と識別名は、記録に入らない(RL-27、RL-D7、PF-16)。
 package slogevents
 
 import (
 	"context"
 	"log/slog"
+	"strings"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
 )
@@ -56,12 +57,28 @@ func kindName(kind outport.EventKind) string {
 		return "contact_changed"
 	case outport.EventContactChangeRejected:
 		return "contact_change_rejected"
+	case outport.EventProfileChanged:
+		return "profile_changed"
+	case outport.EventProfileDeliveryFailed:
+		return "profile_delivery_failed"
 	default:
 		return "unknown"
 	}
 }
 
-// Record は、出来事を記録する。項目は、event、source、user_id、limit、error とし、ない項目は、書かない。
+// changedNames は、プロフィールのうち、変えた項目の名前を、コンマで区切って返す。なければ、空を返す。
+func changedNames(event outport.Event) string {
+	var names []string
+	if event.Profile.Handle {
+		names = append(names, "handle")
+	}
+	if event.Profile.DisplayName {
+		names = append(names, "display_name")
+	}
+	return strings.Join(names, ",")
+}
+
+// Record は、出来事を記録する。項目は、event、source、user_id、limit、changed、error とし、ない項目は、書かない。
 func (r *Recorder) Record(ctx context.Context, event outport.Event) {
 	attrs := []slog.Attr{slog.String("event", kindName(event.Kind))}
 	if event.Source != "" {
@@ -72,6 +89,9 @@ func (r *Recorder) Record(ctx context.Context, event outport.Event) {
 	}
 	if event.Limit != "" {
 		attrs = append(attrs, slog.String("limit", event.Limit))
+	}
+	if changed := changedNames(event); changed != "" {
+		attrs = append(attrs, slog.String("changed", changed))
 	}
 	level := slog.LevelInfo
 	if event.Err != nil {

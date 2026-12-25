@@ -19,6 +19,9 @@ func TestHostCheck_RejectsOtherHosts(t *testing.T) {
 			return asAlice(newRequest(http.MethodGet, "/api/partners/bob/messages", ""))
 		},
 		"送信": func() *http.Request { return sendRequest(validSendBody()) },
+		"プロフィールの編集": func() *http.Request {
+			return asAlice(newRequest(http.MethodPost, "/api/account/profile", validProfileBody))
+		},
 		"配信の接続": func() *http.Request {
 			r := newRequest(http.MethodGet, "/api/stream?mark=mark-alice", "")
 			r.Header.Set("Connection", "Upgrade")
@@ -42,7 +45,7 @@ func TestHostCheck_RejectsOtherHosts(t *testing.T) {
 				rec := fx.do(req)
 				wantError(t, rec, http.StatusForbidden, "forbidden")
 				if fx.send.callCount() != 0 || len(fx.history.calls) != 0 || len(fx.subscribe.calls) != 0 ||
-					len(fx.current.calls) != 0 || len(fx.login.calls) != 0 {
+					len(fx.current.calls) != 0 || len(fx.login.calls) != 0 || len(fx.profile.calls) != 0 {
 					t.Error("拒否したのに、ユースケースを呼んだ")
 				}
 			})
@@ -124,6 +127,8 @@ func TestNoCORSHeaders(t *testing.T) {
 		func() *http.Request { return newRequest(http.MethodOptions, "/api/conversations", "") },
 		func() *http.Request { return sendRequest(validSendBody()) },
 		func() *http.Request { return newRequest(http.MethodOptions, "/api/partners/bob/messages", "") },
+		func() *http.Request { return newRequest(http.MethodPost, "/api/account/profile", validProfileBody) },
+		func() *http.Request { return newRequest(http.MethodOptions, "/api/account/profile", "") },
 		func() *http.Request { return newRequest(http.MethodGet, "/api/unknown", "") },
 	}
 	for _, b := range build {

@@ -251,15 +251,19 @@ const (
 	EventContactChangeFailed                         // 連絡先の変更の求めでの、現在の秘密の照合の失敗
 	EventContactChanged                              // 連絡先の置き換え
 	EventContactChangeRejected                       // 無効な、連絡先の変更の資格を示した要求の拒否
+	EventProfileChanged                              // プロフィールの変更(PF-D4)
+	EventProfileDeliveryFailed                       // プロフィールの変更を届ける処理の失敗(PF-19)
 )
 
-// Event は、記録する出来事。入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。
+// Event は、記録する出来事。入力の内容(連絡先、秘密、資格、表示名と識別名)を入れる項目を、持たない(RL-27、RL-D7、PF-16)。
 type Event struct {
 	Kind   EventKind
 	Source string        // 送信元。要求に依らない出来事では、空
 	User   domain.UserID // 分かる場合。分からない場合は、空
 	Limit  string        // 上限の超過の場合の、上限の名前
-	Err    error         // 処理の失敗(案内の送信、プレゼンスの変化を届ける処理)の場合の、エラー
+	Err    error         // 処理の失敗(案内の送信、プレゼンスの変化と、プロフィールの変更を届ける処理)の場合の、エラー
+	// Profile は、プロフィールの変更の場合の、変えた項目。
+	Profile domain.ProfileChange
 }
 
 // EventRecorder は、出来事を記録する。

@@ -104,6 +104,11 @@ type partnerResponse struct {
 	Partner profileJSON `json:"partner"`
 }
 
+// profileResponse は、編集の求めの応答。保存した(何も変えない求めでは、今の)プロフィールである。
+type profileResponse struct {
+	Profile profileJSON `json:"profile"`
+}
+
 // emptyResponse は、登録と再設定の、申し込み、資格の確認、完了と、秘密の変更、連絡先の変更の求めと完了、ログアウトの、成功の応答({})。
 type emptyResponse struct{}
 
