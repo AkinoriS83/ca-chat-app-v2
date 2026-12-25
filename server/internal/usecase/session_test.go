@@ -43,7 +43,7 @@ func TestLogin_Success(t *testing.T) {
 	if !slices.Equal(fx.limiter.resets, []domain.RateKey{perContact}) {
 		t.Errorf("消した単位が違う: %+v", fx.limiter.resets)
 	}
-	if out.Session.Me != (inport.ProfileOutput{ID: "alice", Handle: "alice_01", DisplayName: "アリス"}) {
+	if out.Session.Me != (inport.ProfileOutput{ID: "alice", Handle: "alice_01", DisplayName: "アリス", UpdatedAt: t0.Add(-3 * time.Hour)}) {
 		t.Errorf("本人のプロフィールが違う: %+v", out.Session.Me)
 	}
 	if len(out.Credential) != 43 || len(out.Session.SessionMark) != 32 {
@@ -337,7 +337,7 @@ func TestCurrentSession(t *testing.T) {
 	if err != nil || !loggedIn {
 		t.Fatalf("ログイン状態が、返らない: %v %v", loggedIn, err)
 	}
-	if out.SessionMark != "mark-bob" || out.Me != (inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "ボブ"}) {
+	if out.SessionMark != "mark-bob" || out.Me != (inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "ボブ", UpdatedAt: t0.Add(-2 * time.Hour)}) {
 		t.Errorf("結果が違う: %+v", out)
 	}
 	// ない場合と、無効な場合は、拒否とせず、記録もしない。

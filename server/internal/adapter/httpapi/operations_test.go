@@ -268,7 +268,7 @@ func ptr(s string) *string { return &s }
 func TestConversations_ResponseShape(t *testing.T) {
 	fx := newFixture(t)
 	fx.list.out = inport.ConversationListOutput{Next: "1765339506123_" + strings.Repeat("a", 32), Conversations: []inport.ConversationOutput{
-		{Partner: inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "<b>ボブ</b>"}, LastPosition: 12,
+		{Partner: inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "<b>ボブ</b>", UpdatedAt: time.UnixMilli(0)}, LastPosition: 12,
 			LastSentAt: time.Date(2026, 12, 10, 13, 5, 6, 123_000_000, time.FixedZone("JST", 9*60*60)),
 			Presence:   inport.PresenceOutput{UserID: "bob", Online: true, Seq: 3}},
 	}}
@@ -279,7 +279,7 @@ func TestConversations_ResponseShape(t *testing.T) {
 	if len(fx.list.calls) != 1 || fx.list.calls[0].Caller != aliceCaller || fx.list.calls[0].After == nil || *fx.list.calls[0].After != "x" {
 		t.Errorf("入力が違う: %+v", fx.list.calls)
 	}
-	want := `{"conversations":[{"partner":{"id":"bob","handle":"bob_02","displayName":"\u003cb\u003eボブ\u003c/b\u003e"},` +
+	want := `{"conversations":[{"partner":{"id":"bob","handle":"bob_02","displayName":"\u003cb\u003eボブ\u003c/b\u003e","updatedAt":"1970-01-01T00:00:00.000Z"},` +
 		`"lastPosition":12,"lastSentAt":"2026-12-10T04:05:06.123Z","presence":{"userId":"bob","online":true,"seq":3}}],"next":"1765339506123_` + strings.Repeat("a", 32) + `"}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Errorf("応答の本体が違う:\n got %s\nwant %s", got, want)

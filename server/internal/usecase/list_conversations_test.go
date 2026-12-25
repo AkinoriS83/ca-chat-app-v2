@@ -22,7 +22,7 @@ func hexID(n int) domain.UserID {
 func fillConversations(fx *fixture, n int) {
 	for i := 1; i <= n; i++ {
 		fx.conversations.convs["alice"] = append(fx.conversations.convs["alice"], domain.Conversation{
-			Partner:      domain.User{ID: hexID(n - i + 1), Handle: domain.RestoreHandle(fmt.Sprintf("u_%d", i)), DisplayName: domain.RestoreDisplayName(fmt.Sprintf("利用者%d", i))},
+			Partner:      domain.User{ID: hexID(n - i + 1), Handle: domain.RestoreHandle(fmt.Sprintf("u_%d", i)), DisplayName: domain.RestoreDisplayName(fmt.Sprintf("利用者%d", i)), UpdatedAt: t0.Add(-time.Duration(i) * time.Hour)},
 			LastPosition: int64(i),
 			LastSentAt:   t0.Add(-time.Duration(i) * time.Millisecond),
 		})
@@ -41,7 +41,7 @@ func TestListConversations_Output(t *testing.T) {
 		t.Fatalf("結果が違う: %+v", out)
 	}
 	first := out.Conversations[0]
-	if first.Partner != (inport.ProfileOutput{ID: string(hexID(2)), Handle: "u_1", DisplayName: "利用者1"}) ||
+	if first.Partner != (inport.ProfileOutput{ID: string(hexID(2)), Handle: "u_1", DisplayName: "利用者1", UpdatedAt: t0.Add(-time.Hour)}) ||
 		first.LastPosition != 1 || !first.LastSentAt.Equal(t0.Add(-time.Millisecond)) {
 		t.Errorf("1件目が違う: %+v", first)
 	}

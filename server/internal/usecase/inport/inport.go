@@ -271,6 +271,7 @@ type ProfileOutput struct {
 	ID          string
 	Handle      string
 	DisplayName string
+	UpdatedAt   time.Time // 更新の日時。端末が、新しい方を採るための、制御の値である(ADR-0030)
 }
 
 // SessionOutput は、ログイン状態。資格を、含めない。
@@ -317,6 +318,7 @@ const (
 type DeliverySink interface {
 	Deliver(out MessageOutput)
 	DeliverPresence(out PresenceOutput)
+	DeliverProfile(out ProfileOutput)
 	Notify(n Notice)
 }
 

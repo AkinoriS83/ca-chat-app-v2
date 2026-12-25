@@ -13,6 +13,7 @@ type recSink struct {
 	mu          sync.Mutex
 	got         []domain.Message
 	presences   []domain.UserPresence
+	profiles    []domain.User
 	invalidated int
 	onDeliver   func()
 	onInvalid   func()
@@ -46,6 +47,12 @@ func (s *recSink) DeliverPresence(p domain.UserPresence) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.presences = append(s.presences, p)
+}
+
+func (s *recSink) DeliverProfile(user domain.User) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.profiles = append(s.profiles, user)
 }
 
 func (s *recSink) count() int {
@@ -251,6 +258,32 @@ func TestDeliverPresence_ToAllSinksOfRecipientsOnly(t *testing.T) {
 	}
 	if len(carol.presences) != 0 {
 		t.Errorf("宛先でない利用者の口に、渡した: %+v", carol.presences)
+	}
+}
+
+// PF-08、PF-09、PF-15: プロフィールの変更は、宛先の利用者(本人を含む)の、すべての口へ渡し、ほかの利用者の口と、
+// 無効にしたログイン状態の口には、渡さない。
+func TestDeliverProfile_ToAllSinksOfRecipientsOnly(t *testing.T) {
+	r := New()
+	self, tab, other, ended, carol := &recSink{}, &recSink{}, &recSink{}, &recSink{}, &recSink{}
+	register(r, "alice", "session-1", self)
+	register(r, "bob", "session-2", tab)
+	register(r, "bob", "session-3", other)
+	register(r, "bob", "session-4", ended)
+	register(r, "carol", "session-5", carol)
+	r.InvalidateExpired([]domain.SessionMark{"session-4"})
+
+	user := domain.User{
+		ID: "alice", Handle: domain.RestoreHandle("alice_new"), DisplayName: domain.RestoreDisplayName("新しいアリス"), UpdatedAt: t0,
+	}
+	r.DeliverProfile([]domain.UserID{"bob", "dave", "alice"}, user)
+	for name, sink := range map[string]*recSink{"本人": self, "相手の1つ目": tab, "相手の2つ目": other} {
+		if len(sink.profiles) != 1 || sink.profiles[0] != user {
+			t.Errorf("%s: 渡した変更が違う: %+v", name, sink.profiles)
+		}
+	}
+	if len(carol.profiles) != 0 || len(ended.profiles) != 0 {
+		t.Errorf("渡さない口に、渡した: %+v %+v", carol.profiles, ended.profiles)
 	}
 }
 

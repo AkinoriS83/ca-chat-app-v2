@@ -142,8 +142,13 @@ func rateLimited(ctx context.Context, events outport.EventRecorder, source strin
 	return rejected(inport.ReasonRateLimited)
 }
 
+// toProfileOutput は、プロフィールを、端末へ渡す形に変換する。
+//
+// プロフィールを端末へ渡す箇所は、取得、操作の結果、配信のどれも、この関数を通る。更新の日時を、添え忘れないためである(ADR-0030)。
 func toProfileOutput(user domain.User) inport.ProfileOutput {
-	return inport.ProfileOutput{ID: string(user.ID), Handle: user.Handle.String(), DisplayName: user.DisplayName.String()}
+	return inport.ProfileOutput{
+		ID: string(user.ID), Handle: user.Handle.String(), DisplayName: user.DisplayName.String(), UpdatedAt: user.UpdatedAt,
+	}
 }
 
 // toMessageOutput は、メッセージを、viewer から見た、端末へ渡す形に変換する。

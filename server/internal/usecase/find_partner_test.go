@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
@@ -19,7 +20,7 @@ func TestFindPartner_Found(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out != (inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "ボブ"}) {
+	if out != (inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "ボブ", UpdatedAt: t0.Add(-2 * time.Hour)}) {
 		t.Errorf("結果が違う: %+v", out)
 	}
 	if want := []string{"limiter.take", "users.findByHandle:bob_02"}; !slices.Equal(fx.calls, want) {

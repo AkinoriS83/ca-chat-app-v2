@@ -115,6 +115,13 @@ func (r *Registry) DeliverPresence(recipients []domain.UserID, p domain.UserPres
 	}
 }
 
+// DeliverProfile は、宛先の利用者に結び付いた、すべての口へ、プロフィールの変更を渡す。
+func (r *Registry) DeliverProfile(recipients []domain.UserID, user domain.User) {
+	for _, sink := range r.sinksOf(recipients) {
+		sink.DeliverProfile(user)
+	}
+}
+
 // sinksOf は、利用者に結び付いた、すべての口を返す。
 //
 // 口は、ロックを放した後に呼ぶ。口の中から、解除が呼ばれても、止まらないようにするためである。
@@ -132,7 +139,7 @@ func (r *Registry) sinksOf(users []domain.UserID) []outport.MessageSink {
 
 // Invalidate は、session に結び付いた、すべての口へ、無効になったことを届けて、登録を解除し、利用者の状態に、step を当てる。
 //
-// 解除を、先に行う。この後の Deliver と DeliverPresence は、これらの口へ、何も渡さない(RL-18)。
+// 解除を、先に行う。この後の Deliver、DeliverPresence、DeliverProfile は、これらの口へ、何も渡さない(RL-18)。
 func (r *Registry) Invalidate(user domain.UserID, session domain.SessionMark, step outport.PresenceStep) (domain.Presence, bool) {
 	sinks, after, changed := r.removeAndApply(user, session, step)
 	for _, sink := range sinks {

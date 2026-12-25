@@ -357,6 +357,32 @@ func TestStream_DeliversPresenceInOrder(t *testing.T) {
 	}
 }
 
+// PF-08、PF-15: プロフィールの変更を、メッセージと、届いた順に書き込む。項目は、利用者のID、識別名、表示名、更新の日時だけである。
+func TestStream_DeliversProfileInOrder(t *testing.T) {
+	fx := newFixture(t)
+	ctx := testContext(t)
+	conn := dial(t, ctx, startServer(t, fx)+"/api/stream?mark=mark-bob")
+	sink := fx.subscribe.waitSink(t, 0)
+
+	sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: 1})
+	sink.DeliverProfile(inport.ProfileOutput{ID: "alice", Handle: "alice_new", DisplayName: "新しいアリス",
+		UpdatedAt: time.Date(2026, 12, 25, 13, 5, 6, 120_000_000, time.FixedZone("JST", 9*60*60))})
+	sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: 2})
+	for i, want := range []string{
+		`{"type":"message",`,
+		`{"type":"profile","profile":{"id":"alice","handle":"alice_new","displayName":"新しいアリス","updatedAt":"2026-12-25T04:05:06.120Z"}}`,
+		`{"type":"message",`,
+	} {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(string(data), want) {
+			t.Errorf("%d件目が違う:\n got %s\nwant %s", i+1, data, want)
+		}
+	}
+}
+
 // PS-15: 変化で、待ち行列があふれた場合も、メッセージと同じく、配信をやめる。
 func TestStreamSink_PresenceOverflow(t *testing.T) {
 	sink := newStreamSink()

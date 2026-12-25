@@ -358,6 +358,7 @@ type profile struct {
 	ID          string `json:"id"`
 	Handle      string `json:"handle"`
 	DisplayName string `json:"displayName"`
+	UpdatedAt   string `json:"updatedAt"`
 }
 
 type session struct {

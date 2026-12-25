@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -171,5 +172,31 @@ func TestSubscribe_RechecksAfterRegister(t *testing.T) {
 	wantFailure(t, err)
 	if fx.delivery.unregistered != 1 {
 		t.Error("登録を、解除していない")
+	}
+}
+
+// PF-15、RL-18: 包む口は、プロフィールの変更を、更新の日時とともに渡し、有効期限の時点から、渡さず、無効を、1度だけ知らせる。
+func TestProfile_SinkStopsAtExpiry(t *testing.T) {
+	fx := newFixture()
+	sink := &fakeSink{}
+	if _, err := fx.subscribe().Execute(ctx, inport.SubscribeInput{Caller: callerOf("bob")}, sink); err != nil {
+		t.Fatal(err)
+	}
+	registered := fx.delivery.registered["bob"][0]
+	change := domain.User{
+		ID: "alice", Handle: domain.RestoreHandle("alice_new"), DisplayName: domain.RestoreDisplayName("新しいアリス"), UpdatedAt: t0.Add(time.Minute),
+	}
+
+	fx.clock.at = t0.Add(domain.SessionTTL - time.Nanosecond)
+	registered.DeliverProfile(change)
+	want := []inport.ProfileOutput{{ID: "alice", Handle: "alice_new", DisplayName: "新しいアリス", UpdatedAt: t0.Add(time.Minute)}}
+	if !slices.Equal(sink.profiles, want) {
+		t.Errorf("渡した内容が違う: %+v", sink.profiles)
+	}
+	fx.clock.at = t0.Add(domain.SessionTTL)
+	registered.DeliverProfile(change)
+	registered.DeliverProfile(change)
+	if len(sink.profiles) != 1 || !slices.Equal(sink.notices, []inport.Notice{inport.NoticeSessionInvalidated}) {
+		t.Errorf("期限の後の扱いが違う: %+v %v", sink.profiles, sink.notices)
 	}
 }

@@ -274,6 +274,8 @@ type MessageSink interface {
 	Deliver(msg domain.Message)
 	// DeliverPresence は、ほかの利用者のプレゼンスの変化を届ける。
 	DeliverPresence(p domain.UserPresence)
+	// DeliverProfile は、利用者(本人か、ほかの利用者)のプロフィールの変更を届ける。
+	DeliverProfile(user domain.User)
 	// SessionInvalidated は、ログイン状態が無効になったことを届ける。
 	SessionInvalidated()
 }
@@ -301,6 +303,8 @@ type DeliveryRegistry interface {
 	Deliver(recipients []domain.UserID, msg domain.Message)
 	// DeliverPresence は、宛先の利用者に結び付いた、すべての口へ、プレゼンスの変化を渡す。失敗を返さない。
 	DeliverPresence(recipients []domain.UserID, p domain.UserPresence)
+	// DeliverProfile は、宛先の利用者に結び付いた、すべての口へ、プロフィールの変更を渡す。失敗を返さない。
+	DeliverProfile(recipients []domain.UserID, user domain.User)
 	// Invalidate は、session に結び付いた、すべての口へ、無効になったことを届けて、登録を解除し、user の状態に、step を当てる。
 	// user は、session の利用者である。口がない場合も、step を当てる。
 	Invalidate(user domain.UserID, session domain.SessionMark, step PresenceStep) (after domain.Presence, changed bool)

@@ -169,7 +169,8 @@ var loginOut = inport.LoginOutput{
 	ExpiresAt:  time.Date(2026, 12, 28, 13, 5, 6, 0, time.FixedZone("JST", 9*60*60)),
 	Session: inport.SessionOutput{
 		SessionMark: "mark-new",
-		Me:          inport.ProfileOutput{ID: "0123abcd", Handle: "alice_01", DisplayName: "アリス"},
+		Me: inport.ProfileOutput{ID: "0123abcd", Handle: "alice_01", DisplayName: "アリス",
+			UpdatedAt: time.Date(2026, 12, 25, 13, 5, 6, 120_000_000, time.FixedZone("JST", 9*60*60))},
 	},
 }
 
@@ -181,7 +182,7 @@ func TestLogin_SetsCookie(t *testing.T) {
 	// 要求に付いていた資格(同じブラウザの、前のログイン状態)は、PriorCredential として渡す。
 	req.AddCookie(&http.Cookie{Name: "chat_session", Value: "prior-credential"})
 	rec := fx.do(req)
-	wantBody(t, rec, `{"session":{"mark":"mark-new","me":{"id":"0123abcd","handle":"alice_01","displayName":"アリス"}}}`)
+	wantBody(t, rec, `{"session":{"mark":"mark-new","me":{"id":"0123abcd","handle":"alice_01","displayName":"アリス","updatedAt":"2026-12-25T04:05:06.120Z"}}}`)
 	if strings.Contains(rec.Body.String(), "new-session-credential") {
 		t.Error("応答の本体に、資格が含まれている")
 	}
@@ -275,7 +276,7 @@ func TestCurrentSession(t *testing.T) {
 	fx.current.loggedIn = true
 	fx.current.out = loginOut.Session
 	rec = fx.do(asAlice(newRequest(http.MethodGet, "/api/session", "")))
-	wantBody(t, rec, `{"session":{"mark":"mark-new","me":{"id":"0123abcd","handle":"alice_01","displayName":"アリス"}}}`)
+	wantBody(t, rec, `{"session":{"mark":"mark-new","me":{"id":"0123abcd","handle":"alice_01","displayName":"アリス","updatedAt":"2026-12-25T04:05:06.120Z"}}}`)
 	if fx.current.calls[1] != (inport.CurrentSessionInput{Credential: "cred-alice"}) {
 		t.Errorf("入力が違う: %+v", fx.current.calls[1])
 	}
@@ -287,10 +288,11 @@ func TestCurrentSession(t *testing.T) {
 // RL-20、RL-22、RL-28: 相手の特定。居ない場合と、形式が正しくない場合の応答は、同じである(ユースケースが、同じ理由を返す)。
 func TestFindPartner(t *testing.T) {
 	fx := newFixture(t)
-	fx.find.out = inport.ProfileOutput{ID: "89abcdef", Handle: "bob_02", DisplayName: "<b>ボブ</b>"}
+	// 一度も変更していない利用者の、更新の日時も、桁を省かない(ADR-0030)。
+	fx.find.out = inport.ProfileOutput{ID: "89abcdef", Handle: "bob_02", DisplayName: "<b>ボブ</b>", UpdatedAt: time.UnixMilli(0)}
 	rec := fx.do(asAlice(newRequest(http.MethodPost, "/api/partner-lookup", `{"handle":"BOB_02"}`)))
 	// 表示名は、入力された通りの文字として返す。JSON の変換が、「<」「>」を、表記に直す。
-	wantBody(t, rec, `{"partner":{"id":"89abcdef","handle":"bob_02","displayName":"\u003cb\u003eボブ\u003c/b\u003e"}}`)
+	wantBody(t, rec, `{"partner":{"id":"89abcdef","handle":"bob_02","displayName":"\u003cb\u003eボブ\u003c/b\u003e","updatedAt":"1970-01-01T00:00:00.000Z"}}`)
 	if want := (inport.FindPartnerInput{Caller: aliceCaller, Handle: "BOB_02"}); len(fx.find.calls) != 1 || fx.find.calls[0] != want {
 		t.Errorf("入力が違う: %+v", fx.find.calls)
 	}
@@ -409,6 +411,7 @@ func TestStream_NoticeIsWrittenAndConnectionClosed(t *testing.T) {
 	// 知らせの後のメッセージは、書かない。
 	sink.Deliver(inport.MessageOutput{PartnerID: "alice", Position: 2, SenderID: "alice", Body: "知らせの後"})
 	sink.DeliverPresence(inport.PresenceOutput{UserID: "alice", Online: true, Seq: 1}) // PS-14
+	sink.DeliverProfile(inport.ProfileOutput{ID: "alice"})                             // PF-15
 
 	_, data, err := conn.Read(ctx)
 	if err != nil {
@@ -441,6 +444,7 @@ func TestStreamSink_NoticeStopsDelivery(t *testing.T) {
 	}
 	sink.Deliver(inport.MessageOutput{Position: 2})
 	sink.DeliverPresence(inport.PresenceOutput{UserID: "alice"})
+	sink.DeliverProfile(inport.ProfileOutput{ID: "alice"})
 	if len(sink.queue) != 1 {
 		t.Errorf("知らせの後に届いたものを、待ち行列に入れた: %d", len(sink.queue))
 	}
