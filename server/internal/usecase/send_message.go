@@ -75,7 +75,7 @@ func (uc *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) 
 	}
 
 	// 5. 会話を決める。
-	pair, err := resolveConversation(ctx, uc.users, actor, in.PartnerID)
+	pair, _, err := resolveConversation(ctx, uc.users, actor, in.PartnerID)
 	if err != nil {
 		return inport.MessageOutput{}, err
 	}

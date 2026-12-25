@@ -117,11 +117,12 @@ type messageJSON struct {
 }
 
 // historyResponse は、履歴の応答。next は、より古いメッセージを求める起点であり、なければ、null とする(項目を省かない)。
-// presence は、相手のプレゼンスであり、添えない場合は、null とする(項目を省かない)。
+// presence は、相手のプレゼンスであり、添えない場合は、null とする(項目を省かない)。partner は、相手のプロフィールであり、presence と同じ場合に添える。
 type historyResponse struct {
 	Messages []messageJSON `json:"messages"`
 	Next     *string       `json:"next"`
 	Presence *presenceJSON `json:"presence"`
+	Partner  *profileJSON  `json:"partner"`
 }
 
 // conversationJSON は、一覧の1つの会話。本文を、含めない(CL-21)。lastSentAt は、sentAt と同じ形である。
@@ -133,9 +134,11 @@ type conversationJSON struct {
 }
 
 // conversationListResponse は、一覧の応答。next は、続きを求める起点であり、なければ、null とする(項目を省かない)。
+// me は、操作している利用者自身のプロフィールである。
 type conversationListResponse struct {
 	Conversations []conversationJSON `json:"conversations"`
 	Next          *string            `json:"next"`
+	Me            profileJSON        `json:"me"`
 }
 
 type sentResponse struct {

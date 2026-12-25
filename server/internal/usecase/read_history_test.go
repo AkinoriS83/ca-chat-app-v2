@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/inport"
@@ -236,4 +237,34 @@ func TestReadHistory_RejectionOrder(t *testing.T) {
 	wantRejected(t, err, inport.ReasonPartnerNotFound)
 	_, err = fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf("alice"), PartnerID: "alice", Before: ptr("5")})
 	wantRejected(t, err, inport.ReasonPartnerIsSelf)
+}
+
+// PF-10、PF-11、PF-15: 会話を開く取得は、会話が成立している場合にだけ、相手のプロフィールを添える。遡る取得には、添えない。
+func TestReadHistory_Partner(t *testing.T) {
+	fx := newFixture()
+	fillHistory(t, fx, 2) // アリスとボブの会話
+	tests := []struct {
+		name            string
+		caller, partner string
+		before          *string
+		want            *inport.ProfileOutput
+	}{
+		{"成立している相手", "bob", "alice", nil, &inport.ProfileOutput{ID: "alice", Handle: "alice_01", DisplayName: "アリス", UpdatedAt: t0.Add(-3 * time.Hour)}},
+		{"もう一方から見た相手", "alice", "bob", nil, &inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "ボブ", UpdatedAt: t0.Add(-2 * time.Hour)}},
+		{"成立していない相手", "carol", "alice", nil, nil},
+		{"成立していない相手の、遡る取得", "carol", "alice", ptr("2"), nil},
+		{"遡る取得", "bob", "alice", ptr("2"), nil},
+		{"遡る取得で、結果がない", "bob", "alice", ptr("1"), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out, err := fx.readHistory().Execute(ctx, inport.ReadHistoryInput{Caller: callerOf(tt.caller), PartnerID: tt.partner, Before: tt.before})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (out.Partner == nil) != (tt.want == nil) || (tt.want != nil && *out.Partner != *tt.want) {
+				t.Errorf("相手のプロフィールが違う: got %+v, want %+v", out.Partner, tt.want)
+			}
+		})
+	}
 }

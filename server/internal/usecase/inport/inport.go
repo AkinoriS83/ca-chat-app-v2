@@ -230,6 +230,8 @@ type HistoryOutput struct {
 	Next     string          // より古いメッセージを求める起点。なければ、空
 	// Presence は、相手のプレゼンス。会話を開く取得(起点なし)で、会話が成立している場合にだけ、入れる。そのほかは、nil とする。
 	Presence *PresenceOutput
+	// Partner は、相手のプロフィール。入れる場合は、Presence と同じである。会話が成立していない相手のものを、渡さないためである(PF-15)。
+	Partner *ProfileOutput
 }
 
 // ListConversationsInput は、会話の一覧を取得する操作の入力。
@@ -244,6 +246,7 @@ type ListConversationsInput struct {
 type ConversationListOutput struct {
 	Conversations []ConversationOutput // 並びの順
 	Next          string               // 続きを求める起点。続きがなければ、空
+	Me            ProfileOutput        // 操作している利用者自身のプロフィール。続きの取得でも、入れる
 }
 
 // ConversationOutput は、操作した利用者から見た、1つの会話。

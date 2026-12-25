@@ -74,23 +74,24 @@ func resolveSession(ctx context.Context, sessions outport.SessionStore, events o
 //
 // 送信と、履歴の取得は、この同じ関数を通るため、同じ理由で拒否する(WS-17)。
 // 戻り値の2人は、常に、操作している利用者を含む(WS-30)。
+// partner は、引いた相手である。会話が成立しているかは、判定していない。端末へ渡す側が、確かめる(PF-15)。
 // 相手を指定する値でない値(識別名そのものなど)は、利用者を引けず、存在しない相手と同じ理由になる(RL-24)。
-func resolveConversation(ctx context.Context, users outport.UserStore, actor domain.User, partnerID string) (domain.Pair, error) {
-	pair, err := domain.NewPair(actor.ID, domain.UserID(partnerID))
+func resolveConversation(ctx context.Context, users outport.UserStore, actor domain.User, partnerID string) (pair domain.Pair, partner domain.User, err error) {
+	pair, err = domain.NewPair(actor.ID, domain.UserID(partnerID))
 	if err != nil {
 		if errors.Is(err, domain.ErrSelfPair) {
-			return domain.Pair{}, rejected(inport.ReasonPartnerIsSelf)
+			return domain.Pair{}, domain.User{}, rejected(inport.ReasonPartnerIsSelf)
 		}
-		return domain.Pair{}, fmt.Errorf("会話の2人を決められなかった: %w", err)
+		return domain.Pair{}, domain.User{}, fmt.Errorf("会話の2人を決められなかった: %w", err)
 	}
-	_, found, err := users.Find(ctx, domain.UserID(partnerID))
+	partner, found, err := users.Find(ctx, domain.UserID(partnerID))
 	if err != nil {
-		return domain.Pair{}, fmt.Errorf("相手を引けなかった: %w", err)
+		return domain.Pair{}, domain.User{}, fmt.Errorf("相手を引けなかった: %w", err)
 	}
 	if !found {
-		return domain.Pair{}, rejected(inport.ReasonPartnerNotFound)
+		return domain.Pair{}, domain.User{}, rejected(inport.ReasonPartnerNotFound)
 	}
-	return pair, nil
+	return pair, partner, nil
 }
 
 // findValidApplication は、確認のための資格から、有効な申し込みを引く。
