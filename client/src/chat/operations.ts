@@ -1,17 +1,18 @@
 // 画面の操作。起動、登録と再設定の申し込みと完了、ログイン、ログアウト、秘密の変更、
-// 連絡先の変更の求めと確認、相手の特定を行い、
+// 連絡先の変更の求めと確認、プロフィールの編集、相手の特定を行い、
 // 画面と、操作の待ちと、完了しなかった理由を持つ。
 // 状態と手順の、ほかの部分のファイルを、import しない。またがる出来事は、窓口(chat.ts)が配る。
 
 import { isSessionInvalid, WAIT_MS } from './request';
-import { noContactChange, noSecretChange, type StoreFor } from './store';
+import { noContactChange, noProfileEdit, noSecretChange, type StoreFor } from './store';
 import type {
   ChatState,
   ContactChangeError,
+  DatedProfile,
   FormError,
   GuidedStep,
   Language,
-  Profile,
+  ProfileEditError,
   Result,
   SecretChangeError,
   Transport,
@@ -39,15 +40,21 @@ type Own =
   | 'changingSecret'
   | 'contactChange'
   | 'contactChangeError'
-  | 'requestingContactChange';
+  | 'requestingContactChange'
+  | 'profileEdit'
+  | 'profileEditError'
+  | 'invalidProfileFields'
+  | 'savingProfile';
 type Patch = Partial<Pick<ChatState, Own>>;
 
 // 窓口から受け取る関数。
 export type OperationEvents = {
   // チャットの画面に替える(起動で、ログイン状態があった。ログインに成功した)。
-  enterChat: (me: Profile) => void;
+  enterChat: (me: DatedProfile) => void;
   // 相手を特定した。
-  partnerFound: (partner: Profile) => void;
+  partnerFound: (partner: DatedProfile) => void;
+  // プロフィールの編集が完了した。渡すのは、応答の、その時点のプロフィールである。
+  profileSaved: (me: DatedProfile) => void;
   // ログイン状態を失った。
   sessionLost: () => void;
 };
@@ -302,6 +309,42 @@ export class Operations {
     );
   }
 
+  // プロフィールの編集の欄を開く。
+  openProfileEdit(): void {
+    if (this.store.state.screen !== 'chat' || this.store.state.profileEdit !== 'closed') return;
+    this.store.update({ profileEdit: 'input' });
+  }
+
+  // プロフィールの編集の欄を閉じ、表示を消す。編集の完了を待つ間は、閉じない。結果を、画面に示すためである。
+  closeProfileEdit(): void {
+    if (this.store.state.savingProfile) return;
+    this.store.update(noProfileEdit);
+  }
+
+  // ログインした利用者の、識別名と表示名を書き換える。応答のプロフィールを採ってから、保存したことを示す。
+  updateProfile(handle: string, displayName: string): void {
+    const { screen, profileEdit, pending } = this.store.state;
+    if (screen !== 'chat' || profileEdit !== 'input' || pending) return;
+    this.run(
+      (signal) => this.transport.updateProfile(handle, displayName, signal),
+      (result) => {
+        if (result.kind === 'ok') {
+          this.events.profileSaved(result.value);
+          return { profileEdit: 'saved', savingProfile: false };
+        }
+        if (isSessionInvalid(result)) {
+          this.events.sessionLost();
+          return null;
+        }
+        const profileEditError = toReason<ProfileEditError>(result, ['input_invalid', 'rate_limited', 'handle_taken']);
+        const invalidProfileFields =
+          profileEditError === 'input_invalid' && result.kind === 'rejected' ? (result.fields ?? []) : [];
+        return { profileEditError, invalidProfileFields, savingProfile: false };
+      },
+    );
+    this.store.update({ savingProfile: true, profileEditError: null, invalidProfileFields: [] });
+  }
+
   // 相手を特定して、会話を開く。同じ相手を特定し直すと、会話を開き直す。
   findPartner(handle: string): void {
     if (this.store.state.screen !== 'chat' || this.store.state.pending) return;
@@ -328,16 +371,17 @@ export class Operations {
   }
 
   // 待っている画面の操作(相手の特定)の結果を、捨て、待ちと、失敗の表示を消す(一覧から、会話を開いた)。
-  // 秘密の変更か、連絡先の変更の求めを待っている場合は、何もしない。サーバーで行われた操作の結果を、捨てないためである。
+  // 秘密の変更、連絡先の変更の求め、プロフィールの編集を待っている場合は、何もしない。サーバーで行われた操作の結果を、捨てないためである。
   cancel(): void {
-    if (this.store.state.changingSecret || this.store.state.requestingContactChange) return;
+    const { changingSecret, requestingContactChange, savingProfile } = this.store.state;
+    if (changingSecret || requestingContactChange || savingProfile) return;
     this.op++;
     this.store.update({ pending: false, formError: null, invalidFields: [] });
   }
 
   // ログイン状態があると分かった(起動、ログイン)。チャットの画面か、連絡先の変更の確認の画面に替える。
   // 確認の画面では、配信の接続と、一覧の取得を、始めない。戻り値は、状態に加える変更である(run の done)。
-  private enter(me: Profile): Patch | null {
+  private enter(me: DatedProfile): Patch | null {
     if (this.contactChange !== null) return { screen: 'contact-change-confirm', contactConfirm: 'input' };
     this.events.enterChat(me);
     return null;

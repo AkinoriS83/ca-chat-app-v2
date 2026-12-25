@@ -1,7 +1,7 @@
 // 状態と手順の窓口。1つのタブの状態を持ち、利用者の操作と、通信の結果に応じて、状態を進める。
 // Svelte と、ブラウザの通信の機能に依らない。ui/ と api/ を、import しない(ADR-0004)。
 //
-// 手順は、5つの部分(画面の操作、接続、一覧、開いている会話、プレゼンス)が持つ。窓口は、公開のメソッドを、部分へ取り次ぎ、
+// 手順は、6つの部分(画面の操作、接続、一覧、開いている会話、プレゼンス、プロフィール)が持つ。窓口は、公開のメソッドを、部分へ取り次ぎ、
 // 部分をまたがる出来事を配る。部分どうしは、互いの操作を呼ばず、互いの値を読まない(試みへ結果を返す呼び出しを除く。
 // attempt.ts)。状態の置き場は、1つであり、部分が書けるのは、持ち分の項目だけである。me と、画面を替えるときの、
 // すべての項目は、窓口だけが書く。
@@ -11,8 +11,18 @@ import { OpenConversation } from './conversation';
 import { ConversationList } from './list';
 import { Operations } from './operations';
 import { PresenceBoard } from './presence';
-import { noContactChange, noConversation, noList, noPresence, noSecretChange, Store } from './store';
-import type { ChatState, Language, Profile, Transport } from './types';
+import { ProfileBook } from './profiles';
+import {
+  noContactChange,
+  noConversation,
+  noList,
+  noPresence,
+  noProfileEdit,
+  noProfiles,
+  noSecretChange,
+  Store,
+} from './store';
+import type { ChatState, DatedProfile, Language, Transport } from './types';
 
 // 公開している定数。置き場所は、使う部分と、共通の補助である。
 export { ALIVE_WAIT_MS, RETRY_DELAYS_MS } from './connection';
@@ -32,22 +42,29 @@ export class Chat {
   private readonly list: ConversationList;
   private readonly conversation: OpenConversation;
   private readonly presence: PresenceBoard;
+  private readonly profiles: ProfileBook;
 
   // 部分を作って、つなぐ。部分に渡す関数が、またがる出来事の配り方である。行う順を、変えない。
   constructor(private readonly deps: ChatDeps) {
     const { transport, newSendId } = deps;
     const sessionLost = () => this.sessionLost();
     this.presence = new PresenceBoard(this.store);
+    this.profiles = new ProfileBook(this.store);
     this.operations = new Operations(this.store, transport, {
       enterChat: (me) => this.enterChat(me),
-      // 相手を特定した。会話を開く。
-      partnerFound: (partner) => this.conversation.open(partner),
+      // 相手を特定した。プロフィールを採ってから、会話を開く。IDがあって、プロフィールがない状態を、示さないためである。
+      partnerFound: (partner) => {
+        this.profiles.apply([partner]);
+        this.conversation.open(partner.id);
+      },
+      // プロフィールの編集が完了した。
+      profileSaved: (profile) => this.profiles.apply([profile]),
       sessionLost,
     });
     this.connection = new Connection(this.store, transport, {
       // 接続が成り立った。プレゼンスの番号を捨ててから、一覧、会話の順に、試みを渡す。
       // 番号を比べられるのは、この後に求めた取得と、この接続で届いた変化の間だけである。成り立つ前に求めた取得の結果は、
-      // 一覧と、会話が、自分の目印で捨てる(ADR-0026)。
+      // 一覧と、会話が、自分の目印で捨てる(ADR-0026)。プロフィールは、捨てない(ADR-0030)。
       established: (attempt) => {
         this.presence.forgetSeqs();
         this.list.sync(attempt);
@@ -65,11 +82,15 @@ export class Chat {
       },
       // プレゼンスの変化が届いた。
       presenceChanged: (presence) => this.presence.apply([presence]),
+      // プロフィールの変更が届いた。
+      profileChanged: (profile) => this.profiles.apply([profile]),
       sessionLost,
     });
     this.list = new ConversationList(this.store, transport, {
       // 一覧の取得の結果に、プレゼンスが添えられていた。
       presencesFetched: (presences) => this.presence.apply(presences),
+      // 一覧の取得の結果に、本人と、会話の相手のプロフィールが添えられていた。
+      profilesFetched: (profiles) => this.profiles.apply(profiles),
       sessionLost,
     });
     this.conversation = new OpenConversation(this.store, transport, {
@@ -77,6 +98,8 @@ export class Chat {
       sent: (message) => this.list.merge(message),
       // 会話を開く取得の結果に、プレゼンスが添えられていた。
       presenceFetched: (presence) => this.presence.apply([presence]),
+      // 会話を開く取得の結果に、相手のプロフィールが添えられていた。
+      profileFetched: (profile) => this.profiles.apply([profile]),
       sessionLost,
       newSendId,
     });
@@ -162,6 +185,18 @@ export class Chat {
     this.operations.completeContactChange();
   }
 
+  openProfileEdit(): void {
+    this.operations.openProfileEdit();
+  }
+
+  closeProfileEdit(): void {
+    this.operations.closeProfileEdit();
+  }
+
+  updateProfile(handle: string, displayName: string): void {
+    this.operations.updateProfile(handle, displayName);
+  }
+
   findPartner(handle: string): void {
     this.operations.findPartner(handle);
   }
@@ -176,17 +211,16 @@ export class Chat {
     this.list.loadMore();
   }
 
-  // 一覧から、会話を開く。一覧が持つプロフィールを相手として、相手の特定の成功と、同じ手順で開く(相手の特定を、呼ばない)。
+  // 一覧から、会話を開く。一覧の相手として、相手の特定の成功と、同じ手順で開く(相手の特定を、呼ばない)。
   //
   // 相手の特定の完了を待つ間も、開ける。待ちを終え、後から届いた特定の結果は、捨てる。特定の失敗の表示は、消す。
   // ログアウトの完了を待つ間は、開けない(仕様「会話の一覧を見る」5)。
-  // 秘密の変更と、連絡先の変更の求めの、完了を待つ間も、開ける。その待ちは、終えない。結果を、画面に示すためである。
+  // 秘密の変更、連絡先の変更の求め、プロフィールの編集の、完了を待つ間も、開ける。その待ちは、終えない。結果を、画面に示すためである。
   openFromList(partnerId: string): void {
     if (this.store.state.screen !== 'chat' || this.store.state.loggingOut) return;
-    const conversation = this.store.state.conversations.find((c) => c.partner.id === partnerId);
-    if (!conversation) return;
+    if (!this.store.state.conversations.some((c) => c.partnerId === partnerId)) return;
     this.operations.cancel();
-    this.conversation.open(conversation.partner);
+    this.conversation.open(partnerId);
   }
 
   // 開いている会話(conversation.ts)。
@@ -218,22 +252,25 @@ export class Chat {
   // 古い内容が、新しい内容に重なりうる)。
   //
   // 部分は、状態に含めない値だけを消し、状態は、窓口が、1回の更新で替える。
-  private enterChat(me: Profile): void {
+  // プロフィールは、本人のものだけを持つ形に替える。IDがあって、プロフィールがない状態を、示さないためである。
+  private enterChat(me: DatedProfile): void {
     this.connection.reset();
     this.conversation.reset();
     this.list.reset();
     this.presence.forgetSeqs();
     this.store.update({
       screen: 'chat',
-      me,
+      me: me.id,
       pending: false,
       loggingOut: false,
       ...noSecretChange,
       ...noContactChange,
+      ...noProfileEdit,
       formError: null,
       invalidFields: [],
       ...noList,
       ...noPresence,
+      profiles: this.profiles.restart(me),
       ...noConversation,
       connection: 'none',
     });
@@ -254,6 +291,7 @@ export class Chat {
     this.conversation.reset();
     this.list.reset();
     this.presence.forgetSeqs();
+    this.profiles.forgetDates();
     this.store.update({
       screen: 'login',
       me: null,
@@ -261,11 +299,13 @@ export class Chat {
       loggingOut: false,
       ...noSecretChange,
       ...noContactChange,
+      ...noProfileEdit,
       formError: null,
       invalidFields: [],
       requestAccepted: false,
       ...noList,
       ...noPresence,
+      ...noProfiles,
       ...noConversation,
       connection: 'none',
     });

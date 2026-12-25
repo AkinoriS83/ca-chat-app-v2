@@ -39,7 +39,7 @@ func (s Conversations) List(ctx context.Context, user domain.UserID, after *doma
 	err := s.db.Query(ctx, func(scan func(dest ...any) error) error {
 		var row userRow
 		var position, sentAtMs int64
-		if err := scan(&row.id, &row.handle, &row.displayName, &position, &sentAtMs); err != nil {
+		if err := scan(&row.id, &row.handle, &row.displayName, &row.updatedAtMs, &position, &sentAtMs); err != nil {
 			return err
 		}
 		convs = append(convs, domain.Conversation{
@@ -49,7 +49,7 @@ func (s Conversations) List(ctx context.Context, user domain.UserID, after *doma
 		})
 		return nil
 	}, `
-SELECT u.id, u.handle, u.display_name, l.position, l.sent_at_ms
+SELECT u.id, u.handle, u.display_name, u.profile_updated_at_ms, l.position, l.sent_at_ms
 FROM (
   SELECT CASE WHEN c.user_low = $1 THEN c.user_high ELSE c.user_low END AS partner_id,
          m.position, m.sent_at_ms

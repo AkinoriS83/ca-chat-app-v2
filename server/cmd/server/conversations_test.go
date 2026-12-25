@@ -36,6 +36,10 @@ func TestConversations_List(t *testing.T) {
 	if convs[1].Partner != bob.me || convs[1].LastPosition != reply.Position || convs[1].LastSentAt != reply.SentAt {
 		t.Errorf("ボブとの会話が違う: %+v", convs[1])
 	}
+	// 一度も変更していない利用者の、更新の日時は、保管されている 0 である(ADR-0029)。ログインの応答と、一覧で、同じである。
+	if bob.me.UpdatedAt != "1970-01-01T00:00:00.000Z" {
+		t.Errorf("更新の日時が違う: %+v", bob.me)
+	}
 	// ボブから見ると、アリスとの会話である。
 	if convs, _ := bob.conversations(nil); len(convs) != 1 || convs[0].Partner != alice.me {
 		t.Errorf("ボブの一覧が違う: %+v", convs)

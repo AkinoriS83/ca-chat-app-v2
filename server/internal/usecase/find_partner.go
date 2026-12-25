@@ -13,7 +13,7 @@ import (
 // FindPartner は、識別名から、相手を特定する(UC-08)。会話は、成立させず、相手には、何も届けない(RL-21)。
 type FindPartner struct {
 	sessions outport.SessionStore
-	users    outport.UserDirectory
+	users    outport.UserStore
 	limiter  outport.RateLimiter
 	events   outport.EventRecorder
 	now      func() time.Time
@@ -22,7 +22,7 @@ type FindPartner struct {
 var _ inport.FindPartner = (*FindPartner)(nil)
 
 // NewFindPartner は、FindPartner を作る。
-func NewFindPartner(sessions outport.SessionStore, users outport.UserDirectory, limiter outport.RateLimiter,
+func NewFindPartner(sessions outport.SessionStore, users outport.UserStore, limiter outport.RateLimiter,
 	events outport.EventRecorder, now func() time.Time) *FindPartner {
 	return &FindPartner{sessions: sessions, users: users, limiter: limiter, events: events, now: now}
 }

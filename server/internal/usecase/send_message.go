@@ -15,7 +15,7 @@ import (
 type SendMessage struct {
 	sessions outport.SessionStore
 	events   outport.EventRecorder
-	users    outport.UserDirectory
+	users    outport.UserStore
 	store    outport.MessageStore
 	delivery outport.DeliveryRegistry
 	limiter  outport.RateLimiter
@@ -25,7 +25,7 @@ type SendMessage struct {
 var _ inport.SendMessage = (*SendMessage)(nil)
 
 // NewSendMessage は、SendMessage を作る。
-func NewSendMessage(sessions outport.SessionStore, events outport.EventRecorder, users outport.UserDirectory,
+func NewSendMessage(sessions outport.SessionStore, events outport.EventRecorder, users outport.UserStore,
 	store outport.MessageStore, delivery outport.DeliveryRegistry, limiter outport.RateLimiter, now func() time.Time) *SendMessage {
 	return &SendMessage{sessions: sessions, events: events, users: users, store: store, delivery: delivery, limiter: limiter, now: now}
 }
@@ -75,7 +75,7 @@ func (uc *SendMessage) Execute(ctx context.Context, in inport.SendMessageInput) 
 	}
 
 	// 5. 会話を決める。
-	pair, err := resolveConversation(ctx, uc.users, actor, in.PartnerID)
+	pair, _, err := resolveConversation(ctx, uc.users, actor, in.PartnerID)
 	if err != nil {
 		return inport.MessageOutput{}, err
 	}

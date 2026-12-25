@@ -75,6 +75,12 @@ type CompleteContactChange interface {
 	Execute(ctx context.Context, in CompleteContactChangeInput) error
 }
 
+// UpdateProfile は、ログインしている利用者の、表示名と識別名を書き換える(UC-05)。
+type UpdateProfile interface {
+	// Execute は、保存した(何も変えない求めでは、今の)プロフィールを返す。
+	Execute(ctx context.Context, in UpdateProfileInput) (ProfileOutput, error)
+}
+
 // CurrentSession は、現在のログイン状態を返す。
 type CurrentSession interface {
 	// Execute は、ログイン状態がない、または、無効な場合は、拒否とせず、loggedIn を false にする。
@@ -196,6 +202,14 @@ type CompleteContactChangeInput struct {
 	Credential string // 変更の資格
 }
 
+// UpdateProfileInput は、編集の求めの入力。変える利用者を指す項目を、置かない(PF-14)。
+type UpdateProfileInput struct {
+	Caller Caller
+	// Handle と DisplayName は、項目が欠けている場合と、文字列でない場合は、空とする。空は、どちらの項目でも、検証を通らない(PF-D1)。
+	Handle      string
+	DisplayName string
+}
+
 // CurrentSessionInput は、現在のログイン状態を返す操作の入力。見分ける値を、求めない。
 type CurrentSessionInput struct {
 	Credential string
@@ -230,6 +244,8 @@ type HistoryOutput struct {
 	Next     string          // より古いメッセージを求める起点。なければ、空
 	// Presence は、相手のプレゼンス。会話を開く取得(起点なし)で、会話が成立している場合にだけ、入れる。そのほかは、nil とする。
 	Presence *PresenceOutput
+	// Partner は、相手のプロフィール。入れる場合は、Presence と同じである。会話が成立していない相手のものを、渡さないためである(PF-15)。
+	Partner *ProfileOutput
 }
 
 // ListConversationsInput は、会話の一覧を取得する操作の入力。
@@ -244,6 +260,7 @@ type ListConversationsInput struct {
 type ConversationListOutput struct {
 	Conversations []ConversationOutput // 並びの順
 	Next          string               // 続きを求める起点。続きがなければ、空
+	Me            ProfileOutput        // 操作している利用者自身のプロフィール。続きの取得でも、入れる
 }
 
 // ConversationOutput は、操作した利用者から見た、1つの会話。
@@ -271,6 +288,7 @@ type ProfileOutput struct {
 	ID          string
 	Handle      string
 	DisplayName string
+	UpdatedAt   time.Time // 更新の日時。端末が、新しい方を採るための、制御の値である(ADR-0030)
 }
 
 // SessionOutput は、ログイン状態。資格を、含めない。
@@ -317,10 +335,11 @@ const (
 type DeliverySink interface {
 	Deliver(out MessageOutput)
 	DeliverPresence(out PresenceOutput)
+	DeliverProfile(out ProfileOutput)
 	Notify(n Notice)
 }
 
-// Field は、登録、秘密の再設定、秘密の変更の入力のうち、正しくない項目。
+// Field は、登録、秘密の再設定、秘密の変更、プロフィールの編集の入力のうち、正しくない項目。
 type Field int
 
 // 項目の値。
@@ -344,10 +363,10 @@ const (
 	ReasonBodyTooLong                            // 本文が、長さの上限を超える(WS-08)
 	ReasonContactInvalid                         // 申し込みの連絡先か、変更の、新しい連絡先が、正しくない(RL-05、CC-07)
 	ReasonRegistrationInvalid                    // 確認のための資格が、無効である。理由を、区別しない(RL-08、CC-25)
-	ReasonInputInvalid                           // 識別名、表示名、秘密が、正しくない(RL-05、SR-06、SR-14)
-	ReasonHandleTaken                            // 識別名が、使われている(RL-07)
+	ReasonInputInvalid                           // 識別名、表示名、秘密が、正しくない(RL-05、SR-06、SR-14、PF-03)
+	ReasonHandleTaken                            // 識別名が、使われている(RL-07、PF-04)
 	ReasonLoginFailed                            // 照合の失敗。理由を、区別しない(RL-15)
-	ReasonRateLimited                            // 上限を超えた。ログインの、連続した失敗を含む(RL-09、RL-16、RL-23)
+	ReasonRateLimited                            // 上限を超えた。ログインの、連続した失敗を含む(RL-09、RL-16、RL-23、PF-05)
 	ReasonCursorInvalid                          // 起点の形式が、正しくない(CL-19)
 	ReasonResetInvalid                           // 再設定の資格が、無効である。理由を、区別しない(SR-05)
 	ReasonSecretMismatch                         // 秘密の変更か、連絡先の変更の求めで、現在の秘密が違う(SR-13、CC-06)

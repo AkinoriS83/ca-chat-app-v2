@@ -85,6 +85,14 @@ export type Texts = {
     requested: string; // ほかの利用者の連絡先でも、同じである
     unchanged: string; // 今の連絡先と同じである
   };
+  profileEdit: {
+    // 入力欄の名前は、登録の入力と、同じ文言である。
+    open: string;
+    heading: string;
+    submit: string;
+    close: string;
+    saved: string; // 何も変えない求めでも、同じである
+  };
   contactConfirm: {
     heading: string;
     description: string;

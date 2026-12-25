@@ -10,6 +10,7 @@
     status,
     more,
     presence,
+    profiles,
     currentPartnerId,
     openDisabled,
     onopen,
@@ -21,6 +22,7 @@
     status: ChatState['conversationList'];
     more: ChatState['moreConversations'];
     presence: ChatState['presence'];
+    profiles: ChatState['profiles'];
     currentPartnerId: string | null; // 開いている会話の相手
     openDisabled: boolean; // 会話を開けない(ログアウトの完了を待つ間)
     onopen: (partnerId: string) => void;
@@ -42,18 +44,18 @@
 
   {#if conversations.length > 0}
     <ul aria-label={t.conversations.heading}>
-      {#each conversations as conversation (conversation.partner.id)}
+      {#each conversations as conversation (conversation.partnerId)}
         <li>
           <button
             type="button"
             class="conversation"
-            aria-current={conversation.partner.id === currentPartnerId ? 'true' : undefined}
+            aria-current={conversation.partnerId === currentPartnerId ? 'true' : undefined}
             disabled={openDisabled}
-            onclick={() => onopen(conversation.partner.id)}
+            onclick={() => onopen(conversation.partnerId)}
           >
-            <span class="display-name">{conversation.partner.displayName}</span>
-            <span class="handle">{conversation.partner.handle}</span>
-            <PresenceStatus {t} online={presence[conversation.partner.id]} />
+            <span class="display-name">{profiles[conversation.partnerId]?.displayName}</span>
+            <span class="handle">{profiles[conversation.partnerId]?.handle}</span>
+            <PresenceStatus {t} online={presence[conversation.partnerId]} />
           </button>
         </li>
       {/each}

@@ -140,6 +140,17 @@ func (f *fakeCurrentSession) Execute(_ context.Context, in inport.CurrentSession
 	return f.out, f.loggedIn, f.err
 }
 
+type fakeUpdateProfile struct {
+	calls []inport.UpdateProfileInput
+	out   inport.ProfileOutput
+	err   error
+}
+
+func (f *fakeUpdateProfile) Execute(_ context.Context, in inport.UpdateProfileInput) (inport.ProfileOutput, error) {
+	f.calls = append(f.calls, in)
+	return f.out, f.err
+}
+
 type fakeFindPartner struct {
 	calls []inport.FindPartnerInput
 	out   inport.ProfileOutput
@@ -253,6 +264,7 @@ type fixture struct {
 	change          *fakeChangeSecret
 	contactRequest  *fakeRequestContactChange
 	contactComplete *fakeCompleteContactChange
+	profile         *fakeUpdateProfile
 	login           *fakeLogin
 	logout          *fakeLogout
 	current         *fakeCurrentSession
@@ -298,6 +310,7 @@ func newFixture(t *testing.T) *fixture {
 		change:          &fakeChangeSecret{},
 		contactRequest:  &fakeRequestContactChange{},
 		contactComplete: &fakeCompleteContactChange{},
+		profile:         &fakeUpdateProfile{},
 		login:           &fakeLogin{},
 		logout:          &fakeLogout{},
 		current:         &fakeCurrentSession{},
@@ -322,6 +335,7 @@ func newFixture(t *testing.T) *fixture {
 		ChangeSecret:          fx.change,
 		RequestContactChange:  fx.contactRequest,
 		CompleteContactChange: fx.contactComplete,
+		UpdateProfile:         fx.profile,
 		Login:                 fx.login,
 		Logout:                fx.logout,
 		CurrentSession:        fx.current,

@@ -3,7 +3,10 @@
 // 通信方式、保管先、時刻の取得、乱数の取得、誰が操作しているかを、知らない(ADR-0003)。
 package domain
 
-import "encoding/hex"
+import (
+	"encoding/hex"
+	"time"
+)
 
 // UserID は、利用者のID。登録の完了で作る、128ビットの乱数(16進の小文字、32文字)である。
 //
@@ -40,6 +43,30 @@ type User struct {
 	ID          UserID
 	Handle      Handle
 	DisplayName DisplayName
+	// UpdatedAt は、プロフィールの、更新の日時。一度も変更していない利用者では、1970-01-01 00:00:00(協定世界時)である(ADR-0029)。
+	UpdatedAt time.Time
+}
+
+// ProfileChange は、プロフィールのうち、変えた項目。値を、持たない(PF-16)。
+type ProfileChange struct {
+	Handle      bool
+	DisplayName bool
+}
+
+// Any は、どちらかの項目を変えたかどうかを返す。
+func (c ProfileChange) Any() bool { return c.Handle || c.DisplayName }
+
+// Edit は、識別名と表示名を、handle と displayName に書き換えた利用者と、変えた項目を返す。
+//   - 今の値と同じ項目は、変えた項目に含めない。比べるのは、揃えた後の値である(PF-D1)。
+//   - どの項目も変えない場合は、u を、そのまま返す。更新の日時は、進めない。
+//   - 変える場合は、更新の日時を、at にする。今の値とは、比べない(ADR-0029)。
+func (u User) Edit(handle Handle, displayName DisplayName, at time.Time) (User, ProfileChange) {
+	change := ProfileChange{Handle: handle != u.Handle, DisplayName: displayName != u.DisplayName}
+	if !change.Any() {
+		return u, change
+	}
+	u.Handle, u.DisplayName, u.UpdatedAt = handle, displayName, at
+	return u, change
 }
 
 // Account は、利用者と、認証に必要な情報。登録の完了と、ログインの照合だけが、扱う。

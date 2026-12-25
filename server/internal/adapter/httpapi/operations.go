@@ -47,7 +47,7 @@ func caller(r *http.Request) inport.Caller {
 const (
 	// maxSendBodyBytes は、送信の要求の上限。4,000 文字の本文は、JSON の、どの表記でも、これに収まる。
 	maxSendBodyBytes = 65536
-	// maxFormBodyBytes は、登録、秘密の再設定と変更、連絡先の変更、ログイン、相手の特定の要求の上限。
+	// maxFormBodyBytes は、登録、秘密の再設定と変更、連絡先の変更、プロフィールの編集、ログイン、相手の特定の要求の上限。
 	// 最も大きい、登録の完了の入力が、JSON の、どの表記でも収まる値である。
 	maxFormBodyBytes = 8192
 )
@@ -283,6 +283,32 @@ func (h *Handler) handleCompleteContactChange(w http.ResponseWriter, r *http.Req
 	writeJSON(w, http.StatusOK, emptyResponse{})
 }
 
+// handleUpdateProfile は、プロフィールを編集する。対象は、呼び出した側の利用者であり、本体では、指定できない(PF-14)。
+//
+// 2つの項目は、型を定めずに受け取り、ない場合と、文字列でない場合は、空の文字列を渡す。正しくない項目としての拒否は、ユースケースが行う(PF-D1)。
+// 本体が、JSON のオブジェクトでない場合(null を含む)は、ユースケースを呼ばずに、拒否する。
+func (h *Handler) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
+	var req *struct {
+		Handle      any `json:"handle"`
+		DisplayName any `json:"displayName"`
+	}
+	if !readJSON(w, r, maxFormBodyBytes, &req) {
+		return
+	}
+	if req == nil {
+		writeError(w, http.StatusBadRequest, codeInvalidRequest)
+		return
+	}
+	handle, _ := req.Handle.(string)
+	displayName, _ := req.DisplayName.(string)
+	out, err := h.cfg.UpdateProfile.Execute(r.Context(), inport.UpdateProfileInput{Caller: caller(r), Handle: handle, DisplayName: displayName})
+	if err != nil {
+		h.writeUseCaseError(w, r, "update_profile", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, profileResponse{Profile: toProfileJSON(out)})
+}
+
 // handleLogin は、ログインする。新しい資格は、Cookie にだけ入れ、応答の本体には、含めない(RL-26)。
 func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -419,6 +445,10 @@ func (h *Handler) handleReadHistory(w http.ResponseWriter, r *http.Request) {
 		presence := toPresenceJSON(*out.Presence)
 		resp.Presence = &presence
 	}
+	if out.Partner != nil {
+		partner := toProfileJSON(*out.Partner)
+		resp.Partner = &partner
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -436,7 +466,7 @@ func (h *Handler) handleListConversations(w http.ResponseWriter, r *http.Request
 	for _, c := range out.Conversations {
 		convs = append(convs, toConversationJSON(c))
 	}
-	writeJSON(w, http.StatusOK, conversationListResponse{Conversations: convs, Next: nextJSON(out.Next)})
+	writeJSON(w, http.StatusOK, conversationListResponse{Conversations: convs, Next: nextJSON(out.Next), Me: toProfileJSON(out.Me)})
 }
 
 // handleSendMessage は、メッセージを送る。成功の応答は、保管を終えた後の、送信の完了を表す(WS-01)。

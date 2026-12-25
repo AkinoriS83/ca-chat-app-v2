@@ -358,6 +358,7 @@ type profile struct {
 	ID          string `json:"id"`
 	Handle      string `json:"handle"`
 	DisplayName string `json:"displayName"`
+	UpdatedAt   string `json:"updatedAt"`
 }
 
 type session struct {
@@ -486,6 +487,17 @@ func (tb *tab) requestContactIn(current, contact string, language any) response 
 func (tb *tab) completeContact(credential string) response {
 	tb.b.a.t.Helper()
 	return tb.b.post("/api/account/contact-changes/complete", tb.mark, map[string]string{"credential": credential})
+}
+
+// edit は、プロフィールの編集を求める。
+func (tb *tab) edit(handle, displayName string) response {
+	tb.b.a.t.Helper()
+	return tb.editRaw(map[string]any{"handle": handle, "displayName": displayName})
+}
+
+func (tb *tab) editRaw(body any) response {
+	tb.b.a.t.Helper()
+	return tb.b.post("/api/account/profile", tb.mark, body)
 }
 
 func (tb *tab) logout() response {
@@ -687,6 +699,7 @@ type frame struct {
 	Type     string   `json:"type"`
 	Message  message  `json:"message"`
 	Presence presence `json:"presence"`
+	Profile  profile  `json:"profile"`
 }
 
 // nextFrame は、配信の接続に、次に届いたものを返す。届いていることを示す合図(alive)と、

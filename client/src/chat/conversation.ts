@@ -5,7 +5,7 @@
 import type { Attempt, Sync } from './attempt';
 import { fetchWithin, isSessionInvalid, WAIT_MS } from './request';
 import type { StoreFor } from './store';
-import type { HistoryPage, Message, Outgoing, Presence, Profile, RejectReason, Result, Transport } from './types';
+import type { DatedProfile, HistoryPage, Message, Outgoing, Presence, RejectReason, Result, Transport } from './types';
 
 // 本文の長さの上限(符号位置の数)。端末が持つ、検証の写しは、これだけである。正は、サーバーである。
 export const MAX_BODY_LENGTH = 4000;
@@ -28,6 +28,8 @@ export type ConversationEvents = {
   sent: (message: Message) => void;
   // 会話を開く取得の結果を当てるときに、プレゼンスが添えられていれば、渡す。捨てる結果からは、呼ばない。
   presenceFetched: (presence: Presence) => void;
+  // 同じく、相手のプロフィールが添えられていれば、渡す。
+  profileFetched: (profile: DatedProfile) => void;
   // ログイン状態を失った。
   sessionLost: () => void;
   // 送信の識別子を作る。
@@ -58,12 +60,12 @@ export class OpenConversation {
     private readonly events: ConversationEvents,
   ) {}
 
-  // 会話を開く。履歴を取得する。
+  // 会話を開く。履歴を取得する。partner は、相手のIDである。窓口は、相手のプロフィールを、採ってから呼ぶ。
   //
   // 合わせるための、会話を開く取得を引き受けていた場合は、結果を待たずに、終えたことにして手放し、求め直さない。開き直した
   // 取得は、接続が成り立った後に求めたものであり、配信との間に、欠けを生じない。試みは、残りの取得だけで、合わせ終える。
   // 開き直した取得の成否を、試みの成否に含めると、利用者の操作の失敗で、接続を閉じることになる。
-  open(partner: Profile): void {
+  open(partner: string): void {
     this.epoch++;
     this.attempts.clear();
     this.olderBefore = null;
@@ -99,7 +101,7 @@ export class OpenConversation {
     const olderGen = this.olderGen;
     this.store.update({ older: 'loading' });
     fetchWithin(
-      (signal) => this.transport.readHistory(partner.id, this.olderBefore, signal),
+      (signal) => this.transport.readHistory(partner, this.olderBefore, signal),
       (result) => {
         // 会話を開き直した後(同じ会話を含む)と、ログイン状態を失った後に届いた結果は、捨てる(CL-15)。
         // 復帰で置き換えた後に届いた結果も、捨てる。取り除いた範囲より古いメッセージが戻り、起点が、古いものに替わって、
@@ -163,7 +165,7 @@ export class OpenConversation {
   merge(message: Message): void {
     const partner = this.store.state.partner;
     // 開いている会話のものでないメッセージは、開いている会話には、加えない。
-    if (!partner || message.partnerId !== partner.id) return;
+    if (!partner || message.partnerId !== partner) return;
 
     let messages = this.store.state.messages;
     // 同じ位置のメッセージが、既にある場合は、加えない。ない場合は、位置の昇順の位置に加える。届いた順には、依らない(WS-12)。
@@ -239,10 +241,10 @@ export class OpenConversation {
   }
 
   // 会話を開く取得(起点なし)を求める。戻り値は、求めた時点の目印であり、結果を当てる前に、今のものと比べる。
-  private fetchHeadOfConversation(partner: Profile, done: (result: Result<HistoryPage>) => void): number {
+  private fetchHeadOfConversation(partner: string, done: (result: Result<HistoryPage>) => void): number {
     this.headGen++;
     const gen = this.headGen;
-    fetchWithin((signal) => this.transport.readHistory(partner.id, null, signal), done);
+    fetchWithin((signal) => this.transport.readHistory(partner, null, signal), done);
     return gen;
   }
 
@@ -252,6 +254,7 @@ export class OpenConversation {
   // (前に示していたものとの間に、取得していないメッセージがある)は、置き換える。結果より古い位置のメッセージを取り除き、
   // 遡るための起点と、遡れるかどうかを、結果のものにする。そのほかの場合は、加える。起点と、遡る操作の状態は、変えない。
   private applyHead(result: HistoryPage): void {
+    if (result.partner) this.events.profileFetched(result.partner);
     if (result.presence) this.events.presenceFetched(result.presence);
     const oldest = oldestPosition(result.items);
     const replace =
@@ -282,7 +285,7 @@ export class OpenConversation {
       if (isCurrentAttempt()) this.markFailed(sendId);
     }, WAIT_MS);
 
-    void this.transport.sendMessage(partner.id, sendId, body).then((result) => {
+    void this.transport.sendMessage(partner, sendId, body).then((result) => {
       clearTimeout(timer);
       // 相手を替えた後と、ログイン状態を失った後に届いた結果は、捨てる。
       if (this.epoch !== epoch) return;

@@ -6,6 +6,10 @@ export type Language = 'ja' | 'en';
 // プロフィール。id は、相手を指定する値でもある。連絡先は、含まない。
 export type Profile = { id: string; handle: string; displayName: string };
 
+// 通信から受け取るプロフィール。updatedAt は、更新の日時であり、新しい方を採るためにだけ使い、画面には、示さない(ADR-0030)。
+// Message の sentAt と同じ形(桁が揃い、文字列の順が、日時の順と一致する)である。一度も変更していない利用者のものも、入る。
+export type DatedProfile = Profile & { updatedAt: string };
+
 export type Message = {
   partnerId: string; // この端末の利用者から見た、会話の相手
   position: number; // 保管した順の位置(会話ごとの連番)
@@ -17,7 +21,7 @@ export type Message = {
 
 // 会話の一覧の、1つの会話。この端末の利用者から見た形である。
 export type Conversation = {
-  partner: Profile;
+  partnerId: string; // 会話の相手。表示名と識別名は、状態の profiles から引く
   lastPosition: number; // 最後のメッセージの位置
   lastSentAt: string; // 最後のメッセージの送信の日時。Message の sentAt と同じ形(桁が揃い、文字列の順が、日時の順と一致する)
 };
@@ -28,11 +32,16 @@ export type Page<T> = { items: T[]; next: string | null };
 // 利用者のプレゼンス。seq は、その利用者の状態が変わるたびに増える番号であり、大きい方が、新しい。
 export type Presence = { userId: string; online: boolean; seq: number };
 
-// 一覧を取得した結果。presences は、返った会話の相手のプレゼンスである。
-export type ConversationPage = Page<Conversation> & { presences: Presence[] };
+// 一覧を取得した結果。presences は、返った会話の相手のプレゼンス、partners は、その相手のプロフィールである。
+// me は、この端末の利用者自身のプロフィールであり、続きの取得と、会話がない場合にも入る。
+export type ConversationPage = Page<Conversation> & {
+  presences: Presence[];
+  partners: DatedProfile[];
+  me: DatedProfile;
+};
 
-// 履歴を取得した結果。presence は、会話を開く取得で、会話が成立している場合にだけ入る、相手のプレゼンスである。
-export type HistoryPage = Page<Message> & { presence: Presence | null };
+// 履歴を取得した結果。presence と partner は、会話を開く取得で、会話が成立している場合にだけ入る、相手のプレゼンスと、プロフィールである。
+export type HistoryPage = Page<Message> & { presence: Presence | null; partner: DatedProfile | null };
 
 export type RejectReason =
   | 'body_empty'
@@ -83,7 +92,13 @@ export type ContactChangeError =
   | 'contact_unchanged'
   | 'unavailable';
 
-// 登録の完了で、サーバーが、正しくないとした項目。再設定と変更の、新しい秘密は、secret である。
+// プロフィールの編集の欄が示すもの。閉じている、入力を求めている、保存した(何も変えない求めを含む)。
+export type ProfileEditStep = 'closed' | 'input' | 'saved';
+
+// プロフィールの編集が、完了しなかった理由。
+export type ProfileEditError = 'rate_limited' | 'input_invalid' | 'handle_taken' | 'unavailable';
+
+// 登録の完了と、プロフィールの編集で、サーバーが、正しくないとした項目。再設定と変更の、新しい秘密は、secret である。
 export type Field = 'handle' | 'displayName' | 'secret';
 
 // 画面の操作(ログイン、ログアウト、登録と再設定の申し込みと完了、連絡先の変更の確認、相手の特定)が、完了しなかった理由。
@@ -101,7 +116,7 @@ export type FormError =
 export type ChatState = {
   screen: Screen;
   startFailed: boolean; // 起動の操作が、できなかった(screen は starting のまま)
-  me: Profile | null; // ログインした利用者
+  me: string | null; // ログインした利用者のID。プロフィールは、profiles から引く
   pending: boolean; // 画面の操作の完了を、待っている
   formError: FormError | null; // 今の画面の操作が、完了しなかった理由
   invalidFields: Field[]; // formError が input_invalid の場合の、正しくない項目
@@ -116,12 +131,18 @@ export type ChatState = {
   contactChange: ContactChangeStep; // チャットの画面の、連絡先の変更の欄
   contactChangeError: ContactChangeError | null; // 求めが、受け付けられなかった理由。秘密の変更の欄とは、分ける
   requestingContactChange: boolean; // pending のうち、連絡先の変更の求めの完了を待っている
+  profileEdit: ProfileEditStep; // チャットの画面の、プロフィールの編集の欄。入力欄の内容は、状態に含めない
+  profileEditError: ProfileEditError | null; // 編集が、完了しなかった理由。ほかの欄とは、分ける
+  invalidProfileFields: Field[]; // profileEditError が input_invalid の場合の、正しくない項目
+  savingProfile: boolean; // pending のうち、プロフィールの編集の完了を待っている
   conversations: Conversation[]; // 会話の一覧。並びの順
   conversationList: 'none' | 'loading' | 'loaded' | 'failed'; // 一覧の、最初の取得
   moreConversations: 'none' | 'available' | 'loading' | 'failed'; // 一覧の続き(ない、求められる、待っている、取得できなかった)
   // 利用者のIDごとの、オンラインかどうか。状態を持たない相手は、項目がなく、オンラインとも、オフラインとも、示さない。
   presence: Readonly<Record<string, boolean>>;
-  partner: Profile | null; // 開いている会話の相手
+  // 利用者のIDごとの、プロフィール。チャットの画面では、me、partner、conversations にあるIDのものは、必ずある。示していない相手のものも、持つ。
+  profiles: Readonly<Record<string, Profile>>;
+  partner: string | null; // 開いている会話の相手のID。プロフィールは、profiles から引く
   history: 'none' | 'loading' | 'loaded' | 'failed';
   // より古いメッセージ。unknown は、会話を開く取得が、まだ成功していないこと(続きの有無が、分からない)を表す。
   older: 'unknown' | 'none' | 'available' | 'loading' | 'failed';
@@ -145,6 +166,7 @@ export type StreamHandlers = {
   onAlive: () => void; // 届いていることを示す合図を、受け取った
   onMessage: (m: Message) => void;
   onPresence: (p: Presence) => void; // プレゼンスの変化を、受け取った
+  onProfile: (p: DatedProfile) => void; // プロフィールの変更(本人か、相手のもの)を、受け取った
   onInvalidated: () => void; // ログイン状態が無効になった知らせを、受け取った
   onClose: () => void; // 閉じられた。成り立たなかった場合を含む
 };
@@ -155,8 +177,8 @@ export type StreamHandlers = {
 // 以後の要求と、配信の接続に付ける。状態と手順は、この値を扱わない。
 export interface Transport {
   // 現在のログイン状態を返す。ない場合は、null を返す。
-  currentSession(signal: AbortSignal): Promise<Result<Profile | null>>;
-  login(contact: string, secret: string, signal: AbortSignal): Promise<Result<Profile>>;
+  currentSession(signal: AbortSignal): Promise<Result<DatedProfile | null>>;
+  login(contact: string, secret: string, signal: AbortSignal): Promise<Result<DatedProfile>>;
   logout(signal: AbortSignal): Promise<Result<null>>;
   // language は、申し込む時点の表示言語である。案内の言語になる(ML-D3)。
   requestRegistration(contact: string, language: Language, signal: AbortSignal): Promise<Result<null>>;
@@ -184,7 +206,9 @@ export interface Transport {
   ): Promise<Result<null>>;
   // 連絡先の変更の、確認を完了する。この端末のログイン状態は、変わらない。
   completeContactChange(credential: string, signal: AbortSignal): Promise<Result<null>>;
-  findPartner(handle: string, signal: AbortSignal): Promise<Result<Profile>>;
+  // ログインした利用者の、識別名と表示名を書き換える。結果は、保存した(何も変えない求めでは、今の)プロフィールである。
+  updateProfile(handle: string, displayName: string, signal: AbortSignal): Promise<Result<DatedProfile>>;
+  findPartner(handle: string, signal: AbortSignal): Promise<Result<DatedProfile>>;
   // 会話の一覧を、並びの順に取得する。after は、前の結果の next であり、先頭から取得する場合は、null である。
   listConversations(after: string | null, signal: AbortSignal): Promise<Result<ConversationPage>>;
   // 会話を開いて、履歴を取得する。before は、前の結果の next であり、会話を開く場合は、null である。

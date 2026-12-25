@@ -24,6 +24,9 @@ export const noList = {
 // プレゼンスについての状態の、空の値。
 export const noPresence = { presence: {} } satisfies Partial<ChatState>;
 
+// プロフィールについての状態の、空の値。
+export const noProfiles = { profiles: {} } satisfies Partial<ChatState>;
+
 // 秘密の変更の欄についての状態の、空の値(閉じている)。
 export const noSecretChange = {
   secretChange: 'closed',
@@ -36,6 +39,14 @@ export const noContactChange = {
   contactChange: 'closed',
   contactChangeError: null,
   requestingContactChange: false,
+} satisfies Partial<ChatState>;
+
+// プロフィールの編集の欄についての状態の、空の値(閉じている)。
+export const noProfileEdit = {
+  profileEdit: 'closed',
+  profileEditError: null,
+  invalidProfileFields: [],
+  savingProfile: false,
 } satisfies Partial<ChatState>;
 
 const initialState: ChatState = {
@@ -52,8 +63,10 @@ const initialState: ChatState = {
   loggingOut: false,
   ...noSecretChange,
   ...noContactChange,
+  ...noProfileEdit,
   ...noList,
   ...noPresence,
+  ...noProfiles,
   ...noConversation,
   connection: 'none',
 };

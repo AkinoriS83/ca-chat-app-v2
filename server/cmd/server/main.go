@@ -183,7 +183,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 
 // stores は、保管のアダプターを、出力ポートの型で受けたもの。
 type stores struct {
-	users         outport.UserDirectory
+	users         outport.UserStore
 	accounts      outport.AccountStore
 	applications  outport.ApplicationStore
 	resets        outport.ResetStore
@@ -250,6 +250,7 @@ func build(ctx context.Context, opts options, logger *slog.Logger) (http.Handler
 		CompleteContactChange: usecase.NewCompleteContactChange(st.sessions, st.accounts, st.changes, locks, events, now),
 		Login:                 usecase.NewLogin(st.accounts, st.sessions, locks, limiter, hasher, delivery, st.conversations, events, now),
 		Logout:                usecase.NewLogout(st.sessions, delivery, st.conversations, events, now),
+		UpdateProfile:         usecase.NewUpdateProfile(st.sessions, st.users, st.conversations, delivery, limiter, events, now),
 		CurrentSession:        usecase.NewCurrentSession(st.sessions, now),
 		FindPartner:           usecase.NewFindPartner(st.sessions, st.users, limiter, events, now),
 		SendMessage:           usecase.NewSendMessage(st.sessions, events, st.users, st.messages, delivery, limiter, now),

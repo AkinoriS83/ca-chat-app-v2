@@ -11,14 +11,14 @@ import (
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/usecase/outport"
 )
 
-// --- 利用者(outport.UserDirectory)
+// --- 利用者(outport.UserStore)
 
-// Users は、outport.UserDirectory の実装。
+// Users は、outport.UserStore の実装。
 type Users struct {
 	db *sqldb.DB
 }
 
-var _ outport.UserDirectory = Users{}
+var _ outport.UserStore = Users{}
 
 // Users は、利用者の保管を返す。
 func (s *Store) Users() Users { return Users{db: s.db} }
@@ -26,6 +26,7 @@ func (s *Store) Users() Users { return Users{db: s.db} }
 // userRow は、保管した利用者の、プロフィールの列の値。
 type userRow struct {
 	id, handle, displayName string
+	updatedAtMs             int64
 }
 
 // restore は、保管した値から、プロフィールを組み立て直す。検証を、やり直さない。
@@ -34,6 +35,7 @@ func (r userRow) restore() domain.User {
 		ID:          domain.UserID(r.id),
 		Handle:      domain.RestoreHandle(r.handle),
 		DisplayName: domain.RestoreDisplayName(r.displayName),
+		UpdatedAt:   time.UnixMilli(r.updatedAtMs).UTC(),
 	}
 }
 
@@ -41,7 +43,8 @@ func (r userRow) restore() domain.User {
 func (s Users) Find(ctx context.Context, id domain.UserID) (domain.User, bool, error) {
 	var row userRow
 	found, err := s.db.QueryRow(ctx,
-		`SELECT id, handle, display_name FROM users WHERE id = $1`, string(id)).Scan(&row.id, &row.handle, &row.displayName)
+		`SELECT id, handle, display_name, profile_updated_at_ms FROM users WHERE id = $1`, string(id)).Scan(
+		&row.id, &row.handle, &row.displayName, &row.updatedAtMs)
 	if err != nil {
 		return domain.User{}, false, fmt.Errorf("sqlstore: 利用者を引けなかった: %w", err)
 	}
@@ -55,7 +58,8 @@ func (s Users) Find(ctx context.Context, id domain.UserID) (domain.User, bool, e
 func (s Users) FindByHandle(ctx context.Context, handle domain.Handle) (domain.User, bool, error) {
 	var row userRow
 	found, err := s.db.QueryRow(ctx,
-		`SELECT id, handle, display_name FROM users WHERE handle = $1`, handle.String()).Scan(&row.id, &row.handle, &row.displayName)
+		`SELECT id, handle, display_name, profile_updated_at_ms FROM users WHERE handle = $1`, handle.String()).Scan(
+		&row.id, &row.handle, &row.displayName, &row.updatedAtMs)
 	if err != nil {
 		return domain.User{}, false, fmt.Errorf("sqlstore: 利用者を、識別名で引けなかった: %w", err)
 	}
@@ -63,6 +67,25 @@ func (s Users) FindByHandle(ctx context.Context, handle domain.Handle) (domain.U
 		return domain.User{}, false, nil
 	}
 	return row.restore(), true, nil
+}
+
+// UpdateProfile は、識別名、表示名、更新の日時を、1つの文で書き換える。約束は、出力ポートにある。
+//
+// その識別名を持つ、ほかの利用者がいない場合に限って、書き換える。重複は、変わった行の数で見分ける。
+// PostgreSQL では、同じ識別名への、同時の書き込みは、変わった行の数に現れず、制約に当たって、文が失敗する。
+// 失敗の理由は、見分けず、処理の失敗とする(ADR-0029)。
+func (s Users) UpdateProfile(ctx context.Context, user domain.User) error {
+	updated, err := s.db.Exec(ctx, `
+UPDATE users SET handle = $1, display_name = $2, profile_updated_at_ms = $3
+WHERE id = $4 AND NOT EXISTS (SELECT 1 FROM users AS holder WHERE holder.handle = $1 AND holder.id <> $4)`,
+		user.Handle.String(), user.DisplayName.String(), user.UpdatedAt.UnixMilli(), string(user.ID))
+	if err != nil {
+		return fmt.Errorf("sqlstore: プロフィールを書き換えられなかった: %w", err)
+	}
+	if updated == 0 {
+		return outport.ErrHandleTaken
+	}
+	return nil
 }
 
 // --- アカウント(outport.AccountStore)
@@ -80,20 +103,20 @@ func (s *Store) Accounts() Accounts { return Accounts{db: s.db} }
 // Find は、利用者のIDが一致するアカウントを引く。
 func (s Accounts) Find(ctx context.Context, id domain.UserID) (domain.Account, bool, error) {
 	return scanAccount(s.db.QueryRow(ctx,
-		`SELECT id, handle, display_name, contact, secret_hash FROM users WHERE id = $1`, string(id)))
+		`SELECT id, handle, display_name, profile_updated_at_ms, contact, secret_hash FROM users WHERE id = $1`, string(id)))
 }
 
 // FindByContact は、連絡先が一致するアカウントを引く。
 func (s Accounts) FindByContact(ctx context.Context, contact domain.Contact) (domain.Account, bool, error) {
 	return scanAccount(s.db.QueryRow(ctx,
-		`SELECT id, handle, display_name, contact, secret_hash FROM users WHERE contact = $1`, contact.String()))
+		`SELECT id, handle, display_name, profile_updated_at_ms, contact, secret_hash FROM users WHERE contact = $1`, contact.String()))
 }
 
 // scanAccount は、引いた行から、アカウントを組み立て直す。
 func scanAccount(result sqldb.Row) (domain.Account, bool, error) {
 	var row userRow
 	var storedContact, secretHash string
-	found, err := result.Scan(&row.id, &row.handle, &row.displayName, &storedContact, &secretHash)
+	found, err := result.Scan(&row.id, &row.handle, &row.displayName, &row.updatedAtMs, &storedContact, &secretHash)
 	if err != nil {
 		return domain.Account{}, false, fmt.Errorf("sqlstore: アカウントを引けなかった: %w", err)
 	}
@@ -443,7 +466,7 @@ type sessionRow struct {
 }
 
 func (r *sessionRow) dest() []any {
-	return []any{&r.mark, &r.expiresAtMs, &r.user.id, &r.user.handle, &r.user.displayName}
+	return []any{&r.mark, &r.expiresAtMs, &r.user.id, &r.user.handle, &r.user.displayName, &r.user.updatedAtMs}
 }
 
 func (r sessionRow) restore() domain.Session {
@@ -464,7 +487,7 @@ func (s Sessions) Create(ctx context.Context, digest domain.CredentialDigest, se
 func (s Sessions) Find(ctx context.Context, digest domain.CredentialDigest) (domain.Session, bool, error) {
 	var row sessionRow
 	found, err := s.db.QueryRow(ctx, `
-SELECT s.mark, s.expires_at_ms, u.id, u.handle, u.display_name
+SELECT s.mark, s.expires_at_ms, u.id, u.handle, u.display_name, u.profile_updated_at_ms
 FROM sessions AS s
 JOIN users AS u ON u.id = s.user_id
 WHERE s.credential_digest = $1`, digest.String()).Scan(row.dest()...)
@@ -484,7 +507,8 @@ func (s Sessions) Delete(ctx context.Context, digest domain.CredentialDigest) (d
 DELETE FROM sessions WHERE credential_digest = $1
 RETURNING mark, expires_at_ms, user_id,
   (SELECT handle FROM users WHERE users.id = sessions.user_id),
-  (SELECT display_name FROM users WHERE users.id = sessions.user_id)`, digest.String()).Scan(row.dest()...)
+  (SELECT display_name FROM users WHERE users.id = sessions.user_id),
+  (SELECT profile_updated_at_ms FROM users WHERE users.id = sessions.user_id)`, digest.String()).Scan(row.dest()...)
 	if err != nil {
 		return domain.Session{}, false, fmt.Errorf("sqlstore: ログイン状態を消せなかった: %w", err)
 	}

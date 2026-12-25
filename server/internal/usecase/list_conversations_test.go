@@ -22,7 +22,7 @@ func hexID(n int) domain.UserID {
 func fillConversations(fx *fixture, n int) {
 	for i := 1; i <= n; i++ {
 		fx.conversations.convs["alice"] = append(fx.conversations.convs["alice"], domain.Conversation{
-			Partner:      domain.User{ID: hexID(n - i + 1), Handle: domain.RestoreHandle(fmt.Sprintf("u_%d", i)), DisplayName: domain.RestoreDisplayName(fmt.Sprintf("利用者%d", i))},
+			Partner:      domain.User{ID: hexID(n - i + 1), Handle: domain.RestoreHandle(fmt.Sprintf("u_%d", i)), DisplayName: domain.RestoreDisplayName(fmt.Sprintf("利用者%d", i)), UpdatedAt: t0.Add(-time.Duration(i) * time.Hour)},
 			LastPosition: int64(i),
 			LastSentAt:   t0.Add(-time.Duration(i) * time.Millisecond),
 		})
@@ -41,7 +41,7 @@ func TestListConversations_Output(t *testing.T) {
 		t.Fatalf("結果が違う: %+v", out)
 	}
 	first := out.Conversations[0]
-	if first.Partner != (inport.ProfileOutput{ID: string(hexID(2)), Handle: "u_1", DisplayName: "利用者1"}) ||
+	if first.Partner != (inport.ProfileOutput{ID: string(hexID(2)), Handle: "u_1", DisplayName: "利用者1", UpdatedAt: t0.Add(-time.Hour)}) ||
 		first.LastPosition != 1 || !first.LastSentAt.Equal(t0.Add(-time.Millisecond)) {
 		t.Errorf("1件目が違う: %+v", first)
 	}
@@ -191,4 +191,23 @@ func TestListConversations_Failures(t *testing.T) {
 			t.Error("正しくない会話を返した")
 		}
 	})
+}
+
+// PF-10、PF-13: 一覧の結果に、操作している利用者自身のプロフィールを添える。会話がない場合と、続きの取得でも、同じである。
+func TestListConversations_Me(t *testing.T) {
+	fx := newFixture()
+	fillConversations(fx, 51)
+	aliceProfile := inport.ProfileOutput{ID: "alice", Handle: "alice_01", DisplayName: "アリス", UpdatedAt: t0.Add(-3 * time.Hour)}
+	first, err := fx.listConversations().Execute(ctx, inport.ListConversationsInput{Caller: callerOf("alice")})
+	if err != nil || first.Me != aliceProfile {
+		t.Errorf("最初の取得の、本人のプロフィールが違う: %+v %v", first.Me, err)
+	}
+	rest, err := fx.listConversations().Execute(ctx, inport.ListConversationsInput{Caller: callerOf("alice"), After: &first.Next})
+	if err != nil || len(rest.Conversations) != 1 || rest.Me != aliceProfile {
+		t.Errorf("続きの取得の、本人のプロフィールが違う: %+v %v", rest, err)
+	}
+	empty, err := fx.listConversations().Execute(ctx, inport.ListConversationsInput{Caller: callerOf("bob")})
+	if err != nil || empty.Me != (inport.ProfileOutput{ID: "bob", Handle: "bob_02", DisplayName: "ボブ", UpdatedAt: t0.Add(-2 * time.Hour)}) {
+		t.Errorf("会話がない場合の、本人のプロフィールが違う: %+v %v", empty.Me, err)
+	}
 }

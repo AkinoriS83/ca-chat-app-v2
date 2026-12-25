@@ -18,9 +18,9 @@ import (
 
 // テストの利用者。IDは、テストの中の名前である。
 var testUsers = []domain.User{
-	{ID: "alice", Handle: domain.RestoreHandle("alice_01"), DisplayName: domain.RestoreDisplayName("アリス")},
-	{ID: "bob", Handle: domain.RestoreHandle("bob_02"), DisplayName: domain.RestoreDisplayName("ボブ")},
-	{ID: "carol", Handle: domain.RestoreHandle("carol_03"), DisplayName: domain.RestoreDisplayName("キャロル")},
+	{ID: "alice", Handle: domain.RestoreHandle("alice_01"), DisplayName: domain.RestoreDisplayName("アリス"), UpdatedAt: t0.Add(-3 * time.Hour)},
+	{ID: "bob", Handle: domain.RestoreHandle("bob_02"), DisplayName: domain.RestoreDisplayName("ボブ"), UpdatedAt: t0.Add(-2 * time.Hour)},
+	{ID: "carol", Handle: domain.RestoreHandle("carol_03"), DisplayName: domain.RestoreDisplayName("キャロル"), UpdatedAt: t0.Add(-time.Hour)},
 }
 
 func userByID(id domain.UserID) domain.User {
@@ -57,7 +57,9 @@ func digestOf(credential string) domain.CredentialDigest {
 
 type fakeUsers struct {
 	calls   *[]string
-	findErr error
+	updates []domain.User
+
+	findErr, updateErr error
 }
 
 func (f *fakeUsers) Find(_ context.Context, id domain.UserID) (domain.User, bool, error) {
@@ -79,6 +81,13 @@ func (f *fakeUsers) FindByHandle(_ context.Context, handle domain.Handle) (domai
 		}
 	}
 	return domain.User{}, false, nil
+}
+
+// UpdateProfile は、呼ばれたことだけを残す。引く操作が返す値は、変えない。
+func (f *fakeUsers) UpdateProfile(_ context.Context, user domain.User) error {
+	*f.calls = append(*f.calls, "users.updateProfile")
+	f.updates = append(f.updates, user)
+	return f.updateErr
 }
 
 type fakeSessions struct {
@@ -665,6 +674,11 @@ type delivered struct {
 	msg        domain.Message
 }
 
+type deliveredProfile struct {
+	recipients []domain.UserID
+	user       domain.User
+}
+
 type deliveredPresence struct {
 	recipients []domain.UserID
 	presence   domain.UserPresence
@@ -683,6 +697,7 @@ type fakeDelivery struct {
 
 	delivered    []delivered
 	presences    []deliveredPresence
+	profiles     []deliveredProfile
 	states       map[domain.UserID]domain.Presence
 	registered   map[domain.UserID][]outport.MessageSink
 	sessions     []domain.SessionMark // 登録に結び付けた、ログイン状態
@@ -731,6 +746,11 @@ func (f *fakeDelivery) DeliverPresence(recipients []domain.UserID, p domain.User
 	f.presences = append(f.presences, deliveredPresence{recipients: recipients, presence: p})
 }
 
+func (f *fakeDelivery) DeliverProfile(recipients []domain.UserID, user domain.User) {
+	*f.calls = append(*f.calls, "delivery.profile")
+	f.profiles = append(f.profiles, deliveredProfile{recipients: recipients, user: user})
+}
+
 func (f *fakeDelivery) Invalidate(user domain.UserID, session domain.SessionMark, step outport.PresenceStep) (domain.Presence, bool) {
 	*f.calls = append(*f.calls, "delivery.invalidate")
 	f.ended = append(f.ended, endedCall{user: user, session: session})
@@ -764,6 +784,7 @@ func (f *fakeDelivery) Presences(users []domain.UserID) map[domain.UserID]domain
 type fakeSink struct {
 	got       []inport.MessageOutput
 	presences []inport.PresenceOutput
+	profiles  []inport.ProfileOutput
 	notices   []inport.Notice
 }
 
@@ -772,6 +793,7 @@ func (f *fakeSink) Notify(n inport.Notice)           { f.notices = append(f.noti
 func (f *fakeSink) DeliverPresence(out inport.PresenceOutput) {
 	f.presences = append(f.presences, out)
 }
+func (f *fakeSink) DeliverProfile(out inport.ProfileOutput) { f.profiles = append(f.profiles, out) }
 
 type fixture struct {
 	events []string // メッセージの保管と、配信の、呼ばれた順
@@ -855,6 +877,10 @@ func (fx *fixture) currentSession() *CurrentSession {
 
 func (fx *fixture) findPartner() *FindPartner {
 	return NewFindPartner(fx.sessions, fx.users, fx.limiter, fx.recorder, fx.clock.now)
+}
+
+func (fx *fixture) updateProfile() *UpdateProfile {
+	return NewUpdateProfile(fx.sessions, fx.users, fx.conversations, fx.delivery, fx.limiter, fx.recorder, fx.clock.now)
 }
 
 func (fx *fixture) sweep() *Sweep {
@@ -941,7 +967,7 @@ func (fx *fixture) wantRecorded(t *testing.T, want ...outport.Event) {
 	for i := range want {
 		got := fx.recorder.events[i]
 		if got.Kind != want[i].Kind || got.Source != want[i].Source || got.User != want[i].User || got.Limit != want[i].Limit ||
-			!errors.Is(got.Err, want[i].Err) {
+			got.Profile != want[i].Profile || !errors.Is(got.Err, want[i].Err) {
 			t.Errorf("%d件目の出来事が違う: got %+v, want %+v", i+1, got, want[i])
 		}
 	}

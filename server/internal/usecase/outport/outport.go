@@ -12,15 +12,27 @@ import (
 	"github.com/AkinoriS83/ca-chat-app-v2/server/internal/domain"
 )
 
-// UserDirectory は、利用者(プロフィール)を引く。連絡先と、秘密を、扱わない。
-type UserDirectory interface {
+// UserStore は、利用者(プロフィール)を保管する。連絡先と、秘密を、扱わない。
+//
+// 返す User の更新の日時は、保管されている値である。利用者を返す、ほかの操作(AccountStore、SessionStore、ConversationDirectory)も、同じである。
+type UserStore interface {
 	// Find は、利用者を引く。見つからない場合は、found が false になる。
 	Find(ctx context.Context, id domain.UserID) (user domain.User, found bool, err error)
 	// FindByHandle は、識別名が、完全に一致する利用者を引く。
 	FindByHandle(ctx context.Context, handle domain.Handle) (user domain.User, found bool, err error)
+	// UpdateProfile は、1つの文で、user.ID の利用者の、識別名、表示名、更新の日時を、user のものに書き換える(ADR-0029)。
+	//   - user.Handle が、ほかの利用者の識別名であれば、何も変えず、ErrHandleTaken を返す。その利用者自身の、今の識別名は、当たらない。
+	//   - 利用者の行がない場合も、ErrHandleTaken を返す。呼ぶ側は、ログイン状態から決めた利用者を渡す。
+	//   - 更新の日時は、user.UpdatedAt を、そのまま書く。保管されている値と比べず、時刻を取得しない。
+	//   - 同じ利用者で、同時に呼ばれた場合は、順に行い、残るのは、後の呼び出しの、3つの値の組である。
+	//   - 同じ識別名への、同時の書き込み(ほかの利用者の UpdateProfile、AccountStore.Register)があっても、その識別名の利用者は、
+	//     1人だけである。書き換えられなかった呼び出しは、何も変えず、ErrHandleTaken か、そのほかの失敗を返す。
+	//     失敗のエラーの文面は、識別名と表示名を含まない。
+	//   - 失敗した場合は、何も変えない。連絡先、秘密、ログイン状態を、変えない。以前の値を、どこにも残さない(PF-16)。
+	UpdateProfile(ctx context.Context, user domain.User) error
 }
 
-// 登録の完了(AccountStore.Register)の結果を表すエラー。
+// 登録の完了(AccountStore.Register)と、プロフィールの書き換え(UserStore.UpdateProfile)の結果を表すエラー。
 var (
 	// ErrApplicationNotFound は、申し込みがない。または、その連絡先が、登録済みである。
 	ErrApplicationNotFound = errors.New("outport: 申し込みがない。または、連絡先が、登録済みである")
@@ -60,6 +72,7 @@ type AccountStore interface {
 	//   - 申し込みがない場合と、連絡先が登録済みの場合は、作らず、ErrApplicationNotFound を返す。
 	//   - 識別名が使われている場合は、作らず、申し込みを残して、ErrHandleTaken を返す。
 	//   - 同じ申し込み、または、同じ識別名で、同時に呼ばれた場合、成功するのは、1つだけである。
+	//   - 同じ識別名への、同時の UserStore.UpdateProfile があっても、その識別名の利用者は、1人だけである。
 	//   - 途中で失敗した場合は、利用者を作らず、申し込みを残す。
 	Register(ctx context.Context, application domain.CredentialDigest, account domain.Account) error
 	// ResetSecret は、再設定の資格を消し(使用済み)、秘密を置き換え、user の、すべてのログイン状態を消す。
@@ -238,15 +251,19 @@ const (
 	EventContactChangeFailed                         // 連絡先の変更の求めでの、現在の秘密の照合の失敗
 	EventContactChanged                              // 連絡先の置き換え
 	EventContactChangeRejected                       // 無効な、連絡先の変更の資格を示した要求の拒否
+	EventProfileChanged                              // プロフィールの変更(PF-D4)
+	EventProfileDeliveryFailed                       // プロフィールの変更を届ける処理の失敗(PF-19)
 )
 
-// Event は、記録する出来事。入力の内容(連絡先、秘密、資格)を入れる項目を、持たない(RL-27、RL-D7)。
+// Event は、記録する出来事。入力の内容(連絡先、秘密、資格、表示名と識別名)を入れる項目を、持たない(RL-27、RL-D7、PF-16)。
 type Event struct {
 	Kind   EventKind
 	Source string        // 送信元。要求に依らない出来事では、空
 	User   domain.UserID // 分かる場合。分からない場合は、空
 	Limit  string        // 上限の超過の場合の、上限の名前
-	Err    error         // 処理の失敗(案内の送信、プレゼンスの変化を届ける処理)の場合の、エラー
+	Err    error         // 処理の失敗(案内の送信、プレゼンスの変化と、プロフィールの変更を届ける処理)の場合の、エラー
+	// Profile は、プロフィールの変更の場合の、変えた項目。
+	Profile domain.ProfileChange
 }
 
 // EventRecorder は、出来事を記録する。
@@ -261,6 +278,8 @@ type MessageSink interface {
 	Deliver(msg domain.Message)
 	// DeliverPresence は、ほかの利用者のプレゼンスの変化を届ける。
 	DeliverPresence(p domain.UserPresence)
+	// DeliverProfile は、利用者(本人か、ほかの利用者)のプロフィールの変更を届ける。
+	DeliverProfile(user domain.User)
 	// SessionInvalidated は、ログイン状態が無効になったことを届ける。
 	SessionInvalidated()
 }
@@ -288,6 +307,8 @@ type DeliveryRegistry interface {
 	Deliver(recipients []domain.UserID, msg domain.Message)
 	// DeliverPresence は、宛先の利用者に結び付いた、すべての口へ、プレゼンスの変化を渡す。失敗を返さない。
 	DeliverPresence(recipients []domain.UserID, p domain.UserPresence)
+	// DeliverProfile は、宛先の利用者に結び付いた、すべての口へ、プロフィールの変更を渡す。失敗を返さない。
+	DeliverProfile(recipients []domain.UserID, user domain.User)
 	// Invalidate は、session に結び付いた、すべての口へ、無効になったことを届けて、登録を解除し、user の状態に、step を当てる。
 	// user は、session の利用者である。口がない場合も、step を当てる。
 	Invalidate(user domain.UserID, session domain.SessionMark, step PresenceStep) (after domain.Presence, changed bool)

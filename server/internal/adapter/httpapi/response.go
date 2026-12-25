@@ -81,10 +81,12 @@ func rejection(reason inport.Reason) (status int, code string) {
 // 端末へ渡す、データの形。
 
 // profileJSON は、プロフィール。連絡先を、含めない(RL-28)。id は、相手を指定する値でもある。
+// updatedAt は、更新の日時であり、sentAt と同じ形である。端末は、文字列のまま比べて、新しい方を採る(ADR-0030)。
 type profileJSON struct {
 	ID          string `json:"id"`
 	Handle      string `json:"handle"`
 	DisplayName string `json:"displayName"`
+	UpdatedAt   string `json:"updatedAt"`
 }
 
 // sessionJSON は、ログイン状態。資格を、含めない。資格は、Cookie としてだけ、受け渡す。
@@ -102,6 +104,11 @@ type partnerResponse struct {
 	Partner profileJSON `json:"partner"`
 }
 
+// profileResponse は、編集の求めの応答。保存した(何も変えない求めでは、今の)プロフィールである。
+type profileResponse struct {
+	Profile profileJSON `json:"profile"`
+}
+
 // emptyResponse は、登録と再設定の、申し込み、資格の確認、完了と、秘密の変更、連絡先の変更の求めと完了、ログアウトの、成功の応答({})。
 type emptyResponse struct{}
 
@@ -115,11 +122,12 @@ type messageJSON struct {
 }
 
 // historyResponse は、履歴の応答。next は、より古いメッセージを求める起点であり、なければ、null とする(項目を省かない)。
-// presence は、相手のプレゼンスであり、添えない場合は、null とする(項目を省かない)。
+// presence は、相手のプレゼンスであり、添えない場合は、null とする(項目を省かない)。partner は、相手のプロフィールであり、presence と同じ場合に添える。
 type historyResponse struct {
 	Messages []messageJSON `json:"messages"`
 	Next     *string       `json:"next"`
 	Presence *presenceJSON `json:"presence"`
+	Partner  *profileJSON  `json:"partner"`
 }
 
 // conversationJSON は、一覧の1つの会話。本文を、含めない(CL-21)。lastSentAt は、sentAt と同じ形である。
@@ -131,9 +139,11 @@ type conversationJSON struct {
 }
 
 // conversationListResponse は、一覧の応答。next は、続きを求める起点であり、なければ、null とする(項目を省かない)。
+// me は、操作している利用者自身のプロフィールである。
 type conversationListResponse struct {
 	Conversations []conversationJSON `json:"conversations"`
 	Next          *string            `json:"next"`
+	Me            profileJSON        `json:"me"`
 }
 
 type sentResponse struct {
@@ -157,6 +167,11 @@ type presenceFrame struct {
 	Presence presenceJSON `json:"presence"`
 }
 
+type profileFrame struct {
+	Type    string      `json:"type"`
+	Profile profileJSON `json:"profile"`
+}
+
 // noticeFrame は、配信の、種類だけを持つもの(知らせと、合図)。
 type noticeFrame struct {
 	Type string `json:"type"`
@@ -169,7 +184,9 @@ type errorResponse struct {
 }
 
 func toProfileJSON(out inport.ProfileOutput) profileJSON {
-	return profileJSON{ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName}
+	return profileJSON{
+		ID: out.ID, Handle: out.Handle, DisplayName: out.DisplayName, UpdatedAt: out.UpdatedAt.UTC().Format(sentAtLayout),
+	}
 }
 
 func toSessionJSON(out inport.SessionOutput) *sessionJSON {
@@ -190,7 +207,8 @@ func fieldName(f inport.Field) string {
 	}
 }
 
-// sentAtLayout は、協定世界時の、RFC 3339 の形(ミリ秒まで)。
+// sentAtLayout は、協定世界時の、RFC 3339 の形(ミリ秒まで)。端末へ渡す、すべての日時で使う。
+// 桁が揃うため、文字列の順が、日時の順と一致する。端末は、この順に拠って比べる。
 const sentAtLayout = "2006-01-02T15:04:05.000Z"
 
 // toMessageJSON は、メッセージを、通信の形に直す。履歴、送信の完了、配信で、同じ形を使う。
