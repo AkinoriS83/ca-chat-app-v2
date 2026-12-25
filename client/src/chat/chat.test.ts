@@ -3438,6 +3438,21 @@ describe('プロフィール', () => {
     expect(chat.getState().connection).toBe('lost');
   });
 
+  it('画面を替える更新が、プロフィールも替える。チャットの画面のほかでは、プロフィールを持たない', async () => {
+    const held: ChatState['profiles'][] = [];
+    chat.subscribe((state) => {
+      if (state.screen !== 'chat') held.push(state.profiles);
+    });
+    await loginConnected(BOB_CAROL);
+    transport.lastStream().onInvalidated();
+    expectLoggedOut(chat.getState());
+    chat.login('alice@example.com', 'correct-horse');
+    await resolveOp('login', { kind: 'ok', value: ALICE });
+    expect(chat.getState().screen).toBe('chat');
+    expect(held.length).toBeGreaterThan(0);
+    expect(held.filter((profiles) => Object.keys(profiles).length > 0)).toEqual([]);
+  });
+
   it('ログイン状態を失うと、すべて消える。次のログインでは、前に持っていた更新の日時と、比べない', async () => {
     await loginConnected(BOB_CAROL);
     transport.lastStream().onProfile(BOB_2);

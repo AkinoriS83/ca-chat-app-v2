@@ -2,7 +2,7 @@
 // 状態と手順の、ほかの部分のファイルを、import しない。またがる出来事は、窓口(chat.ts)が配る。
 
 import type { StoreFor } from './store';
-import type { DatedProfile, Profile } from './types';
+import type { ChatState, DatedProfile, Profile } from './types';
 
 export class ProfileBook {
   // 利用者ごとの、採ったプロフィールの、更新の日時。状態には、含めない(画面に示さないため)。
@@ -28,10 +28,20 @@ export class ProfileBook {
     if (adopted) this.store.update({ profiles });
   }
 
-  // 持っているものを、すべて捨てる。チャットの画面に替える前と、ログイン状態を失った後に呼ぶ。
+  // 画面を替えるときの操作。どちらも、状態を書かない。状態の profiles は、窓口が、画面を替える1回の更新で替える。
   // 接続が成り立ったときには、呼ばない。更新の日時は、保管された値であり、サーバーを起動し直しても、戻らないためである(ADR-0030)。
-  forget(): void {
+
+  // チャットの画面に替えるときに呼ぶ。持っている更新の日時を、すべて捨てて、本人のものだけを持つ。
+  // 戻り値は、状態の profiles に置く値である。
+  restart(me: DatedProfile): ChatState['profiles'] {
+    const { id, handle, displayName, updatedAt } = me;
     this.dates.clear();
-    this.store.update({ profiles: {} });
+    this.dates.set(id, updatedAt);
+    return { [id]: { id, handle, displayName } };
+  }
+
+  // ログイン状態を失ったときに呼ぶ。持っている更新の日時を、すべて捨てる。
+  forgetDates(): void {
+    this.dates.clear();
   }
 }

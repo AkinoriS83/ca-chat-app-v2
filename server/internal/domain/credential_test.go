@@ -109,8 +109,9 @@ func TestRateLimits(t *testing.T) {
 		LimitSecretChangeFailurePerUser:     {10, 15 * time.Minute},
 		LimitContactChangeRequestPerUser:    {5, time.Hour},
 		LimitContactChangeRequestPerContact: {5, 24 * time.Hour},
+		LimitProfileEditPerUser:             {10, time.Hour},
 	}
-	if len(want) != 12 {
+	if len(want) != 13 {
 		t.Fatal("上限の名前が、重なっている")
 	}
 	for limit, w := range want {

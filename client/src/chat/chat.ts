@@ -12,7 +12,16 @@ import { ConversationList } from './list';
 import { Operations } from './operations';
 import { PresenceBoard } from './presence';
 import { ProfileBook } from './profiles';
-import { noContactChange, noConversation, noList, noPresence, noProfileEdit, noSecretChange, Store } from './store';
+import {
+  noContactChange,
+  noConversation,
+  noList,
+  noPresence,
+  noProfileEdit,
+  noProfiles,
+  noSecretChange,
+  Store,
+} from './store';
 import type { ChatState, DatedProfile, Language, Transport } from './types';
 
 // 公開している定数。置き場所は、使う部分と、共通の補助である。
@@ -243,14 +252,12 @@ export class Chat {
   // 古い内容が、新しい内容に重なりうる)。
   //
   // 部分は、状態に含めない値だけを消し、状態は、窓口が、1回の更新で替える。
-  // プロフィールは、部分が、状態の項目も持つ。捨てて、本人のものを採ってから、画面を替える。
+  // プロフィールは、本人のものだけを持つ形に替える。IDがあって、プロフィールがない状態を、示さないためである。
   private enterChat(me: DatedProfile): void {
     this.connection.reset();
     this.conversation.reset();
     this.list.reset();
     this.presence.forgetSeqs();
-    this.profiles.forget();
-    this.profiles.apply([me]);
     this.store.update({
       screen: 'chat',
       me: me.id,
@@ -263,6 +270,7 @@ export class Chat {
       invalidFields: [],
       ...noList,
       ...noPresence,
+      profiles: this.profiles.restart(me),
       ...noConversation,
       connection: 'none',
     });
@@ -283,6 +291,7 @@ export class Chat {
     this.conversation.reset();
     this.list.reset();
     this.presence.forgetSeqs();
+    this.profiles.forgetDates();
     this.store.update({
       screen: 'login',
       me: null,
@@ -296,10 +305,9 @@ export class Chat {
       requestAccepted: false,
       ...noList,
       ...noPresence,
+      ...noProfiles,
       ...noConversation,
       connection: 'none',
     });
-    // 画面を替えた後に、捨てる。IDがあって、プロフィールがない状態を、示さないためである。
-    this.profiles.forget();
   }
 }
