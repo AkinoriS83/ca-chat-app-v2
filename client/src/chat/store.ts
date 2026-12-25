@@ -54,6 +54,7 @@ const initialState: ChatState = {
   ...noContactChange,
   ...noList,
   ...noPresence,
+  profiles: {},
   ...noConversation,
   connection: 'none',
 };

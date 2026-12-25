@@ -4,7 +4,7 @@
 import type { Attempt, Sync } from './attempt';
 import { fetchWithin, isSessionInvalid } from './request';
 import type { StoreFor } from './store';
-import type { ChatState, Conversation, Message, Page, Presence, Transport } from './types';
+import type { ChatState, Conversation, ConversationPage, DatedProfile, Message, Page, Presence, Transport } from './types';
 
 // 一覧が書ける、状態の項目。
 type Own = 'conversations' | 'conversationList' | 'moreConversations';
@@ -14,6 +14,8 @@ type Patch = Partial<Pick<ChatState, Own>>;
 export type ListEvents = {
   // 取得の結果を当てるときに、添えられていたプレゼンスを渡す。捨てる結果からは、呼ばない。
   presencesFetched: (presences: Presence[]) => void;
+  // 同じく、添えられていたプロフィール(本人と、返った会話の相手)を渡す。会話を、一覧に加える前に、呼ぶ。
+  profilesFetched: (profiles: DatedProfile[]) => void;
   // ログイン状態を失った。
   sessionLost: () => void;
 };
@@ -76,7 +78,7 @@ export class ConversationList {
           return;
         }
         this.moreAfter = result.value.next;
-        this.events.presencesFetched(result.value.presences);
+        this.passAlong(result.value);
         this.mergeConversations(result.value.items, {
           moreConversations: result.value.next === null ? 'none' : 'available',
         });
@@ -111,7 +113,7 @@ export class ConversationList {
           sync.fail();
           return;
         }
-        this.events.presencesFetched(result.value.presences);
+        this.passAlong(result.value);
         this.replaceList(result.value);
         sync.done();
       },
@@ -145,7 +147,7 @@ export class ConversationList {
       const during = this.arrivedDuringSync.get(id);
       if (!during || message.position > during.position) this.arrivedDuringSync.set(id, message);
     }
-    const current = this.store.state.conversations.find((c) => c.partner.id === id);
+    const current = this.store.state.conversations.find((c) => c.partnerId === id);
     if (current) {
       if (message.position <= current.lastPosition) return;
       const updated = { ...current, lastPosition: message.position, lastSentAt: message.sentAt };
@@ -229,7 +231,7 @@ export class ConversationList {
           return;
         }
         if (initial) this.moreAfter = result.value.next;
-        this.events.presencesFetched(result.value.presences);
+        this.passAlong(result.value);
         this.mergeConversations(
           result.value.items,
           initial
@@ -242,8 +244,14 @@ export class ConversationList {
     );
   }
 
+  // 当てる取得の結果に添えられていたものを、窓口へ渡す。会話を、一覧に加える前に、呼ぶ。
+  private passAlong(result: ConversationPage): void {
+    this.events.profilesFetched([result.me, ...result.partners]);
+    this.events.presencesFetched(result.presences);
+  }
+
   private inList(partnerId: string): boolean {
-    return this.store.state.conversations.some((c) => c.partner.id === partnerId);
+    return this.store.state.conversations.some((c) => c.partnerId === partnerId);
   }
 
   // 取得の結果を、一覧に合わせる。相手ごとに、位置の大きい方を採り、並べ直す。結果の届く順には、依らない。
@@ -254,18 +262,18 @@ export class ConversationList {
     patch: Patch,
     base: Conversation[] = this.store.state.conversations,
   ): void {
-    const byPartner = new Map(base.map((c) => [c.partner.id, c]));
+    const byPartner = new Map(base.map((c) => [c.partnerId, c]));
     for (const conversation of incoming) {
       let next = conversation;
-      const pending = this.arrived.get(conversation.partner.id);
+      const pending = this.arrived.get(conversation.partnerId);
       if (pending) {
-        this.arrived.delete(conversation.partner.id);
+        this.arrived.delete(conversation.partnerId);
         if (pending.position > next.lastPosition) {
           next = { ...next, lastPosition: pending.position, lastSentAt: pending.sentAt };
         }
       }
-      const current = byPartner.get(conversation.partner.id);
-      if (!current || next.lastPosition > current.lastPosition) byPartner.set(conversation.partner.id, next);
+      const current = byPartner.get(conversation.partnerId);
+      if (!current || next.lastPosition > current.lastPosition) byPartner.set(conversation.partnerId, next);
     }
     this.store.update({ conversations: [...byPartner.values()].sort(compareConversations), ...patch });
   }
@@ -275,6 +283,6 @@ export class ConversationList {
 // サーバーの問い合わせと、同じ規則である。変える場合は、両方を直す。
 function compareConversations(a: Conversation, b: Conversation): number {
   if (a.lastSentAt !== b.lastSentAt) return a.lastSentAt > b.lastSentAt ? -1 : 1;
-  if (a.partner.id !== b.partner.id) return a.partner.id > b.partner.id ? -1 : 1;
+  if (a.partnerId !== b.partnerId) return a.partnerId > b.partnerId ? -1 : 1;
   return 0;
 }

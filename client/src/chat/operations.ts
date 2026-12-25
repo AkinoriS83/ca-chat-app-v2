@@ -8,10 +8,10 @@ import { noContactChange, noSecretChange, type StoreFor } from './store';
 import type {
   ChatState,
   ContactChangeError,
+  DatedProfile,
   FormError,
   GuidedStep,
   Language,
-  Profile,
   Result,
   SecretChangeError,
   Transport,
@@ -45,9 +45,9 @@ type Patch = Partial<Pick<ChatState, Own>>;
 // 窓口から受け取る関数。
 export type OperationEvents = {
   // チャットの画面に替える(起動で、ログイン状態があった。ログインに成功した)。
-  enterChat: (me: Profile) => void;
+  enterChat: (me: DatedProfile) => void;
   // 相手を特定した。
-  partnerFound: (partner: Profile) => void;
+  partnerFound: (partner: DatedProfile) => void;
   // ログイン状態を失った。
   sessionLost: () => void;
 };
@@ -337,7 +337,7 @@ export class Operations {
 
   // ログイン状態があると分かった(起動、ログイン)。チャットの画面か、連絡先の変更の確認の画面に替える。
   // 確認の画面では、配信の接続と、一覧の取得を、始めない。戻り値は、状態に加える変更である(run の done)。
-  private enter(me: Profile): Patch | null {
+  private enter(me: DatedProfile): Patch | null {
     if (this.contactChange !== null) return { screen: 'contact-change-confirm', contactConfirm: 'input' };
     this.events.enterChat(me);
     return null;
