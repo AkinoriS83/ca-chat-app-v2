@@ -12,7 +12,7 @@ import { ConversationList } from './list';
 import { Operations } from './operations';
 import { PresenceBoard } from './presence';
 import { ProfileBook } from './profiles';
-import { noContactChange, noConversation, noList, noPresence, noSecretChange, Store } from './store';
+import { noContactChange, noConversation, noList, noPresence, noProfileEdit, noSecretChange, Store } from './store';
 import type { ChatState, DatedProfile, Language, Transport } from './types';
 
 // 公開している定数。置き場所は、使う部分と、共通の補助である。
@@ -48,6 +48,8 @@ export class Chat {
         this.profiles.apply([partner]);
         this.conversation.open(partner.id);
       },
+      // プロフィールの編集が完了した。
+      profileSaved: (profile) => this.profiles.apply([profile]),
       sessionLost,
     });
     this.connection = new Connection(this.store, transport, {
@@ -174,6 +176,18 @@ export class Chat {
     this.operations.completeContactChange();
   }
 
+  openProfileEdit(): void {
+    this.operations.openProfileEdit();
+  }
+
+  closeProfileEdit(): void {
+    this.operations.closeProfileEdit();
+  }
+
+  updateProfile(handle: string, displayName: string): void {
+    this.operations.updateProfile(handle, displayName);
+  }
+
   findPartner(handle: string): void {
     this.operations.findPartner(handle);
   }
@@ -192,7 +206,7 @@ export class Chat {
   //
   // 相手の特定の完了を待つ間も、開ける。待ちを終え、後から届いた特定の結果は、捨てる。特定の失敗の表示は、消す。
   // ログアウトの完了を待つ間は、開けない(仕様「会話の一覧を見る」5)。
-  // 秘密の変更と、連絡先の変更の求めの、完了を待つ間も、開ける。その待ちは、終えない。結果を、画面に示すためである。
+  // 秘密の変更、連絡先の変更の求め、プロフィールの編集の、完了を待つ間も、開ける。その待ちは、終えない。結果を、画面に示すためである。
   openFromList(partnerId: string): void {
     if (this.store.state.screen !== 'chat' || this.store.state.loggingOut) return;
     if (!this.store.state.conversations.some((c) => c.partnerId === partnerId)) return;
@@ -244,6 +258,7 @@ export class Chat {
       loggingOut: false,
       ...noSecretChange,
       ...noContactChange,
+      ...noProfileEdit,
       formError: null,
       invalidFields: [],
       ...noList,
@@ -275,6 +290,7 @@ export class Chat {
       loggingOut: false,
       ...noSecretChange,
       ...noContactChange,
+      ...noProfileEdit,
       formError: null,
       invalidFields: [],
       requestAccepted: false,

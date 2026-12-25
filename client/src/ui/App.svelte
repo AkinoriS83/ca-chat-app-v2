@@ -13,6 +13,7 @@
   import MessageList from './MessageList.svelte';
   import PartnerFinder from './PartnerFinder.svelte';
   import PresenceStatus from './PresenceStatus.svelte';
+  import ProfileEdit from './ProfileEdit.svelte';
   import RegistrationForm from './RegistrationForm.svelte';
   import RegistrationRequest from './RegistrationRequest.svelte';
   import ResetForm from './ResetForm.svelte';
@@ -161,6 +162,18 @@
         <span class="handle">{me.handle}</span>
       </p>
       <button type="button" disabled={view.pending} onclick={() => chat.logout()}>{t.me.logout}</button>
+      <ProfileEdit
+        {t}
+        {me}
+        step={view.profileEdit}
+        pending={view.pending}
+        saving={view.savingProfile}
+        error={view.profileEditError}
+        invalidFields={view.invalidProfileFields}
+        onopen={() => chat.openProfileEdit()}
+        onclose={() => chat.closeProfileEdit()}
+        onsubmit={(handle, displayName) => chat.updateProfile(handle, displayName)}
+      />
       <SecretChange
         {t}
         step={view.secretChange}

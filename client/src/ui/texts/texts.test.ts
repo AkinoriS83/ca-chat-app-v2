@@ -60,6 +60,14 @@ describe('ML-09: 理由の区別と、文言の中の値', () => {
       t.formError.unavailable,
     ]);
     distinct([t.contactConfirm.completed, t.contactConfirm.invalid, t.formError.unavailable]);
+    // プロフィールの編集が、完了しなかった理由(PF-21)。
+    distinct([
+      t.fieldError.handle,
+      t.fieldError.displayName,
+      t.formError.handle_taken,
+      t.formError.rate_limited,
+      t.formError.unavailable,
+    ]);
     // オンラインと、オフライン(PS-18)。
     distinct([t.presence.online, t.presence.offline]);
     // 一覧がない場合と、取得できなかった場合。履歴の5つの文言(CL-24)。

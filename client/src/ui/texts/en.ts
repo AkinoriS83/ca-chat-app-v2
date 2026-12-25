@@ -103,6 +103,13 @@ export const en: Texts = {
       'We have sent instructions to your new email address. Open the link in them while logged in to complete the change. If they do not arrive, try again',
     unchanged: 'This is the same as your current email address. Enter a different one',
   },
+  profileEdit: {
+    open: 'Edit profile',
+    heading: 'Edit profile',
+    submit: 'Save',
+    close: 'Close',
+    saved: 'Your profile has been saved',
+  },
   contactConfirm: {
     heading: 'Confirm email address change',
     description:
