@@ -75,7 +75,7 @@ func resolveSession(ctx context.Context, sessions outport.SessionStore, events o
 // 送信と、履歴の取得は、この同じ関数を通るため、同じ理由で拒否する(WS-17)。
 // 戻り値の2人は、常に、操作している利用者を含む(WS-30)。
 // 相手を指定する値でない値(識別名そのものなど)は、利用者を引けず、存在しない相手と同じ理由になる(RL-24)。
-func resolveConversation(ctx context.Context, users outport.UserDirectory, actor domain.User, partnerID string) (domain.Pair, error) {
+func resolveConversation(ctx context.Context, users outport.UserStore, actor domain.User, partnerID string) (domain.Pair, error) {
 	pair, err := domain.NewPair(actor.ID, domain.UserID(partnerID))
 	if err != nil {
 		if errors.Is(err, domain.ErrSelfPair) {

@@ -183,7 +183,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 
 // stores は、保管のアダプターを、出力ポートの型で受けたもの。
 type stores struct {
-	users         outport.UserDirectory
+	users         outport.UserStore
 	accounts      outport.AccountStore
 	applications  outport.ApplicationStore
 	resets        outport.ResetStore

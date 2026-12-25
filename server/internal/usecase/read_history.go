@@ -18,7 +18,7 @@ const historyLimit = 50
 type ReadHistory struct {
 	sessions outport.SessionStore
 	events   outport.EventRecorder
-	users    outport.UserDirectory
+	users    outport.UserStore
 	store    outport.MessageStore
 	delivery outport.DeliveryRegistry
 	now      func() time.Time
@@ -27,7 +27,7 @@ type ReadHistory struct {
 var _ inport.ReadHistory = (*ReadHistory)(nil)
 
 // NewReadHistory は、ReadHistory を作る。
-func NewReadHistory(sessions outport.SessionStore, events outport.EventRecorder, users outport.UserDirectory,
+func NewReadHistory(sessions outport.SessionStore, events outport.EventRecorder, users outport.UserStore,
 	store outport.MessageStore, delivery outport.DeliveryRegistry, now func() time.Time) *ReadHistory {
 	return &ReadHistory{sessions: sessions, events: events, users: users, store: store, delivery: delivery, now: now}
 }

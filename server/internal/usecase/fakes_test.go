@@ -57,7 +57,9 @@ func digestOf(credential string) domain.CredentialDigest {
 
 type fakeUsers struct {
 	calls   *[]string
-	findErr error
+	updates []domain.User
+
+	findErr, updateErr error
 }
 
 func (f *fakeUsers) Find(_ context.Context, id domain.UserID) (domain.User, bool, error) {
@@ -79,6 +81,13 @@ func (f *fakeUsers) FindByHandle(_ context.Context, handle domain.Handle) (domai
 		}
 	}
 	return domain.User{}, false, nil
+}
+
+// UpdateProfile は、呼ばれたことだけを残す。引く操作が返す値は、変えない。
+func (f *fakeUsers) UpdateProfile(_ context.Context, user domain.User) error {
+	*f.calls = append(*f.calls, "users.updateProfile")
+	f.updates = append(f.updates, user)
+	return f.updateErr
 }
 
 type fakeSessions struct {

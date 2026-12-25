@@ -20,9 +20,13 @@ func digest(credential string) domain.CredentialDigest {
 	return domain.PresentedCredential(credential).Digest()
 }
 
+// account は、一度もプロフィールを変更していない利用者の、アカウントを作る。
 func account(id, contact, handle, displayName string) domain.Account {
 	return domain.Account{
-		User:       domain.User{ID: domain.UserID(id), Handle: domain.RestoreHandle(handle), DisplayName: domain.RestoreDisplayName(displayName)},
+		User: domain.User{
+			ID: domain.UserID(id), Handle: domain.RestoreHandle(handle), DisplayName: domain.RestoreDisplayName(displayName),
+			UpdatedAt: time.UnixMilli(0).UTC(),
+		},
 		Contact:    domain.RestoreContact(contact),
 		SecretHash: domain.NewSecretHash("$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$aGFzaA-" + id),
 	}
