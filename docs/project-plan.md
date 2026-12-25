@@ -257,7 +257,8 @@ AWS上で個人が運用する程度(小規模な構成を、1名で設置・運
 | 最初に適用する時点 | 水準 |
 |---|---|
 | ウォーキングスケルトン | SEC-4、SEC-6、AC-2、AC-6、PERF-3、PRV-4(AC-2とAC-6は、仮実装の固定ユーザーの間で確認する) |
-| フェーズ1(MVP) | SEC-1、SEC-2、SEC-3、SEC-5、SEC-7、SEC-8、AC-1、AC-3、AC-5、AC-7、AC-8、AC-9、PERF-1、PERF-2、OPS-1〜5、PRV-1、PRV-2、PRV-3、PRV-7 |
+| フェーズ1(MVP) | SEC-1、SEC-3、SEC-5、SEC-7、AC-1、AC-3、AC-5、AC-7、AC-8、AC-9、PERF-1、PERF-2、OPS-2、OPS-3(ログの保持期間を除く)、PRV-1、PRV-2、PRV-3 |
+| フェーズ1のうち、設置環境を扱う機能スライス | SEC-2、SEC-8、OPS-1、OPS-3 のうち、ログの保持期間、OPS-4、OPS-5、PRV-7 |
 | フェーズ2 | AC-4、PRV-5、PRV-6 |
 | フェーズ4 | SEC-9 |
 
